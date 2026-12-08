@@ -188,6 +188,63 @@ bool TieInstallation_Open(TieInstallation* installation, TieGameVersion version,
 	return true;
 }
 
+static AeronVfs* TieInstallation_TftcVfs(const char* path, char* error, size_t capacity) {
+	AeronVfs* vfs = AeronVfs_Create(&(AeronVfsConfig) { .asset_root = path });
+	if (vfs && AeronVfs_SetRootOptions(vfs, AERON_VFS_ROOT_ASSET,
+									   AERON_VFS_ROOT_OPTION_CASE_INSENSITIVE_LOOKUP))
+		return vfs;
+	AeronVfs_Destroy(vfs);
+	TieInstallation_InstallationError(error, capacity, "Could not open the TFTC-C folder: %s.", path);
+	return NULL;
+}
+
+static bool TieInstallation_ValidateTftcVfs(AeronVfs* vfs, const char* path, char* error, size_t capacity) {
+	static const char* const required[] = {
+		"Music", "FlightModels", "Materials", "DynamicCockpit", "Effects", "Missions",
+	};
+	for (size_t index = 0; index < sizeof required / sizeof required[0]; ++index) {
+		AeronFileInfo info;
+		if (!AeronVfs_Stat(vfs, AERON_VFS_ROOT_ASSET, required[index], &info) || !info.is_directory)
+			return TieInstallation_InstallationError(
+				error, capacity,
+				"The TFTC-C folder is incomplete: %s. Copy or reinstall the TFTC-C assets and try again.", path);
+	}
+	return true;
+}
+
+bool TieInstallation_OpenTftc(TieInstallation* installation, const char* path, char* error,
+							  size_t capacity) {
+	if (installation)
+		memset(installation, 0, sizeof *installation);
+	if (!installation || !path || !path[0] || strlen(path) >= sizeof installation->root)
+		return TieInstallation_InstallationError(error, capacity, "The TFTC-C path is invalid: %s.",
+												 path ? path : "");
+	SDL_PathInfo info;
+	if (!SDL_GetPathInfo(path, &info))
+		return TieInstallation_InstallationError(error, capacity, "The TFTC-C folder does not exist: %s.",
+												 path);
+	if (info.type != SDL_PATHTYPE_DIRECTORY)
+		return TieInstallation_InstallationError(error, capacity, "The TFTC-C path is not a folder: %s.",
+												 path);
+	AeronVfs* vfs = TieInstallation_TftcVfs(path, error, capacity);
+	if (!vfs)
+		return false;
+	if (!TieInstallation_ValidateTftcVfs(vfs, path, error, capacity)) {
+		AeronVfs_Destroy(vfs);
+		return false;
+	}
+	installation->vfs = vfs;
+	snprintf(installation->root, sizeof installation->root, "%s", path);
+	return true;
+}
+
+bool TieInstallation_ValidateTftc(const char* path, char* error, size_t capacity) {
+	TieInstallation probe = { 0 };
+	const bool valid = TieInstallation_OpenTftc(&probe, path, error, capacity);
+	TieInstallation_Close(&probe);
+	return valid;
+}
+
 void TieInstallation_Close(TieInstallation* installation) {
 	if (!installation)
 		return;
@@ -200,6 +257,7 @@ void TieInstallation_SetClose(TieInstallationSet* installations) {
 		return;
 	TieInstallation_Close(&installations->tie95);
 	TieInstallation_Close(&installations->tie98);
+	TieInstallation_Close(&installations->tftc);
 	memset(installations, 0, sizeof *installations);
 }
 

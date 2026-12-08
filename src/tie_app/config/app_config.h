@@ -56,6 +56,7 @@ typedef struct TieAppLiveAudioOptions {
 typedef struct TieAppLaunchOptions {
 	char tie95_data[TIE_GAME_DATA_PATH_MAX];
 	char tie98_data[TIE_GAME_DATA_PATH_MAX];
+	char tftc_data[TIE_GAME_DATA_PATH_MAX];
 	char fluidsynth_soundfont_file[TIE_GAME_DATA_PATH_MAX];
 	char sc55_rom_directory[TIE_GAME_DATA_PATH_MAX];
 	TieVersionSelection frontend_version;
@@ -69,6 +70,7 @@ typedef struct TieAppLaunchOptions {
 typedef struct TieAppConfig {
 	char tie95_data[TIE_GAME_DATA_PATH_MAX];
 	char tie98_data[TIE_GAME_DATA_PATH_MAX];
+	char tftc_data[TIE_GAME_DATA_PATH_MAX];
 	char fluidsynth_soundfont_file[TIE_GAME_DATA_PATH_MAX];
 	char sc55_rom_directory[TIE_GAME_DATA_PATH_MAX];
 	TieVersionSelection frontend_version;

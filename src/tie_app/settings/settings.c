@@ -17,6 +17,7 @@
 #include "tie_app/settings/launch_options.h"
 #include "tie_app/settings/mouse_options.h"
 #include "tie_app/settings/video_options.h"
+#include "tie_app/setup/installation.h"
 #include "tie_app/setup/installation_ui.h"
 #include "tie_remaster/remaster.h"
 #include "tie_runtime/input/controller_mapping.h"
@@ -27,6 +28,7 @@ typedef enum TiePathPickerTarget {
 	TIE_PATH_PICKER_TIE98,
 	TIE_PATH_PICKER_FLUIDSYNTH_SOUNDFONT,
 	TIE_PATH_PICKER_SC55_ROMS,
+	TIE_PATH_PICKER_TFTC,
 } TiePathPickerTarget;
 
 typedef struct TieMidiBackendChoice {
@@ -54,7 +56,8 @@ static struct {
 	bool captures_keyboard;
 	int exit_confirmation_open;
 	int page;
-	char error[512];
+	char error[1280];
+	char tftc_warning[1280];
 	AeronUiFilePicker* path_picker;
 	TiePathPickerTarget path_picker_target;
 	TieControllerSettings controller;
@@ -234,8 +237,8 @@ static void TieSettings_LaunchRestartNotice(AeronUiContext* ui) {
 		AeronUi_Error(ui, "Some changes will take effect after restarting the game.");
 }
 
-bool TieSettings_Init(TieUi* ui, TieAppConfigState* config, bool has_tie95, bool has_tie98, char* error,
-					  size_t error_capacity) {
+bool TieSettings_Init(TieUi* ui, TieAppConfigState* config, bool has_tie95, bool has_tie98,
+					  const char* tftc_warning, char* error, size_t error_capacity) {
 	TieAppLiveFlightOptions flight;
 	TieAppLiveAudioOptions audio;
 	TieInflightOptions inflight;
@@ -245,6 +248,7 @@ bool TieSettings_Init(TieUi* ui, TieAppConfigState* config, bool has_tie95, bool
 	g_settings.ui = TieUi_Context(ui);
 	g_settings.has_tie95 = has_tie95;
 	g_settings.has_tie98 = has_tie98;
+	snprintf(g_settings.tftc_warning, sizeof g_settings.tftc_warning, "%s", tftc_warning ? tftc_warning : "");
 	if (!g_settings.ui || !config) {
 		snprintf(error, error_capacity, "invalid settings menu initialization arguments");
 		return false;
@@ -578,9 +582,26 @@ static void TieSettings_OpenSc55Picker(const char* initial_path) {
 	g_settings.path_picker_target = TIE_PATH_PICKER_SC55_ROMS;
 }
 
+static void TieSettings_OpenTftcPicker(const char* initial_path) {
+	char error[512];
+	const AeronUiFilePickerDesc desc = {
+		.mode = AERON_UI_FILE_PICKER_SELECT_DIRECTORY,
+		.title = "SELECT TFTC-C INSTALLATION",
+		.instructions = "Select the TFTC-C folder (it contains FlightModels, Music and Missions).",
+		.accept_label = "Use This Folder",
+		.cancel_label = "Cancel",
+		.initial_path = initial_path && initial_path[0] ? initial_path : NULL,
+	};
+	if (!AeronUiFilePicker_Open(g_settings.path_picker, &desc, error, sizeof error)) {
+		TieSettings_SettingsReportError(error);
+		return;
+	}
+	g_settings.path_picker_target = TIE_PATH_PICKER_TFTC;
+}
+
 static void TieSettings_DrawPathPicker(AeronUiContext* ui) {
 	char selected_path[TIE_GAME_DATA_PATH_MAX];
-	char error[512] = { 0 };
+	char error[1280] = { 0 };
 	const AeronUiFilePickerResult result = AeronUiFilePicker_Draw(g_settings.path_picker, ui, selected_path,
 																  sizeof selected_path, error, sizeof error);
 	if (result == AERON_UI_FILE_PICKER_ERROR) {
@@ -599,6 +620,11 @@ static void TieSettings_DrawPathPicker(AeronUiContext* ui) {
 		TieSettings_SettingsReportError(error);
 		return;
 	}
+	if (g_settings.path_picker_target == TIE_PATH_PICKER_TFTC &&
+		!TieInstallation_ValidateTftc(selected_path, error, sizeof error)) {
+		TieSettings_SettingsReportError(error);
+		return;
+	}
 
 	TieAppLaunchOptions launch;
 	TieLaunchOptions_Get(&launch);
@@ -609,6 +635,10 @@ static void TieSettings_DrawPathPicker(AeronUiContext* ui) {
 		destination = launch.fluidsynth_soundfont_file;
 	else if (g_settings.path_picker_target == TIE_PATH_PICKER_SC55_ROMS)
 		destination = launch.sc55_rom_directory;
+	else if (g_settings.path_picker_target == TIE_PATH_PICKER_TFTC) {
+		destination = launch.tftc_data;
+		g_settings.tftc_warning[0] = '\0';
+	}
 	snprintf(destination, TIE_GAME_DATA_PATH_MAX, "%s", selected_path);
 	if (!TieLaunchOptions_Set(&launch))
 		TieSettings_SettingsReportError("invalid selected path");
@@ -642,6 +672,17 @@ static void TieSettings_GamePage(AeronUiContext* ui) {
 	if (path_result & AERON_UI_INPUT_TEXT_ACTION_ACTIVATED)
 		TieSettings_OpenInstallationPicker(TIE_GAME_VERSION_TIE98, launch.tie98_data);
 	launch_changed |= (path_result & AERON_UI_INPUT_TEXT_CHANGED) != 0;
+	AeronUi_Spacer(ui, 8.0f);
+	AeronUi_Header(ui, "Optional Assets");
+	path_result = TieInstallation_PathRow(ui, "TFTC-C", launch.tftc_data, sizeof launch.tftc_data,
+										  AERON_UI_INPUT_TEXT_NONE);
+	if (path_result & AERON_UI_INPUT_TEXT_ACTION_ACTIVATED)
+		TieSettings_OpenTftcPicker(launch.tftc_data);
+	if (path_result & AERON_UI_INPUT_TEXT_CHANGED)
+		g_settings.tftc_warning[0] = '\0';
+	launch_changed |= (path_result & AERON_UI_INPUT_TEXT_CHANGED) != 0;
+	if (g_settings.tftc_warning[0])
+		AeronUi_Error(ui, g_settings.tftc_warning);
 	AeronUi_Spacer(ui, 8.0f);
 	AeronUi_Header(ui, "Version Selection");
 	int frontend = launch.frontend_version;

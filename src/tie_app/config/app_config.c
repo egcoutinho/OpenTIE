@@ -172,7 +172,7 @@ static bool TieAppConfig_ValidateSchemaKeys(const AeronConfigFile* document, boo
 	VALIDATE_KEYS(document, "", warn, "version", "paths", "audio", "ui", "frontend", "flight", "input",
 				  "video", "render", "pbr", "point_lights");
 	VALIDATE_KEYS(document, "paths", warn, "installations");
-	VALIDATE_KEYS(document, "paths.installations", warn, "tie95", "tie98");
+	VALIDATE_KEYS(document, "paths.installations", warn, "tie95", "tie98", "tftc");
 	VALIDATE_KEYS(document, "audio", warn, "midi_backend", "music", "sb16_filter",
 				  "prefer_tie95_frontend_voices", "music_ducking_volume_percent",
 				  "player_engine_sound_volume_percent", "fluidsynth", "sc55");
@@ -435,6 +435,8 @@ static bool TieAppConfig_ParseComplete(const AeronConfigFile* document,
 								 sizeof out->tie95_data, error, capacity) ||
 		!TieAppConfig_ReadString(document, "paths.installations.tie98", out->tie98_data,
 								 sizeof out->tie98_data, error, capacity) ||
+		!TieAppConfig_ReadString(document, "paths.installations.tftc", out->tftc_data,
+								 sizeof out->tftc_data, error, capacity) ||
 		!TieAppConfig_ReadString(document, "audio.fluidsynth.soundfont_file", out->fluidsynth_soundfont_file,
 								 sizeof out->fluidsynth_soundfont_file, error, capacity) ||
 		!TieAppConfig_ReadString(document, "audio.sc55.rom_directory", out->sc55_rom_directory,
@@ -782,6 +784,7 @@ void TieAppConfig_GetLaunchOptions(const TieAppConfig* config, TieAppLaunchOptio
 	memset(out, 0, sizeof *out);
 	snprintf(out->tie95_data, sizeof out->tie95_data, "%s", config->tie95_data);
 	snprintf(out->tie98_data, sizeof out->tie98_data, "%s", config->tie98_data);
+	snprintf(out->tftc_data, sizeof out->tftc_data, "%s", config->tftc_data);
 	snprintf(out->fluidsynth_soundfont_file, sizeof out->fluidsynth_soundfont_file, "%s",
 			 config->fluidsynth_soundfont_file);
 	snprintf(out->sc55_rom_directory, sizeof out->sc55_rom_directory, "%s", config->sc55_rom_directory);
@@ -860,6 +863,7 @@ bool TieAppConfig_SetLaunchOptions(TieAppConfigState* state, const TieAppLaunchO
 	if (!state || !options || !frontend_name || !flight_name || !backend_name ||
 		strlen(options->tie95_data) >= TIE_GAME_DATA_PATH_MAX ||
 		strlen(options->tie98_data) >= TIE_GAME_DATA_PATH_MAX ||
+		strlen(options->tftc_data) >= TIE_GAME_DATA_PATH_MAX ||
 		strlen(options->fluidsynth_soundfont_file) >= TIE_GAME_DATA_PATH_MAX ||
 		strlen(options->sc55_rom_directory) >= TIE_GAME_DATA_PATH_MAX ||
 		(options->model_source != TIE_FLIGHT_MODEL_SOURCE_ORIGINAL &&
@@ -874,6 +878,8 @@ bool TieAppConfig_SetLaunchOptions(TieAppConfigState* state, const TieAppLaunchO
 		!AeronConfigFile_SetString(candidate, "paths.installations.tie95", options->tie95_data,
 								   &aeron_error) ||
 		!AeronConfigFile_SetString(candidate, "paths.installations.tie98", options->tie98_data,
+								   &aeron_error) ||
+		!AeronConfigFile_SetString(candidate, "paths.installations.tftc", options->tftc_data,
 								   &aeron_error) ||
 		!AeronConfigFile_SetString(candidate, "audio.midi_backend", backend_name, &aeron_error) ||
 		!AeronConfigFile_SetString(candidate, "audio.fluidsynth.soundfont_file",

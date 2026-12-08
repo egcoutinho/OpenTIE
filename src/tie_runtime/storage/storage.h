@@ -17,6 +17,7 @@ typedef enum TieFileRoot {
 	TIE_FILE_ROOT_TIE98_MEDIA,
 	TIE_FILE_ROOT_USER,
 	TIE_FILE_ROOT_TEMP,
+	TIE_FILE_ROOT_TFTC,
 } TieFileRoot;
 
 enum {
@@ -43,6 +44,7 @@ typedef struct TieStorageConfig {
 	AeronVfs* application_vfs;
 	AeronVfs* tie95_vfs;
 	AeronVfs* tie98_vfs;
+	AeronVfs* tftc_vfs; /* NULL when TFTC-C is off */
 	TieGameVersion frontend_version;
 	TieGameVersion flight_version;
 } TieStorageConfig;

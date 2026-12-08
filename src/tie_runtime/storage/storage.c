@@ -69,6 +69,10 @@ static bool TieStorage_Location(TieFileRoot root, AeronVfs** out_vfs, AeronVfsRo
 			*out_vfs = s_storage.tie98_vfs;
 			*out_root = AERON_VFS_ROOT_ASSET;
 			break;
+		case TIE_FILE_ROOT_TFTC:
+			*out_vfs = s_storage.tftc_vfs;
+			*out_root = AERON_VFS_ROOT_ASSET;
+			break;
 		case TIE_FILE_ROOT_USER:
 			*out_vfs = s_storage.application_vfs;
 			*out_root = AERON_VFS_ROOT_USER;
@@ -102,7 +106,7 @@ TieFile* TieStorage_Open(TieFileRoot root, const char* path, const char* mode) {
 	if (!TieStorage_Location(root, &vfs, &vfs_root) || !path || !mode)
 		return NULL;
 	if ((root == TIE_FILE_ROOT_FRONTEND_ASSET || root == TIE_FILE_ROOT_FLIGHT_ASSET ||
-		 root == TIE_FILE_ROOT_TIE98_MEDIA) &&
+		 root == TIE_FILE_ROOT_TIE98_MEDIA || root == TIE_FILE_ROOT_TFTC) &&
 		(mode[0] != 'r' || strchr(mode, '+') != NULL)) {
 		Aeron_LogError("tie.files", "refusing writable asset open: %s (%s)", path, mode);
 		return NULL;
@@ -152,7 +156,8 @@ int TieStorage_Remove(TieFileRoot root, const char* path) {
 	AeronVfs* vfs;
 	AeronVfsRoot vfs_root;
 	if (root == TIE_FILE_ROOT_FRONTEND_ASSET || root == TIE_FILE_ROOT_FLIGHT_ASSET ||
-		root == TIE_FILE_ROOT_TIE98_MEDIA || !TieStorage_Location(root, &vfs, &vfs_root))
+		root == TIE_FILE_ROOT_TIE98_MEDIA || root == TIE_FILE_ROOT_TFTC ||
+		!TieStorage_Location(root, &vfs, &vfs_root))
 		return -1;
 	return AeronVfs_Remove(vfs, vfs_root, path) ? 0 : -1;
 }

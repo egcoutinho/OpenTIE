@@ -4,6 +4,7 @@ paths:
   installations:
     tie95: ""
     tie98: ""
+    tftc: ""
 
 audio:
   midi_backend: fm4_opl3

@@ -4,6 +4,7 @@
 typedef struct TieLaunchOptions {
 	const char* tie95_data;
 	const char* tie98_data;
+	const char* tftc_data;
 	const char* resource_root;
 } TieLaunchOptions;
 

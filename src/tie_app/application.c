@@ -76,6 +76,29 @@ static void TieApplication_WarnMidiFallback(const char* reason) {
 		Aeron_RaiseWindow();
 }
 
+static void TieApplication_WarnTftcDisabled(const char* reason) {
+	static const AeronMessageBoxButton button = {
+		.id = 0,
+		.label = "OK",
+		.is_default = 1,
+		.is_cancel = 1,
+	};
+	char message[1400];
+	snprintf(message, sizeof message, "%s\n\nThe game will run without TFTC-C assets this session.", reason);
+	Aeron_LogWarn("tie.tftc", "%s", message);
+	const AeronMessageBoxOptions options = {
+		.kind = AERON_MESSAGE_BOX_WARNING,
+		.title = "TFTC-C Assets Disabled",
+		.message = message,
+		.buttons = &button,
+		.button_count = 1,
+	};
+	if (!Aeron_ShowMessageBox(&options, NULL))
+		Aeron_LogError("tie.tftc", "could not display the TFTC-C warning");
+	else
+		Aeron_RaiseWindow();
+}
+
 static AeronConfig TieApplication_AeronConfig(const TieLaunchOptions* launch) {
 	AeronConfig config = { 0 };
 	config.org_name = "TotallyOpen";
@@ -308,6 +331,23 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 	Aeron_LogInfo("tie.audio", "SB16 digital PCM filter %s",
 				  app_config.requested.sb16_filter_enabled ? "enabled" : "disabled");
 	Aeron_PumpEvents();
+	char tftc_warning[1280] = { 0 };
+	const char* tftc_settings_warning = "";
+	{
+		const bool from_cli = launch->tftc_data && launch->tftc_data[0];
+		const char* tftc_path = from_cli ? launch->tftc_data : app_config.requested.tftc_data;
+		if (tftc_path[0]) {
+			installations.has_tftc = TieInstallation_OpenTftc(&installations.tftc, tftc_path, tftc_warning,
+															   sizeof tftc_warning);
+			if (installations.has_tftc) {
+				Aeron_LogInfo("tie.tftc", "TFTC-C assets available from %s", installations.tftc.root);
+			} else {
+				TieApplication_WarnTftcDisabled(tftc_warning);
+				if (!from_cli)
+					tftc_settings_warning = tftc_warning;
+			}
+		}
+	}
 
 	const char* remaster_dir = NULL;
 	if (AeronVfs_Exists(vfs, AERON_VFS_ROOT_RESOURCE, "tie_formats/fonts/subtitle/font8.fnt")) {
@@ -318,6 +358,7 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 		.application_vfs = vfs,
 		.tie95_vfs = installations.has_tie95 ? installations.tie95.vfs : NULL,
 		.tie98_vfs = tie98_installation ? tie98_installation->vfs : NULL,
+		.tftc_vfs = installations.has_tftc ? installations.tftc.vfs : NULL,
 		.frontend_version = launch_config.frontend_version,
 		.flight_version = launch_config.flight_profile.version,
 	};
@@ -411,7 +452,7 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 	if (!Aeron_FatalErrorRequested()) {
 		char settings_error[768];
 		if (!TieSettings_Init(&app_ui, &app_config, installations.has_tie95, installations.has_tie98,
-							  settings_error, sizeof settings_error))
+							  tftc_settings_warning, settings_error, sizeof settings_error))
 			Aeron_RequestFatalError("Settings Menu Error", settings_error);
 	}
 	if (startup_cmd) {
