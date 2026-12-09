@@ -14,6 +14,7 @@
 #include "tie/msg_templates.h"
 #include "tie/pai.h"
 #include "tie/panel.h"
+#include "tie/player.h"
 #include "tie/score.h"
 #include "tie/shipext.h"
 #include "tie/spec.h"
@@ -26,6 +27,8 @@
 #include "tie_runtime/runtime/inflight_state.h"
 #include "tie_runtime/runtime/wide_arithmetic.h"
 #ifdef TIE_MODERN
+#include "tie_runtime/audio/music_policy.h"
+#include "tie_runtime/audio/tftc_music.h"
 #include "tie_runtime/snapshot/snapshot.h"
 #include "tie_runtime/snapshot/snapshot_internal.h"
 #endif
@@ -1413,6 +1416,23 @@ char collide_damagecraft(uint16_t target_obj_idx, uint16_t component_idx, uint16
 			}
 		}
 	}
+
+#ifdef TIE_MODERN
+	/* TFTC music mode: TFTC's stings (xwa_hook_imuse), on XWA's events: any
+	 * loss on the player's side other than the player (whose loss plays the
+	 * eject sting), and the player's kills of enemies. */
+	if (TieMusicPolicy_UsesTftc()) {
+		const bool large = objects[target_obj_idx].genus >= GENUS_STARSHIP;
+		if (objects[target_obj_idx].side == pstate.player->side) {
+			if (target_obj_idx != pstate.object_idx)
+				TieTftcMusic_PlaySting(TIE_TFTC_STING_LOSS, large);
+		} else if (attacker_obj_idx != (uint16_t)-1 && attacker_obj_idx < 0x3800 &&
+				   (uint16_t)objects[attacker_obj_idx].self_idx == pstate.object_idx &&
+				   player_Is_Side_Enemy(objects[target_obj_idx].side)) {
+			TieTftcMusic_PlaySting(TIE_TFTC_STING_KILL, large);
+		}
+	}
+#endif
 
 	/* Pick the FSCRIPT MsSetSequence id. */
 	{

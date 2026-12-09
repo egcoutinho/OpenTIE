@@ -32,6 +32,8 @@
 #include "tie/trig2.h"
 #include "tie/xtimer.h"
 #include "tie_runtime/audio/config.h"
+#include "tie_runtime/audio/music_policy.h"
+#include "tie_runtime/audio/tftc_music.h"
 #include "tie_runtime/diagnostics/diagnostics.h"
 #include "tie_runtime/display/classic_display.h"
 #include "tie_runtime/display/classic_framebuffer.h"
@@ -879,6 +881,17 @@ int create_createflightgroup(uint16_t craft_slot) {
 				seq = 14;
 		}
 		fscript_MsSetSequence(seq);
+#ifdef TIE_MODERN
+		/* TFTC music mode: TFTC's arrival sting for the flight group's IFF
+		 * (xwa_hook_imuse); starships and platforms are large. */
+		if (TieMusicPolicy_UsesTftc()) {
+			const TieTftcSting sting = fgside == 0	 ? TIE_TFTC_STING_ARRIVAL_REBEL
+									   : fgside == 1 ? TIE_TFTC_STING_ARRIVAL_IMPERIAL
+									   : fgside == 4 ? TIE_TFTC_STING_ARRIVAL_RED
+													 : TIE_TFTC_STING_ARRIVAL_OTHER;
+			TieTftcMusic_PlaySting(sting, fggenus >= GENUS_STARSHIP);
+		}
+#endif
 	}
 	return 1;
 }

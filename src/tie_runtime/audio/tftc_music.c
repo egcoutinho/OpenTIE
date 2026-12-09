@@ -40,6 +40,28 @@ static const char* const s_state_files[TFTC_STATE_COUNT] = {
  * between the intro and the Empire, Rival or Pirate piece. */
 static const char s_ramp_file[] = "Music/SQRAMPREB.IMC";
 
+/* XWA's Music_TriggerSequence flags: 1 plays a sting again right after
+ * itself, 2 ignores the cooldown. */
+enum { TFTC_STING_REPEAT = 1, TFTC_STING_NO_COOLDOWN = 2, TFTC_STING_ALWAYS = 3 };
+
+/* Each event's sting as TFTC's hook picks it (the "Reb" versions), small then
+ * large, with XWA's flags: large craft play with no limits. */
+static const struct {
+	const char* file[2];
+	int flags[2];
+} s_stings[TIE_TFTC_STING_COUNT] = {
+	[TIE_TFTC_STING_KILL] = { { "Music/SQREBGDSM2.IMC", "Music/SQREBGDLG2.IMC" }, { 0, TFTC_STING_ALWAYS } },
+	[TIE_TFTC_STING_LOSS] = { { "Music/SQREBBDSM1.IMC", "Music/SQREBBDLG1.IMC" }, { 0, TFTC_STING_ALWAYS } },
+	[TIE_TFTC_STING_ARRIVAL_IMPERIAL] = { { "Music/SQEMPSM2.IMC", "Music/SQEMPLG1.IMC" }, { 0, TFTC_STING_ALWAYS } },
+	[TIE_TFTC_STING_ARRIVAL_REBEL] = { { "Music/SQREBSM2.IMC", "Music/SQREBLG3.IMC" }, { 0, TFTC_STING_ALWAYS } },
+	[TIE_TFTC_STING_ARRIVAL_RED] = { { "Music/SQRIVSM.IMC", "Music/SQRIVLG.IMC" }, { 0, TFTC_STING_ALWAYS } },
+	[TIE_TFTC_STING_ARRIVAL_OTHER] = { { "Music/SQPIRSM.IMC", "Music/SQPIRLG.IMC" }, { 0, TFTC_STING_ALWAYS } },
+	[TIE_TFTC_STING_HYPERSPACE] = { { "Music/SQHYPER1.IMC", "Music/SQHYPER1.IMC" },
+									{ TFTC_STING_ALWAYS, TFTC_STING_ALWAYS } },
+	[TIE_TFTC_STING_EJECT] = { { "Music/SQEJECT1.IMC", "Music/SQEJECT1.IMC" },
+							   { TFTC_STING_ALWAYS, TFTC_STING_ALWAYS } },
+};
+
 /* The first front end piece fades in over this. */
 #define TFTC_FADE_US 2000000u
 /* Front end music makes way for the next screen's this quickly. */
@@ -51,6 +73,9 @@ static const char s_ramp_file[] = "Music/SQRAMPREB.IMC";
  * failure and success. XWA has none and switches as soon as its music logic
  * asks; kept as a knob in case play shows it is needed. */
 #define TFTC_HOLD_US 0u
+/* After a sting, others wait this long unless their flags say otherwise:
+ * XWA's 3540 game ticks. */
+#define TFTC_STING_COOLDOWN_US 15000000u
 /* Decoded audio kept queued ahead of the mixer. */
 #define TFTC_BUFFER_SECONDS 2
 #define TFTC_DECODE_FRAMES 4096
@@ -70,7 +95,11 @@ static TieTftcVoice s_fading; /* what it replaced, fading out */
 static int s_state;			  /* the flight state s_voice plays; 0 in the front end */
 static int s_pending;		  /* the flight state asked for */
 static uint64_t s_state_us;	  /* when s_state started */
-static bool s_ramp;			  /* s_voice plays the ramp; s_state follows it */
+static bool s_sting;			  /* s_voice plays a sting; s_state follows it */
+static const char* s_sting_request; /* asked for since the last update */
+static const char* s_sting_pending; /* plays after the current sting */
+static const char* s_sting_last;	/* the last sting allowed to play */
+static uint64_t s_sting_cooldown_us;
 static bool s_room_requested;
 static bool s_paused;
 static float s_volume = 1.0f;
@@ -144,15 +173,44 @@ static void TieTftcMusic_Start(const char* file, uint32_t fade_us) {
 	Aeron_LogInfo("tie.music", "TFTC music: %s", file);
 }
 
-/* Plays the ramp once, then s_state's piece. */
-static void TieTftcMusic_StartRamp(void) {
-	TieTftcMusic_Start(s_ramp_file, TFTC_SWITCH_US);
+/* XWA's limits on a sting: false when it may not play now. One that may is
+ * recorded as the last and starts the cooldown. */
+static bool TieTftcMusic_AllowSting(const char* file, int flags, uint64_t now) {
+	if (!(flags & TFTC_STING_REPEAT) && s_sting_last && strcmp(s_sting_last, file) == 0)
+		return false;
+	if (!(flags & TFTC_STING_NO_COOLDOWN) && now < s_sting_cooldown_us)
+		return false;
+	s_sting_last = file;
+	s_sting_cooldown_us = now + TFTC_STING_COOLDOWN_US;
+	return true;
+}
+
+/* Plays `file` once, then s_state's piece. */
+static void TieTftcMusic_StartSting(const char* file) {
+	TieTftcMusic_Start(file, TFTC_SWITCH_US);
 	if (s_voice.stream) {
 		TieTftcImc_SetLooping(s_voice.imc, false);
-		s_ramp = true;
+		s_sting = true;
 	} else {
+		s_sting = false;
 		TieTftcMusic_Start(s_state_files[s_state], TFTC_SWITCH_US);
 	}
+}
+
+static void TieTftcMusic_ClearStings(void) {
+	s_sting = false;
+	s_sting_request = NULL;
+	s_sting_pending = NULL;
+	s_sting_last = NULL;
+	s_sting_cooldown_us = 0;
+}
+
+void TieTftcMusic_PlaySting(TieTftcSting sting, bool large) {
+	if (!s_state || sting < 0 || sting >= TIE_TFTC_STING_COUNT)
+		return;
+	const char* file = s_stings[sting].file[large];
+	if (TieTftcMusic_AllowSting(file, s_stings[sting].flags[large], Aeron_NowUs()))
+		s_sting_request = file;
 }
 
 void TieTftcMusic_SetFlightState(int tie_state) {
@@ -160,17 +218,21 @@ void TieTftcMusic_SetFlightState(int tie_state) {
 }
 
 void TieTftcMusic_StopFlight(void) {
+	/* A sting still playing (eject, hyperspace) plays out into the next
+	 * screen, whose music replaces it as usual. */
+	const bool finishing = s_sting && s_voice.stream;
 	s_pending = 0;
 	s_state = 0;
-	s_ramp = false;
-	TieTftcMusic_Start(NULL, TFTC_ROOM_FADE_US);
+	TieTftcMusic_ClearStings();
+	if (!finishing)
+		TieTftcMusic_Start(NULL, TFTC_ROOM_FADE_US);
 }
 
 void TieTftcMusic_PlayRoom(const char* file) {
 	s_room_requested = true;
 	s_pending = 0;
 	s_state = 0;
-	s_ramp = false;
+	TieTftcMusic_ClearStings();
 	if (file && s_voice.file && strcmp(file, s_voice.file) == 0)
 		return;
 	if (!file && !s_voice.file)
@@ -208,14 +270,30 @@ void TieTftcMusic_Update(int volume) {
 		const int from = s_state;
 		s_state = s_pending;
 		s_state_us = now;
-		if (s_ramp && s_state < TFTC_STATE_FAILURE) {
-			/* The ramp plays out; its end starts the new state's piece. */
-		} else if (from == TFTC_STATE_INTRO && s_state >= TFTC_STATE_REBELS && s_state <= TFTC_STATE_RED) {
-			TieTftcMusic_StartRamp();
+		/* XWA's ramp: ignores the cooldown, not the repeat rule. */
+		const bool ramp = from == TFTC_STATE_INTRO && s_state >= TFTC_STATE_REBELS && s_state <= TFTC_STATE_RED &&
+						  TieTftcMusic_AllowSting(s_ramp_file, TFTC_STING_NO_COOLDOWN, now);
+		if (s_sting && s_state < TFTC_STATE_FAILURE) {
+			/* The sting plays out; its end starts the new state's piece. */
+			if (ramp)
+				s_sting_pending = s_ramp_file;
+		} else if (ramp) {
+			s_sting_pending = NULL;
+			TieTftcMusic_StartSting(s_ramp_file);
 		} else {
-			s_ramp = false;
+			s_sting = false;
+			s_sting_pending = NULL;
 			TieTftcMusic_Start(s_state_files[s_state], TFTC_SWITCH_US);
 		}
+	}
+
+	/* A sting asked for in flight: after the one playing, else now. */
+	if (s_sting_request && s_state) {
+		if (s_sting)
+			s_sting_pending = s_sting_request;
+		else
+			TieTftcMusic_StartSting(s_sting_request);
+		s_sting_request = NULL;
 	}
 
 	/* The "Music Volume During Speech" setting, as iMUSE applies it to MIDI. */
@@ -229,10 +307,15 @@ void TieTftcMusic_Update(int volume) {
 	if (s_voice.stream) {
 		if (TieTftcVoice_Fill(&s_voice)) {
 			Aeron_AudioStreamSetGain(s_voice.stream, gain * TieTftcVoice_Fade(&s_voice, now));
-		} else if (s_ramp) {
-			/* The ramp has ended: on to the state it led into. */
-			s_ramp = false;
-			TieTftcMusic_Start(s_state ? s_state_files[s_state] : NULL, TFTC_SWITCH_US);
+		} else if (s_sting) {
+			/* The sting has ended: the next one, or the current state. */
+			const char* next = s_sting_pending;
+			s_sting = false;
+			s_sting_pending = NULL;
+			if (next && s_state)
+				TieTftcMusic_StartSting(next);
+			else
+				TieTftcMusic_Start(s_state ? s_state_files[s_state] : NULL, TFTC_SWITCH_US);
 		} else {
 			/* Keeps its file, so a finished piece is not restarted. */
 			const char* file = s_voice.file;
@@ -247,5 +330,5 @@ void TieTftcMusic_Shutdown(void) {
 	TieTftcVoice_Close(&s_fading);
 	s_state = 0;
 	s_pending = 0;
-	s_ramp = false;
+	TieTftcMusic_ClearStings();
 }

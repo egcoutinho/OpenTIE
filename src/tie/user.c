@@ -69,6 +69,7 @@
 #include "tie/transfm2.h"
 #include "tie/trig2.h"
 #include "tie_runtime/audio/music_policy.h"
+#include "tie_runtime/audio/tftc_music.h"
 #include "tie_runtime/runtime/profile.h"
 #include "tie_runtime/runtime/wide_arithmetic.h"
 #include "tie_runtime/timing/chase_camera.h"
@@ -1755,6 +1756,10 @@ void user_inputforplane(void) {
 							msg_messageprintf(MSG_INTERDICTOR_BLOCK);
 						} else {
 							fscript_MsSetSequence(17);
+#ifdef TIE_MODERN
+							if (TieMusicPolicy_UsesTftc())
+								TieTftcMusic_PlaySting(TIE_TFTC_STING_HYPERSPACE, false);
+#endif
 							msg_clearmessagequeue();
 							msg_messageprintf(MSG_HYPER_PREP);
 							camera.view_target_tracking = 0;
@@ -3521,6 +3526,10 @@ void user_checkreplaycamera(void) {
 // FUNCTION: TIE95 0x6142C
 void user_ejectcamera(void) {
 	fscript_MsSetSequence(16);
+#ifdef TIE_MODERN
+	if (TieMusicPolicy_UsesTftc())
+		TieTftcMusic_PlaySting(TIE_TFTC_STING_EJECT, false);
+#endif
 	hyperspaceflag = 0;
 	if (recordingreplay) {
 		if (!replayio_spoolreplayinput())

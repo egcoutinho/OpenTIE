@@ -11,7 +11,8 @@ extern "C" {
  * selected. In the front end the music script picks the piece. In flight
  * tie_updatemusic picks the state, by TFTC's own music rules in TFTC mode,
  * and this module switches pieces as XWA's iMUSE does: an 800 ms crossfade,
- * and TFTC's ramp between the intro and the first enemy contact. IMC files
+ * TFTC's ramp between the intro and the first enemy contact, and TFTC's
+ * stings for kills, losses, arrivals, hyperspace and ejection. IMC files
  * are read from the TFTC-C installation. */
 
 /* `tie_state` is a tie_updatemusic state (1..11); 0 stops. */
@@ -27,6 +28,25 @@ void TieTftcMusic_PlayRoom(const char* file);
  * on, one it does not ask for fades out at the end. */
 void TieTftcMusic_BeginRoomChange(void);
 void TieTftcMusic_EndRoomChange(void);
+
+/* What a sting marks, as TFTC's iMUSE hook tells them apart. */
+typedef enum TieTftcSting {
+	TIE_TFTC_STING_KILL,			 /* the player destroyed an enemy */
+	TIE_TFTC_STING_LOSS,			 /* a craft on the player's side was destroyed */
+	TIE_TFTC_STING_ARRIVAL_IMPERIAL, /* arrivals, by IFF */
+	TIE_TFTC_STING_ARRIVAL_REBEL,
+	TIE_TFTC_STING_ARRIVAL_RED,
+	TIE_TFTC_STING_ARRIVAL_OTHER, /* Blue, Yellow, Purple */
+	TIE_TFTC_STING_HYPERSPACE,	  /* the player jumps out */
+	TIE_TFTC_STING_EJECT,		  /* the player's craft is lost */
+	TIE_TFTC_STING_COUNT
+} TieTftcSting;
+
+/* In flight, plays TFTC's sting for `sting` once over the flight music, then
+ * returns to the current state's piece. `large` is a starship or platform.
+ * XWA's limits apply: a sting that played last, or any sting within the last
+ * 15 s, is skipped, except large craft, hyperspace and the ramp. */
+void TieTftcMusic_PlaySting(TieTftcSting sting, bool large);
 
 /* TIE's in-game pause. */
 void TieTftcMusic_Pause(bool paused);
