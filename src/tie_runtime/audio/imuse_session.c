@@ -142,16 +142,12 @@ bool TieImuseSession_SetMusicDuckingVolumePercent(int percent) {
 	return imuse_set_music_ducking_factor(im, (percent * 128 + 50) / 100) == 0;
 }
 
-float TieImuseSession_MusicDuckGain(void) {
+float TieImuseSession_MusicGain(void) {
 	if (!im)
 		return 1.0f;
-	/* iMUSE ramps the DIPPED group below MUSIC while speech plays
-	 * (commands.c); their ratio is the ducking applied right now. */
-	const int music = imuse_set_group_volume(im, IMUSE_GROUP_MUSIC, -1);
-	const int dipped = imuse_set_group_volume(im, IMUSE_GROUP_DIPPED, -1);
-	if (music <= 0 || dipped < 0 || dipped >= music)
-		return 1.0f;
-	return (float)dipped / (float)music;
+	/* The effective volume of the group iMUSE plays music in: master,
+	 * music volume and speech ducking (commands.c), as MIDI music gets it. */
+	return (float)imuse_get_group_volume(im, IMUSE_GROUP_DIPPED) / 127.0f;
 }
 
 /* The fmusic id is carried pointer-width and never dereferenced by the

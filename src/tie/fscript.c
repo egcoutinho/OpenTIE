@@ -2,6 +2,9 @@
 #include "tie/fcallbk.h"
 #include "tie_runtime/audio/imuse_api.h"
 #include "tie_runtime/audio/imuse_session.h"
+#ifdef TIE_MODERN
+#include "tie_runtime/audio/music_policy.h"
+#endif
 
 #include <imuse/filelist.h>
 #include <imuse/hilevel.h>
@@ -373,8 +376,47 @@ int16_t fscript_MsSetState(int16_t new_state) {
 	return currentState;
 }
 
+#ifdef TIE_MODERN
+/* TFTC music mode: the objective cue playing (0 when none) and its priority. */
+static intptr_t tftcCueID;
+static int32_t tftcCuePri;
+
+/* TFTC-C has no objective cues: TIE's MIDI cue (sequences 5..9: primary,
+ * secondary and bonus goals complete or failed) plays on its own while
+ * TFTC's music makes way. A cue already playing keeps going unless the new
+ * one ranks higher, as TIE's sequence priorities rank them. */
+static void fscript_TftcPlayCue(int16_t seq_id) {
+	if (fscript_TftcCuePlaying() && tftcCuePri >= sequencePriorities[seq_id])
+		return;
+	const intptr_t handle = filelist_ImLoadSound(sequenceData[seq_id]);
+	if (!handle)
+		return;
+	if (tftcCueID && tftcCueID != handle)
+		lolevel_ImStopSound(tftcCueID);
+	hilevel_ImStartMusic(handle, 0);
+	filelist_ImUnloadSound(handle);
+	tftcCueID = handle;
+	tftcCuePri = sequencePriorities[seq_id];
+}
+
+bool fscript_TftcCuePlaying(void) {
+	if (tftcCueID && lolevel_ImGetParam(tftcCueID, PARAM_MARKER) <= 0)
+		tftcCueID = 0;
+	return tftcCueID != 0;
+}
+#endif
+
 // FUNCTION: TIE95 0x2408C
 int16_t fscript_MsSetSequence(int16_t seq_id) {
+#ifdef TIE_MODERN
+	/* TFTC music mode: TFTC's own stings stand in for TIE's other
+	 * sequences (tftc_music.c); only the objective cues play. */
+	if (TieMusicPolicy_UsesTftc()) {
+		if (seq_id >= 5 && seq_id <= 9)
+			fscript_TftcPlayCue(seq_id);
+		return currentSequence;
+	}
+#endif
 	if (seq_id > 0 && lolevel_ImGetParam(currentID, PARAM_MARKER) > 0)
 		fscript_PlaySequence(seq_id);
 	return currentSequence;

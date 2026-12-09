@@ -24,10 +24,6 @@ void TieTftcMusic_StopFlight(void);
  * looping, crossfading from the piece before; NULL fades it out. The same
  * file asked for again carries on. */
 void TieTftcMusic_PlayRoom(const char* file);
-/* Brackets a screen change: a piece the next screen asks for again carries
- * on, one it does not ask for fades out at the end. */
-void TieTftcMusic_BeginRoomChange(void);
-void TieTftcMusic_EndRoomChange(void);
 
 /* What a sting marks, as TFTC's iMUSE hook tells them apart. */
 typedef enum TieTftcSting {
@@ -48,10 +44,14 @@ typedef enum TieTftcSting {
  * 15 s, is skipped, except large craft, hyperspace and the ramp. */
 void TieTftcMusic_PlaySting(TieTftcSting sting, bool large);
 
+/* In flight, whether TIE's MIDI objective cue (fscript.c) is playing: TFTC's
+ * music makes way for it as for a sting, and comes back after it. */
+void TieTftcMusic_SetMidiCue(bool playing);
+
 /* TIE's in-game pause. */
 void TieTftcMusic_Pause(bool paused);
-/* Once per frame. `volume` is TIE's music volume, 0..16. */
-void TieTftcMusic_Update(int volume);
+/* Once per frame. `gain` is the level of TIE's music, 0..1. */
+void TieTftcMusic_Update(float gain);
 void TieTftcMusic_Shutdown(void);
 
 #ifdef __cplusplus

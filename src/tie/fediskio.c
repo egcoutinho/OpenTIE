@@ -665,7 +665,7 @@ void fediskio_Init_Buffers_and_Fonts(void) {
 	if (!messageloghandle)
 		fail = 1;
 
-	if (musicenabled && TieMusicPolicy_UsesImuse()) {
+	if (musicenabled && TieMusicPolicy_LoadsFlightMidi()) {
 		fmusic_allocmusicbuffer();
 		musichandle = xmemhdl_Alloc_Handle(0x8000, LANDRU_MEMORY_DEFAULT);
 		if (!musichandle)
@@ -679,7 +679,7 @@ void fediskio_Init_Buffers_and_Fonts(void) {
 	if (fail)
 		fediskio_fatalerror(FATAL_ERROR_NOT_ENOUGH_MEMORY_X0A);
 
-	if (musicenabled && TieMusicPolicy_UsesImuse())
+	if (musicenabled && TieMusicPolicy_LoadsFlightMidi())
 		music_buffer = xmemhdl_Lock_Handle(musichandle);
 
 	fontptrtiny = xmemhdl_Lock_Handle(font1handle);
@@ -741,7 +741,7 @@ void fediskio_Init_Buffers_and_Fonts(void) {
 
 	festring_setcursor(0, (int16_t)((screenYRes >> 1) - 4 * fontheight));
 
-	if (musicenabled && TieMusicPolicy_UsesImuse()) {
+	if (musicenabled && TieMusicPolicy_LoadsFlightMidi()) {
 		snprintf(path, sizeof(path), "%sadlib.lfd", resourcedir);
 		if (!fmusic_loadmusic(path))
 			fediskio_fatalerror(FATAL_ERROR_NOT_ENOUGH_MEMORY_X0A);
@@ -751,7 +751,7 @@ void fediskio_Init_Buffers_and_Fonts(void) {
 
 // FUNCTION: TIE95 0x212E4
 void fediskio_UnlockGlobals(void) {
-	if (musicenabled && TieMusicPolicy_UsesImuse())
+	if (musicenabled && TieMusicPolicy_LoadsFlightMidi())
 		xmemhdl_Unlock_Handle(musichandle);
 #ifndef TIE_MODERN
 	xmemhdl_Unlock_Handle(stringdatahandle);
@@ -766,7 +766,7 @@ void fediskio_UnlockGlobals(void) {
 // FUNCTION: TIE95 0x21348
 void fediskio_RelockGlobals(void) {
 	/* Rebind the string groups and active font/buffer pointers. */
-	if (musicenabled && TieMusicPolicy_UsesImuse())
+	if (musicenabled && TieMusicPolicy_LoadsFlightMidi())
 		music_buffer = xmemhdl_Lock_Handle(musichandle);
 
 	fediskio_loadstringdata(0);
@@ -792,7 +792,7 @@ void fediskio_FreeFlightHandles(void) {
 	uint16_t i;
 	uint16_t j;
 
-	if (musicenabled && TieMusicPolicy_UsesImuse())
+	if (musicenabled && TieMusicPolicy_LoadsFlightMidi())
 		xmemhdl_Unlock_Handle(musichandle);
 #ifndef TIE_MODERN
 	xmemhdl_Unlock_Handle(stringdatahandle);
@@ -803,7 +803,7 @@ void fediskio_FreeFlightHandles(void) {
 	xmemhdl_Unlock_Handle(log2handle);
 	xmemhdl_Unlock_Handle(replaybufferhandle);
 
-	if (musicenabled && TieMusicPolicy_UsesImuse()) {
+	if (musicenabled && TieMusicPolicy_LoadsFlightMidi()) {
 		xmemhdl_Free_Handle(musichandle);
 		fmusic_freemusic();
 	}

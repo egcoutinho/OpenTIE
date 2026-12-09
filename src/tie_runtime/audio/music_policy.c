@@ -2,6 +2,7 @@
 #include "tie_runtime/audio/imuse_session.h"
 #include "tie_runtime/audio/tftc_music.h"
 
+#include "tie/fscript.h"
 #include "tie/option.h"
 #include "tie/tie.h"
 
@@ -12,6 +13,7 @@ TieMusicSource TieMusicPolicy_Source(void) { return TieAudio_Config()->music_sou
 bool TieMusicPolicy_UsesImuse(void) { return TieMusicPolicy_Source() == TIE_MUSIC_IMUSE; }
 bool TieMusicPolicy_UsesTie98(void) { return TieMusicPolicy_Source() == TIE_MUSIC_TIE98; }
 bool TieMusicPolicy_UsesTftc(void) { return TieMusicPolicy_Source() == TIE_MUSIC_TFTC; }
+bool TieMusicPolicy_LoadsFlightMidi(void) { return TieMusicPolicy_UsesImuse() || TieMusicPolicy_UsesTftc(); }
 void TieMusicPolicy_ResetClock(void) { music_clock_us = 0; }
 
 void TieMusicPolicy_AdvanceTime(int32_t delta_us) {
@@ -29,8 +31,10 @@ void TieMusicPolicy_UpdateFlightMusic(void) {
 }
 
 void TieMusicPolicy_UpdateFrame(void) {
-	if (TieMusicPolicy_UsesTftc())
-		TieTftcMusic_Update(musicenabled ? inflight_music_vol : 0);
+	if (TieMusicPolicy_UsesTftc()) {
+		TieTftcMusic_SetMidiCue(fscript_TftcCuePlaying());
+		TieTftcMusic_Update(musicenabled ? TieImuseSession_MusicGain() : 0.0f);
+	}
 }
 
 void TieMusicPolicy_Shutdown(void) { TieTftcMusic_Shutdown(); }

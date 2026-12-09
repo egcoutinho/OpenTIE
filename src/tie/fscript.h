@@ -1,6 +1,7 @@
 #ifndef TIE_FSCRIPT_H
 #define TIE_FSCRIPT_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -26,6 +27,11 @@ int16_t fscript_MsRefreshScript(void);
 int16_t fscript_MsSetState(int16_t new_state);
 int16_t fscript_MsSetSequence(int16_t seq_id);
 int16_t fscript_MsSetAttribute(int16_t attr_id, int16_t value);
+#ifdef TIE_MODERN
+/* TFTC music mode: TIE's MIDI objective cue is playing (tftc_music.c makes
+ * way for it). */
+bool fscript_TftcCuePlaying(void);
+#endif
 
 /* --- Module-owned globals (consumed by fcallbk.c) ----------------------
  * iMUSE soundIDs for the active / pending tracks plus the active sequence

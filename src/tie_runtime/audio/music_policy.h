@@ -19,6 +19,9 @@ bool TieMusicPolicy_UsesImuse(void);
 bool TieMusicPolicy_UsesTie98(void);
 /* TFTC-C's digital soundtrack, driven by TIE's own music logic. */
 bool TieMusicPolicy_UsesTftc(void);
+/* TIE's flight MIDI music (adlib.lfd) is loaded: for iMUSE, and for TFTC,
+ * which plays its objective cues. */
+bool TieMusicPolicy_LoadsFlightMidi(void);
 void TieMusicPolicy_ResetClock(void);
 void TieMusicPolicy_AdvanceTime(int32_t delta_us);
 uint32_t TieMusicPolicy_NowMs(void);

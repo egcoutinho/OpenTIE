@@ -222,21 +222,7 @@ void soundext_Close_Sound_Scene(int16_t scene, int16_t next_scene) {
 		}
 	}
 
-#ifdef TIE_MODERN
-	/* TFTC: the next screen's piece carries on when it is the same one and
-	 * fades out when that screen asks for none. Restarting the script makes
-	 * it set the next scene's state even when the state number is unchanged. */
-	const bool tftc_change = TieMusicPolicy_UsesTftc() && script_active_gbl;
-	if (tftc_change) {
-		TieTftcMusic_BeginRoomChange();
-		mfscript_MfStartScript(NULL);
-	}
 	soundext_Prep_Sound_Scene(next_scene);
-	if (tftc_change)
-		TieTftcMusic_EndRoomChange();
-#else
-	soundext_Prep_Sound_Scene(next_scene);
-#endif
 }
 
 /*

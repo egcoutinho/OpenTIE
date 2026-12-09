@@ -892,7 +892,7 @@ static void TieSettings_AudioPage(AeronUiContext* ui) {
 	}
 	if (launch.music_source != TIE_MUSIC_TIE98) {
 		if (launch.music_source == TIE_MUSIC_TFTC)
-			AeronUi_Help(ui, "Plays TFTC-C's digital soundtrack. iMUSE and this synthesizer play instead when the TFTC-C folder is unavailable.");
+			AeronUi_Help(ui, "Plays TFTC-C's digital soundtrack. This synthesizer plays TIE's iMUSE music where TFTC-C has none (most cutscenes, some screens, objective cues), and all of it when the TFTC-C folder is unavailable.");
 		const char* midi_backend_labels[3];
 		TieMidiBackendKind midi_backend_kinds[3];
 		int midi_backend_count = 0;

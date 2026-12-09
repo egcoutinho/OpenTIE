@@ -100,9 +100,9 @@ static const char* s_sting_request; /* asked for since the last update */
 static const char* s_sting_pending; /* plays after the current sting */
 static const char* s_sting_last;	/* the last sting allowed to play */
 static uint64_t s_sting_cooldown_us;
-static bool s_room_requested;
+static bool s_midi_cue_playing;		/* as TieTftcMusic_SetMidiCue last said */
+static bool s_midi_cue;				/* TFTC's music has made way for it */
 static bool s_paused;
-static float s_volume = 1.0f;
 
 static void TieTftcVoice_Close(TieTftcVoice* v) {
 	if (v->stream)
@@ -199,6 +199,7 @@ static void TieTftcMusic_StartSting(const char* file) {
 
 static void TieTftcMusic_ClearStings(void) {
 	s_sting = false;
+	s_midi_cue = false;
 	s_sting_request = NULL;
 	s_sting_pending = NULL;
 	s_sting_last = NULL;
@@ -229,7 +230,6 @@ void TieTftcMusic_StopFlight(void) {
 }
 
 void TieTftcMusic_PlayRoom(const char* file) {
-	s_room_requested = true;
 	s_pending = 0;
 	s_state = 0;
 	TieTftcMusic_ClearStings();
@@ -240,11 +240,17 @@ void TieTftcMusic_PlayRoom(const char* file) {
 	TieTftcMusic_Start(file, file && !s_voice.stream ? TFTC_FADE_US : TFTC_ROOM_FADE_US);
 }
 
-void TieTftcMusic_BeginRoomChange(void) { s_room_requested = false; }
+void TieTftcMusic_SetMidiCue(bool playing) { s_midi_cue_playing = playing; }
 
-void TieTftcMusic_EndRoomChange(void) {
-	if (!s_room_requested)
-		TieTftcMusic_PlayRoom(NULL);
+/* After a sting or a MIDI cue: the next sting, or the current state. */
+static void TieTftcMusic_Resume(void) {
+	const char* next = s_sting_pending;
+	s_sting = false;
+	s_sting_pending = NULL;
+	if (next && s_state)
+		TieTftcMusic_StartSting(next);
+	else
+		TieTftcMusic_Start(s_state ? s_state_files[s_state] : NULL, TFTC_SWITCH_US);
 }
 
 void TieTftcMusic_Pause(bool paused) {
@@ -260,9 +266,18 @@ void TieTftcMusic_Pause(bool paused) {
 	}
 }
 
-void TieTftcMusic_Update(int volume) {
+void TieTftcMusic_Update(float gain) {
 	const uint64_t now = Aeron_NowUs();
-	s_volume = (float)(volume < 0 ? 0 : volume > 16 ? 16 : volume) / 16.0f;
+
+	/* TIE's MIDI objective cue: TFTC's music makes way, then comes back. */
+	if (s_midi_cue_playing && !s_midi_cue && s_state) {
+		s_midi_cue = true;
+		s_sting = false;
+		TieTftcMusic_Start(NULL, TFTC_SWITCH_US);
+	} else if (!s_midi_cue_playing && s_midi_cue) {
+		s_midi_cue = false;
+		TieTftcMusic_Resume();
+	}
 
 	/* A flight state change, once the current state has had its time. */
 	if (s_pending && s_pending != s_state &&
@@ -273,8 +288,9 @@ void TieTftcMusic_Update(int volume) {
 		/* XWA's ramp: ignores the cooldown, not the repeat rule. */
 		const bool ramp = from == TFTC_STATE_INTRO && s_state >= TFTC_STATE_REBELS && s_state <= TFTC_STATE_RED &&
 						  TieTftcMusic_AllowSting(s_ramp_file, TFTC_STING_NO_COOLDOWN, now);
-		if (s_sting && s_state < TFTC_STATE_FAILURE) {
-			/* The sting plays out; its end starts the new state's piece. */
+		if (s_midi_cue || (s_sting && s_state < TFTC_STATE_FAILURE)) {
+			/* The sting or MIDI cue plays out; its end starts the new
+			 * state's piece. */
 			if (ramp)
 				s_sting_pending = s_ramp_file;
 		} else if (ramp) {
@@ -289,15 +305,13 @@ void TieTftcMusic_Update(int volume) {
 
 	/* A sting asked for in flight: after the one playing, else now. */
 	if (s_sting_request && s_state) {
-		if (s_sting)
+		if (s_sting || s_midi_cue)
 			s_sting_pending = s_sting_request;
 		else
 			TieTftcMusic_StartSting(s_sting_request);
 		s_sting_request = NULL;
 	}
 
-	/* The "Music Volume During Speech" setting, as iMUSE applies it to MIDI. */
-	const float gain = s_volume * TieImuseSession_MusicDuckGain();
 	if (s_fading.stream) {
 		if (now - s_fading.fade_start_us >= s_fading.fade_us || !TieTftcVoice_Fill(&s_fading))
 			TieTftcVoice_Close(&s_fading);
@@ -308,14 +322,8 @@ void TieTftcMusic_Update(int volume) {
 		if (TieTftcVoice_Fill(&s_voice)) {
 			Aeron_AudioStreamSetGain(s_voice.stream, gain * TieTftcVoice_Fade(&s_voice, now));
 		} else if (s_sting) {
-			/* The sting has ended: the next one, or the current state. */
-			const char* next = s_sting_pending;
-			s_sting = false;
-			s_sting_pending = NULL;
-			if (next && s_state)
-				TieTftcMusic_StartSting(next);
-			else
-				TieTftcMusic_Start(s_state ? s_state_files[s_state] : NULL, TFTC_SWITCH_US);
+			/* The sting has ended. */
+			TieTftcMusic_Resume();
 		} else {
 			/* Keeps its file, so a finished piece is not restarted. */
 			const char* file = s_voice.file;

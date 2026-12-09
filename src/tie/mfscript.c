@@ -8,6 +8,7 @@
 
 #include <imuse/filelist.h>
 #include <imuse/lolevel.h>
+#include <stdbool.h>
 #include <string.h>
 
 /* Interactive music transition opcodes:
@@ -477,10 +478,22 @@ static void mfscript_ChgJumpOnBeat(intptr_t sound1, intptr_t sound2, int16_t end
 								   int16_t jumpHook2);
 
 #ifdef TIE_MODERN
+/* TFTC music mode. Where TFTC-C has a recording for a screen state or a
+ * sequence, the TFTC player plays it; everywhere else the MIDI script below
+ * plays its own piece, as with iMUSE. Moving between the two, the one
+ * playing fades out and the other starts from silence. */
+
+/* The MIDI script is playing the current piece. */
+static bool s_tftc_midi_live;
+/* Set while the TFTC code runs the MIDI script's own code for a call. */
+static bool s_tftc_midi_call;
+
+/* iMUSE fades in 60 Hz ticks: 0.3 s, as TFTC's front end pieces fade. */
+enum { TFTC_MIDI_FADE_TICKS = 18 };
+
 /* TFTC-C's front end piece for a soundNames entry, or NULL where it has
- * none: those screens are silent with TFTC music until iMUSE fills them in
- * (phase C). A piece plays from its start and loops; the script's cue
- * changes within one piece have no counterpart in it. */
+ * none. A piece plays from its start and loops; the script's cue changes
+ * within one piece have no counterpart in it. */
 static const char* mfscript_TftcFile(int nameIndex) {
 	switch (nameIndex) {
 		case 6: /* stately */
@@ -503,45 +516,120 @@ static const char* mfscript_TftcFile(int nameIndex) {
 }
 
 static const char* mfscript_TftcStateFile(int16_t state) {
+	/* The successful-mission debriefing (soundext.c's states 17 and 18,
+	 * "phew"): TFTC's victory piece. */
+	if (state == 17 || state == 18)
+		return "Music/FRWIN.IMC";
 	return state >= 0 && state < NUM_STATES ? mfscript_TftcFile(stateRefs[state].nameIndex) : NULL;
 }
 
-/* With TFTC the script only tracks which piece is current; the TFTC player
- * plays it in place of the MIDI. */
-static int16_t mfscript_TftcSetState(int16_t state) {
-	if (state == -1 || state == currentState)
-		return currentState;
-	currentState = state;
-	if (!currentSequence)
-		TieTftcMusic_PlayRoom(mfscript_TftcStateFile(state));
-	return state;
+/* A sequence is TFTC's when its first cue has a TFTC piece. */
+static const char* mfscript_TftcSequenceFile(int16_t sequence) {
+	const int16_t current = currentSequence;
+	currentSequence = sequence;
+	const CueRef* sqp = mfscript_GetSequence();
+	currentSequence = current;
+	return sqp ? mfscript_TftcFile(sqp[0].nameIndex) : NULL;
 }
 
-static int16_t mfscript_TftcSetCuePoint(int16_t cuePoint) {
-	if (cuePoint == -1 || !currentSequence || cuePoint == currentCuePoint)
-		return currentCuePoint;
-	CueRef* sqp = mfscript_GetSequence();
-	if (!sqp)
-		return currentCuePoint;
-	currentCuePoint = cuePoint;
-	TieTftcMusic_PlayRoom(mfscript_TftcFile(sqp[cuePoint].nameIndex));
-	return cuePoint;
+/* Runs the MIDI script's own code for `fn`; calls it makes on itself stay
+ * in the MIDI script. */
+static int16_t mfscript_TftcMidi(int16_t (*fn)(int16_t), int16_t arg) {
+	const bool outer = s_tftc_midi_call;
+	s_tftc_midi_call = true;
+	const int16_t result = fn(arg);
+	s_tftc_midi_call = outer;
+	return result;
+}
+
+/* The MIDI piece fades out (a sound faded to silence stops). */
+static void mfscript_TftcFadeMidi(void) {
+	if (!s_tftc_midi_live)
+		return;
+	s_tftc_midi_live = false;
+	lolevel_ImClearTrigger(-1, -1, -1);
+	for (intptr_t sound = lolevel_ImGetNextSound(0); sound > 0; sound = lolevel_ImGetNextSound(sound))
+		lolevel_ImFadeParam(sound, IM_PARAM_VOLALT, 0, TFTC_MIDI_FADE_TICKS);
+}
+
+/* The TFTC piece fades out and the MIDI script takes over from silence. */
+static void mfscript_TftcEnterMidi(void) {
+	if (s_tftc_midi_live)
+		return;
+	TieTftcMusic_PlayRoom(NULL);
+	lolevel_ImClearTrigger(-1, -1, -1);
+	lolevel_ImStopAllSounds();
+	s_tftc_midi_live = true;
+}
+
+static int16_t mfscript_TftcSetState(int16_t state) {
+	if (state == -1)
+		return currentState;
+	/* As in the MIDI script, a sequence playing keeps the music. */
+	if (currentSequence) {
+		currentState = state;
+		return state;
+	}
+	const char* file = mfscript_TftcStateFile(state);
+	if (file) {
+		mfscript_TftcFadeMidi();
+		currentState = state;
+		TieTftcMusic_PlayRoom(file);
+		return state;
+	}
+	if (s_tftc_midi_live && state == currentState)
+		return state;
+	mfscript_TftcEnterMidi();
+	return mfscript_TftcMidi(mfscript_MfSetState, state);
 }
 
 static int16_t mfscript_TftcSetSequence(int16_t sequence) {
-	if (sequence == -1 || sequence == currentSequence)
+	if (sequence == -1)
+		return currentSequence;
+	if (sequence == currentSequence)
 		return currentSequence;
 	if (sequence) {
-		currentSequence = sequence;
-		currentCuePoint = -1;
-		mfscript_TftcSetCuePoint(0);
-	} else if (currentSequence) {
-		currentSequence = 0;
-		currentCuePoint = -1;
-		TieTftcMusic_PlayRoom(mfscript_TftcStateFile(currentState));
+		const char* file = mfscript_TftcSequenceFile(sequence);
+		if (file) {
+			mfscript_TftcFadeMidi();
+			currentSequence = sequence;
+			currentCuePoint = 0;
+			TieTftcMusic_PlayRoom(file);
+			return sequence;
+		}
+		mfscript_TftcEnterMidi();
+		return mfscript_TftcMidi(mfscript_MfSetSequence, sequence);
 	}
-	return currentSequence;
+
+	/* The sequence ends: the state's music takes over. From MIDI to MIDI
+	 * the script makes its own way back. */
+	const char* file = mfscript_TftcStateFile(currentState);
+	if (!file && s_tftc_midi_live)
+		return mfscript_TftcMidi(mfscript_MfSetSequence, 0);
+	currentSequence = 0;
+	currentCuePoint = -1;
+	if (file) {
+		mfscript_TftcFadeMidi();
+		TieTftcMusic_PlayRoom(file);
+		return 0;
+	}
+	mfscript_TftcEnterMidi();
+	const int16_t state = currentState;
+	currentState = 0;
+	mfscript_TftcMidi(mfscript_MfSetState, state);
+	return 0;
 }
+
+static int16_t mfscript_TftcSetCuePoint(int16_t cuePoint) {
+	if (cuePoint == -1 || !currentSequence)
+		return currentCuePoint;
+	if (s_tftc_midi_live)
+		return mfscript_TftcMidi(mfscript_MfSetCuePoint, cuePoint);
+	/* TFTC's sequences are one piece (combat chamber, launch). */
+	currentCuePoint = cuePoint;
+	return cuePoint;
+}
+
 #endif
 
 /* --- Public API --- */
@@ -562,8 +650,10 @@ int16_t mfscript_MfStartScript(void* idp) {
 // FUNCTION: TIE95 0x87C28
 int16_t mfscript_MfStopScript(void) {
 #ifdef TIE_MODERN
-	if (TieMusicPolicy_UsesTftc())
+	if (TieMusicPolicy_UsesTftc()) {
 		TieTftcMusic_PlayRoom(NULL);
+		s_tftc_midi_live = false;
+	}
 #endif
 	lolevel_ImPrintf("Stop script!...");
 	lolevel_ImStopAllSounds();
@@ -584,7 +674,7 @@ int16_t mfscript_MfSetState(int16_t state) {
 	int i;
 
 #ifdef TIE_MODERN
-	if (TieMusicPolicy_UsesTftc())
+	if (TieMusicPolicy_UsesTftc() && !s_tftc_midi_call)
 		return mfscript_TftcSetState(state);
 #endif
 	if (state == -1 || state == currentState)
@@ -634,7 +724,7 @@ int16_t mfscript_MfSetSequence(int16_t sequence) {
 	int16_t newState = 0;
 
 #ifdef TIE_MODERN
-	if (TieMusicPolicy_UsesTftc())
+	if (TieMusicPolicy_UsesTftc() && !s_tftc_midi_call)
 		return mfscript_TftcSetSequence(sequence);
 #endif
 	if (sequence == -1 || sequence == currentSequence)
@@ -691,7 +781,7 @@ int16_t mfscript_MfSetCuePoint(int16_t cuePoint) {
 	int i;
 
 #ifdef TIE_MODERN
-	if (TieMusicPolicy_UsesTftc())
+	if (TieMusicPolicy_UsesTftc() && !s_tftc_midi_call)
 		return mfscript_TftcSetCuePoint(cuePoint);
 #endif
 	if (cuePoint == -1 || !currentSequence)
