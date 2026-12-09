@@ -399,6 +399,23 @@ static void fscript_TftcPlayCue(int16_t seq_id) {
 	tftcCuePri = sequencePriorities[seq_id];
 }
 
+void fscript_StopMusic(void) {
+	TieImuseSession_StopMusic();
+	if (nextID)
+		filelist_ImUnloadSound(nextID);
+	if (sequenceID)
+		filelist_ImUnloadSound(sequenceID);
+	sequenceID = 0;
+	nextID = 0;
+	currentID = 0;
+	playingState = 0;
+	currentState = 0;
+	currentSequence = 0;
+	sequencePri = 0;
+	tftcCueID = 0;
+	tftcCuePri = 0;
+}
+
 bool fscript_TftcCuePlaying(void) {
 	if (tftcCueID && lolevel_ImGetParam(tftcCueID, PARAM_MARKER) <= 0)
 		tftcCueID = 0;

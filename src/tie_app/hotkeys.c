@@ -54,6 +54,16 @@ static void TieHotkeys_ProcessFullscreen(const AeronInputSnapshot* input) {
 	TieInput_SuppressKey(trigger);
 }
 
+static void TieHotkeys_ProcessMusic(const AeronInputSnapshot* input) {
+	const int trigger = TieHotkeys_Trigger(input, TIE_KEYBOARD_SHORTCUT_MUSIC);
+	if (trigger < 0)
+		return;
+	TieSettings_ToggleMusicSource();
+	/* Kept from the game even when nothing switches: TIE would read it as
+	 * Alt+S, sound effects off. */
+	TieInput_SuppressKey(trigger);
+}
+
 static bool TieHotkeys_ControllerStartPressed(const AeronInputSnapshot* input) {
 	if (!input)
 		return false;
@@ -111,6 +121,7 @@ TieHotkeysFrame TieHotkeys_Process(TieHotkeys* hotkeys, const AeronInputSnapshot
 	if (!TieSettings_CapturesKeyboard()) {
 		TieHotkeys_ProcessDebugUi(input);
 		TieHotkeys_ProcessFullscreen(input);
+		TieHotkeys_ProcessMusic(input);
 	}
 	const bool was_open = TieSettings_Open();
 	frame.menu_open = TieHotkeys_ProcessSettings(input);

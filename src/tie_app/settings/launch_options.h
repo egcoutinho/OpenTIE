@@ -16,6 +16,9 @@ void TieLaunchOptions_Get(TieAppLaunchOptions* out);
 bool TieLaunchOptions_Set(const TieAppLaunchOptions* options);
 /* Saving does not clear this; only a process restart changes the active baseline. */
 bool TieLaunchOptions_RestartRequired(void);
+/* The music source changed while running (iMUSE <-> TFTC): it is both the
+ * running and the requested source, and is saved on the next flush. */
+void TieLaunchOptions_SetLiveMusicSource(TieMusicSource source);
 bool TieLaunchOptions_Flush(char* error, size_t error_capacity);
 
 #endif

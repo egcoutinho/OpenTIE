@@ -37,6 +37,13 @@ void TieSettings_Toggle(void);
 
 /* Flushes option owners and commits open binding drafts. */
 bool TieSettings_Flush(char* error, size_t error_capacity);
+/* Switch the running music between iMUSE and TFTC-C and save the choice.
+ * False, changing nothing, when the switch is not possible: no valid TFTC-C
+ * folder, CD Music running, or `source` already playing. */
+bool TieSettings_SwitchMusicSource(TieMusicSource source);
+/* The music source hotkey: iMUSE <-> TFTC-C. Does nothing while CD Music
+ * is chosen and waits for a restart. */
+void TieSettings_ToggleMusicSource(void);
 
 /* Builds and submits the menu UI for this frame. Call after
  * TieRemaster_Frame so the menu layer composites above the game.

@@ -364,6 +364,27 @@ void msg_messageprintf(uint16_t template_id) {
 	}
 }
 
+#ifdef TIE_MODERN
+void msg_noticeprintf(const char* text) {
+	if (messagequeue[0].template_idx != (uint16_t)0xFFFF) {
+		const uint8_t type = messagequeue[0].msg_type;
+		if (type != 3 && type != 6 && type != 7)
+			return;
+	}
+	MsgHistoryEntry entry;
+	memset(&entry, 0, sizeof entry);
+	/* Any template id marks the slot as showing; the body is the text. */
+	entry.template_idx = MSG_PAUSED;
+	entry.msg_type = 6;
+	entry.side = messageside;
+	entry.body[0] = 6;
+	strncpy(&entry.body[1], text, sizeof entry.body - 2);
+	messagequeue[0] = entry;
+	msg_messagedisplay();
+	timers[TIMER_MSG] = 472; /* 2 s at 236 ticks a second */
+}
+#endif
+
 /* --- msg_movecurrentmessageinqueue -- */
 
 // FUNCTION: TIE95 0x33544

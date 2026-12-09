@@ -1222,6 +1222,8 @@ uint8_t lastmusicstate;
  * range doubles from then on, as TFTC's hook does. Separate from
  * entercombatflag, which keeps driving the iMUSE and CD music rules. */
 static uint8_t tftc_music_encountered;
+/* A mission is running: from its start to TIE_SIM_PHASE_AFTER_MISSION. */
+static uint8_t tie_missionmusic;
 
 #endif
 
@@ -1557,8 +1559,10 @@ void tie_simulator(int replay_mode) {
 #ifdef TIE_MODERN
 			/* TFTC: the front end piece makes way for the intro state;
 			 * tie_updatemusic moves it on from there. */
+			/* Reset in every mode: the music can switch to TFTC mid-mission. */
+			tftc_music_encountered = 0;
+			tie_missionmusic = 1;
 			if (TieMusicPolicy_UsesTftc()) {
-				tftc_music_encountered = 0;
 				TieTftcMusic_PlayRoom(NULL);
 				if (musicenabled)
 					TieTftcMusic_SetFlightState(1);
@@ -1577,6 +1581,7 @@ void tie_simulator(int replay_mode) {
 #ifdef TIE_MODERN
 		if (continuation->phase == TIE_SIM_PHASE_AFTER_MISSION) {
 			TIE_FLIGHT_TRACE_END_MISSION();
+			tie_missionmusic = 0;
 			if (TieMusicPolicy_UsesTie98())
 				cdaudio_Close_Device();
 			if (TieMusicPolicy_UsesTftc())
@@ -3170,6 +3175,19 @@ static int16_t tie_tftcmusicstate(void) {
  * hostile proximity, missile locks, and force balance determine the music
  * state and intensity. */
 // FUNCTION: TIE95 0x57C7C
+#ifdef TIE_MODERN
+bool tie_switchflightmusic(bool tftc) {
+	/* Flight sound, missions and replays alike. */
+	if (frontendflag != 0)
+		return false;
+	fscript_StopMusic();
+	timers[TIMER_MUSIC_CHANGE] = 0;
+	if (tie_missionmusic && !replayviewmode && !TieFlightPause_IsActive())
+		msg_noticeprintf(tftc ? "Music: TFTC-C" : "Music: iMUSE");
+	return true;
+}
+#endif
+
 void tie_updatemusic(void) {
 	uint16_t ships_per_side[6];
 	uint16_t i;

@@ -32,5 +32,7 @@ bool TieMidiBackend_Available(TieMidiBackendKind kind);
 void TieAudio_Configure(const TieAudioConfig* config);
 const TieAudioConfig* TieAudio_Config(void);
 bool TieAudio_SetMusicDuckingVolumePercent(int percent);
+/* A live music source switch (TieMusicPolicy_SwitchSource). */
+void TieAudio_SetMusicSource(TieMusicSource source);
 
 #endif

@@ -39,6 +39,12 @@ int16_t mfscript_MfSetState(int16_t state);
 int16_t mfscript_MfSetSequence(int16_t sequence);
 int16_t mfscript_MfSetCuePoint(int16_t cuePoint);
 int16_t mfscript_MfSetAttribute(int16_t number, int16_t val);
+#ifdef TIE_MODERN
+/* The music source has changed (music_policy.c): the piece playing stops
+ * and the script asks the new source for the same state, sequence and cue,
+ * each from its start. */
+void mfscript_RestartMusic(void);
+#endif
 
 #ifdef __cplusplus
 }

@@ -36,6 +36,9 @@ void TieImuseSession_Advance(int32_t elapsed_us);
 /* The level iMUSE plays its music at right now, 0..1 (master, music volume
  * and speech ducking), so digital music matches MIDI music. 1 before Open. */
 float TieImuseSession_MusicGain(void);
+/* Stop the music iMUSE plays (MUSIC and DIPPED groups) and its triggers;
+ * sound effects and speech carry on. No-op before Open. */
+void TieImuseSession_StopMusic(void);
 bool TieImuseSession_SetMusicDuckingVolumePercent(int percent);
 
 /* Filelist adapters for flight music, whose original load callback returned

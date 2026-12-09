@@ -1684,6 +1684,13 @@ int16_t tie_checkobjecteyexyz(uint16_t obj_idx, uint16_t bound);
 int16_t tie_checkstaticobjecteyexyz(int16_t wx, int16_t wy, int16_t wz, uint16_t bound);
 void tie_updatetime(void);
 void tie_updatemusic(void);
+#ifdef TIE_MODERN
+/* The music source has changed (music_policy.c). With flight sound (a
+ * mission or a replay) the flight music stops and the next music update
+ * starts the new source's piece; in a running, unpaused mission the
+ * message bar names the source. False, doing nothing, in the front end. */
+bool tie_switchflightmusic(bool tftc);
+#endif
 void tie_updatemusic_tie98(void);
 
 /* --------------------------------------------------------------------------

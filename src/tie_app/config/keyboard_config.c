@@ -50,6 +50,15 @@ static bool ReadSource(const AeronConfigNode* node, AeronKeyChord* source, char*
 
 static bool AddSource(TieKeyboardBindings* profile, TieInputAction action, AeronKeyChord source, char* error,
 					  size_t capacity) {
+	if (TieKeyboardMapping_Shortcut(source) != TIE_KEYBOARD_SHORTCUT_NONE) {
+		/* A key reserved after it was bound (Ctrl+Alt+S, the music source
+		 * switch): the binding goes, as Escape's did in version 6. */
+		char text[64];
+		TieKeyboardMapping_FormatSource(text, sizeof text, source);
+		Aeron_LogWarn("tie.config", "Removed %s binding for %s; %s is reserved", text,
+					  TieInputActions_ToName(action), text);
+		return true;
+	}
 	if (!TieKeyboardMapping_SourceValid(source))
 		return ConfigError(error, capacity, "keyboard source '%s' is reserved or unsupported",
 						   AeronKey_Name((AeronKey)source.key));

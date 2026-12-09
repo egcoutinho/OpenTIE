@@ -452,8 +452,8 @@ void soundext_Action_iMuse(int16_t state, Sound* the_sound, int16_t var1, int16_
 #ifdef TIE_MODERN
 			if (TieMusicPolicy_UsesTie98())
 				FrontendWaveStream_Pause();
-			if (TieMusicPolicy_UsesTftc())
-				TieTftcMusic_Pause(true);
+			/* In every mode: the source can switch while paused. */
+			TieTftcMusic_Pause(true);
 #endif
 			lolevel_ImPause();
 			group_vol_gbl = lolevel_ImSetGroupVol(IMUSE_GROUP_MASTER, 0);
@@ -464,8 +464,7 @@ void soundext_Action_iMuse(int16_t state, Sound* the_sound, int16_t var1, int16_
 #ifdef TIE_MODERN
 			if (TieMusicPolicy_UsesTie98())
 				FrontendWaveStream_Resume();
-			if (TieMusicPolicy_UsesTftc())
-				TieTftcMusic_Pause(false);
+			TieTftcMusic_Pause(false);
 #endif
 			break;
 		case 3:

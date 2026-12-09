@@ -91,6 +91,15 @@ bool TieLaunchOptions_RestartRequired(void) {
 	return !TieLaunchOptions_LaunchOptionsEqual(&g_launch_options.requested, &active);
 }
 
+void TieLaunchOptions_SetLiveMusicSource(TieMusicSource source) {
+	if (!g_launch_options.configured)
+		return;
+	g_launch_options.active.music_source = source;
+	g_launch_options.requested.music_source = source;
+	g_launch_options.dirty =
+		!TieLaunchOptions_LaunchOptionsEqual(&g_launch_options.requested, &g_launch_options.persisted);
+}
+
 bool TieLaunchOptions_Flush(char* error, size_t error_capacity) {
 	if (!g_launch_options.configured || !g_launch_options.dirty)
 		return true;

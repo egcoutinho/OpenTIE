@@ -20,6 +20,7 @@
 #include "tie_app/setup/installation.h"
 #include "tie_app/setup/installation_ui.h"
 #include "tie_remaster/remaster.h"
+#include "tie_runtime/audio/music_policy.h"
 #include "tie_runtime/input/controller_mapping.h"
 #include "tie_runtime/runtime/runtime.h"
 
@@ -318,6 +319,26 @@ bool TieSettings_Flush(char* error, size_t error_capacity) {
 	return !g_settings.open ||
 		   (TieControllerSettings_Commit(&g_settings.controller, g_settings.config, error, error_capacity) &&
 			TieKeyboardSettings_Commit(&g_settings.keyboard, g_settings.config, error, error_capacity));
+}
+
+bool TieSettings_SwitchMusicSource(TieMusicSource source) {
+	const TieMusicSource running = TieMusicPolicy_Source();
+	if (!g_settings.has_tftc || source == running || (running != TIE_MUSIC_IMUSE && running != TIE_MUSIC_TFTC) ||
+		(source != TIE_MUSIC_IMUSE && source != TIE_MUSIC_TFTC))
+		return false;
+	TieMusicPolicy_SwitchSource(source);
+	/* Saved with the other settings, as the fullscreen hotkey's change is. */
+	TieLaunchOptions_SetLiveMusicSource(source);
+	return true;
+}
+
+void TieSettings_ToggleMusicSource(void) {
+	TieAppLaunchOptions launch;
+	memset(&launch, 0, sizeof launch);
+	TieLaunchOptions_Get(&launch);
+	if (launch.music_source == TIE_MUSIC_TIE98)
+		return;
+	TieSettings_SwitchMusicSource(TieMusicPolicy_Source() == TIE_MUSIC_TFTC ? TIE_MUSIC_IMUSE : TIE_MUSIC_TFTC);
 }
 
 static bool TieSettings_SettingsClose(void) {
@@ -889,10 +910,13 @@ static void TieSettings_AudioPage(AeronUiContext* ui) {
 	if (AeronUi_Selector(ui, "Music Source", &music_source, music_source_labels, music_source_count)) {
 		launch.music_source = music_source_kinds[music_source];
 		launch_changed = true;
+		/* Between iMUSE and TFTC the music changes now; CD Music still
+		 * takes a restart. */
+		TieSettings_SwitchMusicSource(launch.music_source);
 	}
 	if (launch.music_source != TIE_MUSIC_TIE98) {
 		if (launch.music_source == TIE_MUSIC_TFTC)
-			AeronUi_Help(ui, "Plays TFTC-C's digital soundtrack. This synthesizer plays TIE's iMUSE music where TFTC-C has none (most cutscenes, some screens, objective cues), and all of it when the TFTC-C folder is unavailable.");
+			AeronUi_Help(ui, "Plays TFTC-C's digital soundtrack. This synthesizer plays TIE's iMUSE music where TFTC-C has none (most cutscenes, some screens, objective cues), and all of it when the TFTC-C folder is unavailable. Ctrl+Alt+S switches between iMUSE and TFTC while playing.");
 		const char* midi_backend_labels[3];
 		TieMidiBackendKind midi_backend_kinds[3];
 		int midi_backend_count = 0;

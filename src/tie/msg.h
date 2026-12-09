@@ -73,6 +73,13 @@ void msg_messageupdate(void);
 /* Reset the queue to empty (messagecnt=0, slot 0 template_idx=0xFFFF). */
 void msg_clearmessagequeue(void);
 
+#ifdef TIE_MODERN
+/* A two second notice on the message bar, styled as a system message (type
+ * 6, as the pause message) and never in the message log. A mission message
+ * on the bar keeps it: the notice is then not shown. */
+void msg_noticeprintf(const char* text);
+#endif
+
 /* Tick +1 on messagequeue[0].age (no-op when the slot is empty). */
 void msg_updatemessageage(void);
 

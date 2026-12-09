@@ -46,6 +46,10 @@ TieKeyboardShortcut TieKeyboardMapping_Shortcut(AeronKeyChord source) {
 	if (key == AERON_KEY_A + ('m' - 'a') &&
 		(mod & (AERON_KEY_MOD_CTRL | AERON_KEY_MOD_ALT)) == (AERON_KEY_MOD_CTRL | AERON_KEY_MOD_ALT))
 		return TIE_KEYBOARD_SHORTCUT_MOUSE;
+	/* Ctrl+Alt+S: switch the music between iMUSE and TFTC-C. TIE's own
+	 * Alt+S (sound effects on/off) has no Ctrl. */
+	if (key == AERON_KEY_A + ('s' - 'a') && mod == (AERON_KEY_MOD_CTRL | AERON_KEY_MOD_ALT))
+		return TIE_KEYBOARD_SHORTCUT_MUSIC;
 	return TIE_KEYBOARD_SHORTCUT_NONE;
 }
 

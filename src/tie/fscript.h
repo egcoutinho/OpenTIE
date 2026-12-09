@@ -31,6 +31,9 @@ int16_t fscript_MsSetAttribute(int16_t attr_id, int16_t value);
 /* TFTC music mode: TIE's MIDI objective cue is playing (tftc_music.c makes
  * way for it). */
 bool fscript_TftcCuePlaying(void);
+/* Music source switch: the flight music (and an objective cue) stops and
+ * the script starts over from no state. */
+void fscript_StopMusic(void);
 #endif
 
 /* --- Module-owned globals (consumed by fcallbk.c) ----------------------

@@ -6,6 +6,7 @@
 
 #include <imuse/commands.h>
 #include <imuse/groups.h>
+#include <imuse/lolevel.h>
 #include <imuse/midi_backend.h>
 #include <limits.h>
 #include <stddef.h>
@@ -148,6 +149,21 @@ float TieImuseSession_MusicGain(void) {
 	/* The effective volume of the group iMUSE plays music in: master,
 	 * music volume and speech ducking (commands.c), as MIDI music gets it. */
 	return (float)imuse_get_group_volume(im, IMUSE_GROUP_DIPPED) / 127.0f;
+}
+
+void TieImuseSession_StopMusic(void) {
+	if (!im)
+		return;
+	intptr_t sound = imuse_next_sound(im, 0);
+	while (sound > 0) {
+		const intptr_t next = imuse_next_sound(im, sound);
+		const int group = imuse_get_param(im, sound, IMUSE_PARAM_SOUND_GROUP);
+		if (group == IMUSE_GROUP_MUSIC || group == IMUSE_GROUP_DIPPED) {
+			imuse_clear_trigger(im, sound, -1, -1);
+			imuse_stop_sound(im, sound);
+		}
+		sound = next;
+	}
 }
 
 /* The fmusic id is carried pointer-width and never dereferenced by the

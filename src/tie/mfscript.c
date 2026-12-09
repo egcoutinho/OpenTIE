@@ -487,6 +487,9 @@ static void mfscript_ChgJumpOnBeat(intptr_t sound1, intptr_t sound2, int16_t end
 static bool s_tftc_midi_live;
 /* Set while the TFTC code runs the MIDI script's own code for a call. */
 static bool s_tftc_midi_call;
+/* mfscript_RestartMusic is running: stopping "all sounds" stops only the
+ * music, so speech and sound effects carry on. */
+static bool s_restarting;
 
 /* iMUSE fades in 60 Hz ticks: 0.3 s, as TFTC's front end pieces fade. */
 enum { TFTC_MIDI_FADE_TICKS = 18 };
@@ -557,8 +560,12 @@ static void mfscript_TftcEnterMidi(void) {
 	if (s_tftc_midi_live)
 		return;
 	TieTftcMusic_PlayRoom(NULL);
-	lolevel_ImClearTrigger(-1, -1, -1);
-	lolevel_ImStopAllSounds();
+	if (s_restarting) {
+		TieImuseSession_StopMusic();
+	} else {
+		lolevel_ImClearTrigger(-1, -1, -1);
+		lolevel_ImStopAllSounds();
+	}
 	s_tftc_midi_live = true;
 }
 
@@ -618,6 +625,36 @@ static int16_t mfscript_TftcSetSequence(int16_t sequence) {
 	currentState = 0;
 	mfscript_TftcMidi(mfscript_MfSetState, state);
 	return 0;
+}
+
+void mfscript_RestartMusic(void) {
+	const int16_t state = currentState;
+	const int16_t sequence = currentSequence;
+	const int16_t cue = currentCuePoint;
+	/* A piece TFTC-C has no recording for is the MIDI script's in both
+	 * modes: it plays on, and only the mode changes. */
+	const char* file = sequence ? mfscript_TftcSequenceFile(sequence) : mfscript_TftcStateFile(state);
+	if ((state || sequence) && !file) {
+		s_tftc_midi_live = TieMusicPolicy_UsesTftc();
+		return;
+	}
+	TieTftcMusic_PlayRoom(NULL);
+	TieImuseSession_StopMusic();
+	s_tftc_midi_live = false;
+	currentState = 0;
+	currentSequence = 0;
+	currentCuePoint = -1;
+	s_restarting = true;
+	if (sequence) {
+		/* From no state, as the script starts a sequence at the opening. */
+		mfscript_MfSetSequence(sequence);
+		if (cue > 0)
+			mfscript_MfSetCuePoint(cue);
+		currentState = state;
+	} else if (state) {
+		mfscript_MfSetState(state);
+	}
+	s_restarting = false;
 }
 
 static int16_t mfscript_TftcSetCuePoint(int16_t cuePoint) {
@@ -1000,7 +1037,12 @@ static void mfscript_DoChange(ChangeRef* cgp, intptr_t sound1, intptr_t sound2) 
 				lolevel_ImSetHook(sound2, 0);
 				return;
 			}
-			lolevel_ImStopAllSounds();
+#ifdef TIE_MODERN
+			if (s_restarting)
+				TieImuseSession_StopMusic();
+			else
+#endif
+				lolevel_ImStopAllSounds();
 			sound1 = 0;
 		}
 

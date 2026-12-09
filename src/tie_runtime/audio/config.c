@@ -8,6 +8,8 @@ void TieAudio_Configure(const TieAudioConfig* config) {
 
 const TieAudioConfig* TieAudio_Config(void) { return &s_audio_config; }
 
+void TieAudio_SetMusicSource(TieMusicSource source) { s_audio_config.music_source = source; }
+
 bool TieAudio_SetMusicDuckingVolumePercent(int percent) {
 	if ((unsigned int)percent > 100u)
 		return false;

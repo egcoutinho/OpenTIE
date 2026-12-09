@@ -3,6 +3,8 @@
 #include "tie_runtime/audio/tftc_music.h"
 
 #include "tie/fscript.h"
+#include "tie/gamesnd.h"
+#include "tie/mfscript.h"
 #include "tie/option.h"
 #include "tie/tie.h"
 
@@ -31,10 +33,22 @@ void TieMusicPolicy_UpdateFlightMusic(void) {
 }
 
 void TieMusicPolicy_UpdateFrame(void) {
-	if (TieMusicPolicy_UsesTftc()) {
+	/* The TFTC player is updated whatever the source, so a piece still
+	 * fading out after a switch to iMUSE ends; idle, it does nothing. */
+	if (TieMusicPolicy_UsesTftc())
 		TieTftcMusic_SetMidiCue(fscript_TftcCuePlaying());
-		TieTftcMusic_Update(musicenabled ? TieImuseSession_MusicGain() : 0.0f);
-	}
+	TieTftcMusic_Update(musicenabled ? TieImuseSession_MusicGain() : 0.0f);
+}
+
+void TieMusicPolicy_SwitchSource(TieMusicSource source) {
+	if (source == TieMusicPolicy_Source())
+		return;
+	TieTftcMusic_PlayRoom(NULL);
+	TieAudio_SetMusicSource(source);
+	if (tie_switchflightmusic(source == TIE_MUSIC_TFTC))
+		return;
+	if (frontendflag == 1)
+		mfscript_RestartMusic();
 }
 
 void TieMusicPolicy_Shutdown(void) { TieTftcMusic_Shutdown(); }
