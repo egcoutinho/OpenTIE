@@ -13,6 +13,7 @@
 #include "tie_app/settings/settings.h"
 #include "tie_remaster/remaster.h"
 #include "tie_runtime/display/classic_display.h"
+#include "tie_runtime/audio/music_policy.h"
 #include "tie_runtime/display/classic_framebuffer.h"
 #include "tie_runtime/flight_assets/service.h"
 #include "tie_runtime/input/input.h"
@@ -179,6 +180,7 @@ void TieFrameLoop_Run(void) {
 			audio_paused = pause_requested;
 			Aeron_LogInfo("tie", "%s", audio_paused ? "paused" : "resumed");
 		}
+		TieMusicPolicy_UpdateFrame();
 
 		TieClassicLayer_SyncInputExtent();
 		const TieSnapshot* snapshot = TieSnapshot_Current();

@@ -17,11 +17,16 @@
 TieMusicSource TieMusicPolicy_Source(void);
 bool TieMusicPolicy_UsesImuse(void);
 bool TieMusicPolicy_UsesTie98(void);
+/* TFTC-C's digital soundtrack, driven by TIE's own music logic. */
+bool TieMusicPolicy_UsesTftc(void);
 void TieMusicPolicy_ResetClock(void);
 void TieMusicPolicy_AdvanceTime(int32_t delta_us);
 uint32_t TieMusicPolicy_NowMs(void);
 /* Per-frame flight music update for the selected soundtrack: adaptive iMUSE
- * (TIE_updatemusic) or TIE98 digital CD music. */
+ * (TIE_updatemusic), TIE98 digital CD music, or TFTC-C's soundtrack. */
 void TieMusicPolicy_UpdateFlightMusic(void);
+/* Per-frame upkeep of a soundtrack that streams outside iMUSE (TFTC). */
+void TieMusicPolicy_UpdateFrame(void);
+void TieMusicPolicy_Shutdown(void);
 
 #endif

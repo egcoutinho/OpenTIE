@@ -5,6 +5,7 @@
 #include "tie_runtime/audio/config.h"
 #include "tie_runtime/audio/imuse_api.h"
 #include "tie_runtime/audio/music_policy.h"
+#include "tie_runtime/audio/tftc_music.h"
 #include "tie_runtime/diagnostics/diagnostics.h"
 #include "tie_runtime/display/classic_display.h"
 #include "tie_runtime/display/classic_framebuffer.h"
@@ -137,7 +138,8 @@ static void soundext_Find_Sound_Range(int16_t scene, int16_t* pstart, int16_t* p
 void soundext_Open_Post_iMuse(int16_t use_script) {
 	void* fp;
 
-	script_active_gbl = use_script && TieMusicPolicy_UsesImuse();
+	/* With TFTC the script still runs: it picks the piece to play (mfscript.c). */
+	script_active_gbl = use_script && (TieMusicPolicy_UsesImuse() || TieMusicPolicy_UsesTftc());
 	xmemcom_Add_Memory_Callback(soundext_compact_Sound, 0x1000);
 	/* Adapt the recovered usercall callback to Landru's function type. */
 	xsound_Set_Sound_Action_Function((SoundActionFunc)(void*)soundext_Action_iMuse);
@@ -220,7 +222,21 @@ void soundext_Close_Sound_Scene(int16_t scene, int16_t next_scene) {
 		}
 	}
 
+#ifdef TIE_MODERN
+	/* TFTC: the next screen's piece carries on when it is the same one and
+	 * fades out when that screen asks for none. Restarting the script makes
+	 * it set the next scene's state even when the state number is unchanged. */
+	const bool tftc_change = TieMusicPolicy_UsesTftc() && script_active_gbl;
+	if (tftc_change) {
+		TieTftcMusic_BeginRoomChange();
+		mfscript_MfStartScript(NULL);
+	}
 	soundext_Prep_Sound_Scene(next_scene);
+	if (tftc_change)
+		TieTftcMusic_EndRoomChange();
+#else
+	soundext_Prep_Sound_Scene(next_scene);
+#endif
 }
 
 /*
@@ -450,6 +466,8 @@ void soundext_Action_iMuse(int16_t state, Sound* the_sound, int16_t var1, int16_
 #ifdef TIE_MODERN
 			if (TieMusicPolicy_UsesTie98())
 				FrontendWaveStream_Pause();
+			if (TieMusicPolicy_UsesTftc())
+				TieTftcMusic_Pause(true);
 #endif
 			lolevel_ImPause();
 			group_vol_gbl = lolevel_ImSetGroupVol(IMUSE_GROUP_MASTER, 0);
@@ -460,6 +478,8 @@ void soundext_Action_iMuse(int16_t state, Sound* the_sound, int16_t var1, int16_
 #ifdef TIE_MODERN
 			if (TieMusicPolicy_UsesTie98())
 				FrontendWaveStream_Resume();
+			if (TieMusicPolicy_UsesTftc())
+				TieTftcMusic_Pause(false);
 #endif
 			break;
 		case 3:

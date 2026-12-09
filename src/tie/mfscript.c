@@ -1,6 +1,10 @@
 #include "tie/mfscript.h"
 #include "tie_runtime/audio/imuse_api.h"
 #include "tie_runtime/audio/imuse_session.h"
+#ifdef TIE_MODERN
+#include "tie_runtime/audio/music_policy.h"
+#include "tie_runtime/audio/tftc_music.h"
+#endif
 
 #include <imuse/filelist.h>
 #include <imuse/lolevel.h>
@@ -472,6 +476,74 @@ static void mfscript_ChgJumpMrk(intptr_t sound1, intptr_t sound2, int16_t jumpHo
 static void mfscript_ChgJumpOnBeat(intptr_t sound1, intptr_t sound2, int16_t endChunk, int16_t marker,
 								   int16_t jumpHook2);
 
+#ifdef TIE_MODERN
+/* TFTC-C's front end piece for a soundNames entry, or NULL where it has
+ * none: those screens are silent with TFTC music until iMUSE fills them in
+ * (phase C). A piece plays from its start and loops; the script's cue
+ * changes within one piece have no counterpart in it. */
+static const char* mfscript_TftcFile(int nameIndex) {
+	switch (nameIndex) {
+		case 6: /* stately */
+			return "Music/FRTECHROOM.IMC";
+		case 9: /* secret */
+			return "Music/FRFAMROOM.IMC";
+		case 10: /* launch */
+			return "Music/FRHANGAR.IMC";
+		case 13: /* mainmen: the concourse */
+			return "Music/FRCONCOURSE.IMC";
+		case 17: /* fightpod */
+			return "Music/FRSIMULATOR.IMC";
+		case 19: /* fightmap */
+			return "Music/FRREADYROOM.IMC";
+		case 31: /* bummer: the failed-mission debriefing */
+			return "Music/FRLOSEREB.IMC";
+		default:
+			return NULL;
+	}
+}
+
+static const char* mfscript_TftcStateFile(int16_t state) {
+	return state >= 0 && state < NUM_STATES ? mfscript_TftcFile(stateRefs[state].nameIndex) : NULL;
+}
+
+/* With TFTC the script only tracks which piece is current; the TFTC player
+ * plays it in place of the MIDI. */
+static int16_t mfscript_TftcSetState(int16_t state) {
+	if (state == -1 || state == currentState)
+		return currentState;
+	currentState = state;
+	if (!currentSequence)
+		TieTftcMusic_PlayRoom(mfscript_TftcStateFile(state));
+	return state;
+}
+
+static int16_t mfscript_TftcSetCuePoint(int16_t cuePoint) {
+	if (cuePoint == -1 || !currentSequence || cuePoint == currentCuePoint)
+		return currentCuePoint;
+	CueRef* sqp = mfscript_GetSequence();
+	if (!sqp)
+		return currentCuePoint;
+	currentCuePoint = cuePoint;
+	TieTftcMusic_PlayRoom(mfscript_TftcFile(sqp[cuePoint].nameIndex));
+	return cuePoint;
+}
+
+static int16_t mfscript_TftcSetSequence(int16_t sequence) {
+	if (sequence == -1 || sequence == currentSequence)
+		return currentSequence;
+	if (sequence) {
+		currentSequence = sequence;
+		currentCuePoint = -1;
+		mfscript_TftcSetCuePoint(0);
+	} else if (currentSequence) {
+		currentSequence = 0;
+		currentCuePoint = -1;
+		TieTftcMusic_PlayRoom(mfscript_TftcStateFile(currentState));
+	}
+	return currentSequence;
+}
+#endif
+
 /* --- Public API --- */
 
 // FUNCTION: TIE95 0x87BE0
@@ -489,6 +561,10 @@ int16_t mfscript_MfStartScript(void* idp) {
 
 // FUNCTION: TIE95 0x87C28
 int16_t mfscript_MfStopScript(void) {
+#ifdef TIE_MODERN
+	if (TieMusicPolicy_UsesTftc())
+		TieTftcMusic_PlayRoom(NULL);
+#endif
 	lolevel_ImPrintf("Stop script!...");
 	lolevel_ImStopAllSounds();
 	filelist_ImUnloadAll();
@@ -507,6 +583,10 @@ int16_t mfscript_MfSetState(int16_t state) {
 	ChangeRef* cgp;
 	int i;
 
+#ifdef TIE_MODERN
+	if (TieMusicPolicy_UsesTftc())
+		return mfscript_TftcSetState(state);
+#endif
 	if (state == -1 || state == currentState)
 		return currentState;
 
@@ -553,6 +633,10 @@ int16_t mfscript_MfSetSequence(int16_t sequence) {
 	StateRef* srp;
 	int16_t newState = 0;
 
+#ifdef TIE_MODERN
+	if (TieMusicPolicy_UsesTftc())
+		return mfscript_TftcSetSequence(sequence);
+#endif
 	if (sequence == -1 || sequence == currentSequence)
 		return currentSequence;
 
@@ -606,6 +690,10 @@ int16_t mfscript_MfSetCuePoint(int16_t cuePoint) {
 	intptr_t sound;
 	int i;
 
+#ifdef TIE_MODERN
+	if (TieMusicPolicy_UsesTftc())
+		return mfscript_TftcSetCuePoint(cuePoint);
+#endif
 	if (cuePoint == -1 || !currentSequence)
 		return currentCuePoint;
 

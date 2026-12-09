@@ -500,6 +500,12 @@ set(TIE_RUNTIME_SOURCES
     src/tie_runtime/audio/midi_backend.h
     src/tie_runtime/audio/music_policy.c
     src/tie_runtime/audio/music_policy.h
+    src/tie_runtime/audio/tftc_imc.c
+    src/tie_runtime/audio/tftc_imc.h
+    src/tie_runtime/audio/tftc_music.c
+    src/tie_runtime/audio/tftc_music.h
+    src/tie_runtime/audio/vima.c
+    src/tie_runtime/audio/vima.h
     src/tie_runtime/audio/flight_audio.c
     src/tie_runtime/audio/flight_audio.h
     src/tie_runtime/audio/flight_sound_bank.c

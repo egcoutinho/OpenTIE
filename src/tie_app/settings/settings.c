@@ -51,6 +51,7 @@ static struct {
 	bool available;
 	bool has_tie95;
 	bool has_tie98;
+	bool has_tftc;
 	bool open;
 	bool captures_controller;
 	bool captures_keyboard;
@@ -221,7 +222,7 @@ static bool TieSettings_PersistAudioOptions(const TieAppLiveAudioOptions* option
 
 static bool TieSettings_PersistLaunchOptions(const TieAppLaunchOptions* options, void* user, char* error,
 											 size_t error_capacity) {
-	if (options->music_source == TIE_MUSIC_IMUSE) {
+	if (options->music_source != TIE_MUSIC_TIE98) {
 		if (options->midi_backend == TIE_MIDI_BACKEND_FLUIDSYNTH &&
 			!TieMidiResources_Soundfontvalidate(options->fluidsynth_soundfont_file, error, error_capacity))
 			return false;
@@ -237,7 +238,7 @@ static void TieSettings_LaunchRestartNotice(AeronUiContext* ui) {
 		AeronUi_Error(ui, "Some changes will take effect after restarting the game.");
 }
 
-bool TieSettings_Init(TieUi* ui, TieAppConfigState* config, bool has_tie95, bool has_tie98,
+bool TieSettings_Init(TieUi* ui, TieAppConfigState* config, bool has_tie95, bool has_tie98, bool has_tftc,
 					  const char* tftc_warning, char* error, size_t error_capacity) {
 	TieAppLiveFlightOptions flight;
 	TieAppLiveAudioOptions audio;
@@ -248,6 +249,7 @@ bool TieSettings_Init(TieUi* ui, TieAppConfigState* config, bool has_tie95, bool
 	g_settings.ui = TieUi_Context(ui);
 	g_settings.has_tie95 = has_tie95;
 	g_settings.has_tie98 = has_tie98;
+	g_settings.has_tftc = has_tftc;
 	snprintf(g_settings.tftc_warning, sizeof g_settings.tftc_warning, "%s", tftc_warning ? tftc_warning : "");
 	if (!g_settings.ui || !config) {
 		snprintf(error, error_capacity, "invalid settings menu initialization arguments");
@@ -815,7 +817,6 @@ static void TieSettings_MousePage(AeronUiContext* ui) {
 }
 
 static void TieSettings_AudioPage(AeronUiContext* ui) {
-	static const char* const music_sources[] = { "iMUSE", "CD Music" };
 	static const TieMidiBackendChoice all_midi_backends[] = {
 		{ "FluidSynth", TIE_MIDI_BACKEND_FLUIDSYNTH },
 		{ "OPL3", TIE_MIDI_BACKEND_FM4_OPL3 },
@@ -861,18 +862,37 @@ static void TieSettings_AudioPage(AeronUiContext* ui) {
 	}
 	AeronUi_Spacer(ui, 8.0f);
 	AeronUi_Header(ui, "Music");
-	int music_source = launch.music_source == TIE_MUSIC_TIE98 ? 1 : 0;
-	const int music_source_count = g_settings.has_tie98 ? 2 : 1;
-	if (music_source >= music_source_count) {
+	/* The sources this installation can play: CD Music needs TIE98, TFTC a
+	 * valid TFTC-C installation. */
+	const char* music_source_labels[3];
+	TieMusicSource music_source_kinds[3];
+	int music_source_count = 0;
+	music_source_labels[music_source_count] = "iMUSE";
+	music_source_kinds[music_source_count++] = TIE_MUSIC_IMUSE;
+	if (g_settings.has_tie98) {
+		music_source_labels[music_source_count] = "CD Music";
+		music_source_kinds[music_source_count++] = TIE_MUSIC_TIE98;
+	}
+	if (g_settings.has_tftc) {
+		music_source_labels[music_source_count] = "TFTC";
+		music_source_kinds[music_source_count++] = TIE_MUSIC_TFTC;
+	}
+	int music_source = -1;
+	for (int index = 0; index < music_source_count; ++index)
+		if (music_source_kinds[index] == launch.music_source)
+			music_source = index;
+	if (music_source < 0) {
 		music_source = 0;
 		launch.music_source = TIE_MUSIC_IMUSE;
 		launch_changed = true;
 	}
-	if (AeronUi_Selector(ui, "Music Source", &music_source, music_sources, music_source_count)) {
-		launch.music_source = music_source == 1 ? TIE_MUSIC_TIE98 : TIE_MUSIC_IMUSE;
+	if (AeronUi_Selector(ui, "Music Source", &music_source, music_source_labels, music_source_count)) {
+		launch.music_source = music_source_kinds[music_source];
 		launch_changed = true;
 	}
-	if (launch.music_source == TIE_MUSIC_IMUSE) {
+	if (launch.music_source != TIE_MUSIC_TIE98) {
+		if (launch.music_source == TIE_MUSIC_TFTC)
+			AeronUi_Help(ui, "Plays TFTC-C's digital soundtrack. iMUSE and this synthesizer play instead when the TFTC-C folder is unavailable.");
 		const char* midi_backend_labels[3];
 		TieMidiBackendKind midi_backend_kinds[3];
 		int midi_backend_count = 0;

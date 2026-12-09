@@ -11,6 +11,7 @@
 
 #include "aeron/aeron.h"
 #include "aeron/compat/host.h"
+#include "tie_runtime/audio/music_policy.h"
 #include "tie_runtime/display/classic_display.h"
 #include "tie_runtime/display/classic_framebuffer.h"
 #include "tie_runtime/runtime/runtime.h"
@@ -132,6 +133,7 @@ static void TieApplication_Shutdown(AeronVfs* vfs, TieAppConfigState* config,
 	TieFlightMarker_Shutdown();
 	TieRemaster_Shutdown();
 	TiePresentation_Shutdown();
+	TieMusicPolicy_Shutdown();
 	TieRuntime_Shutdown();
 	imuse_nuked_sc55_romset_release(sc55_romset);
 	AeronWinmm_Shutdown();
@@ -299,7 +301,7 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 
 	const char* soundfont_path = NULL;
 	ImuseNukedSc55Romset* sc55_romset = NULL;
-	TieMidiBackendKind effective_midi_backend = app_config.requested.music_source == TIE_MUSIC_IMUSE
+	TieMidiBackendKind effective_midi_backend = app_config.requested.music_source != TIE_MUSIC_TIE98
 													? app_config.requested.midi_backend
 													: TIE_MIDI_BACKEND_NONE;
 	if (effective_midi_backend == TIE_MIDI_BACKEND_FLUIDSYNTH) {
@@ -349,6 +351,14 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 		}
 	}
 
+	/* TFTC music needs a usable TFTC-C installation; without one this run
+	 * uses iMUSE and the saved choice is left as it is. */
+	TieMusicSource music_source = app_config.requested.music_source;
+	if (music_source == TIE_MUSIC_TFTC && !installations.has_tftc) {
+		Aeron_LogWarn("tie.audio", "TFTC music needs a valid TFTC-C installation; using iMUSE");
+		music_source = TIE_MUSIC_IMUSE;
+	}
+
 	const char* remaster_dir = NULL;
 	if (AeronVfs_Exists(vfs, AERON_VFS_ROOT_RESOURCE, "tie_formats/fonts/subtitle/font8.fnt")) {
 		remaster_dir = Aeron_ResourceRoot();
@@ -362,7 +372,7 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 		.frontend_version = launch_config.frontend_version,
 		.flight_version = launch_config.flight_profile.version,
 	};
-	if (app_config.requested.music_source == TIE_MUSIC_TIE98) {
+	if (music_source == TIE_MUSIC_TIE98) {
 		if (tie98_installation &&
 			AeronVfs_Exists(tie98_installation->vfs, AERON_VFS_ROOT_ASSET, "MUSIC/Track02.ogg")) {
 			if (!AeronWinmm_ConfigureCdAudio(&(AeronWinmmCdAudioDesc) {
@@ -398,7 +408,7 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 			},
 			.sb16_filter_enabled = app_config.requested.sb16_filter_enabled,
 			.prefer_tie95_frontend_voices = app_config.requested.prefer_tie95_frontend_voices,
-			.music_source = app_config.requested.music_source,
+			.music_source = music_source,
 			.music_ducking_volume_percent = app_config.requested.music_ducking_volume_percent,
 		},
 	};
@@ -452,7 +462,8 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 	if (!Aeron_FatalErrorRequested()) {
 		char settings_error[768];
 		if (!TieSettings_Init(&app_ui, &app_config, installations.has_tie95, installations.has_tie98,
-							  tftc_settings_warning, settings_error, sizeof settings_error))
+							  installations.has_tftc, tftc_settings_warning, settings_error,
+							  sizeof settings_error))
 			Aeron_RequestFatalError("Settings Menu Error", settings_error);
 	}
 	if (startup_cmd) {

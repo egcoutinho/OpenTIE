@@ -20,7 +20,7 @@
 #include "tie_app/ui.h"
 
 /* Borrows the application UI and config for the process lifetime. */
-bool TieSettings_Init(TieUi* ui, TieAppConfigState* config, bool has_tie95, bool has_tie98,
+bool TieSettings_Init(TieUi* ui, TieAppConfigState* config, bool has_tie95, bool has_tie98, bool has_tftc,
 					  const char* tftc_warning, char* error, size_t error_capacity);
 void TieSettings_Shutdown(void);
 

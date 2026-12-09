@@ -33,6 +33,9 @@ void TieImuseSession_Close(void);
 /* Advance iMUSE sequencing from the synthetic-clock delta. PCM rendering is
  * independently paced by the host output worker. No-op before Open. */
 void TieImuseSession_Advance(int32_t elapsed_us);
+/* How far iMUSE currently ducks music under speech ("Music Volume During
+ * Speech"), 0..1, so digital music can follow it; 1 when nothing is ducked. */
+float TieImuseSession_MusicDuckGain(void);
 bool TieImuseSession_SetMusicDuckingVolumePercent(int percent);
 
 /* Filelist adapters for flight music, whose original load callback returned

@@ -42,6 +42,7 @@
 #include "tie/msg.h"
 #include "tie/msgroom.h"
 #include "tie/option.h"
+#include "tie/player.h"
 #include "tie/pai.h"
 #include "tie/panel.h"
 #include "tie/render_scene_tie98.h"
@@ -63,6 +64,7 @@
 #include "tie/xtrans2.h"
 #include "tie_runtime/audio/config.h"
 #include "tie_runtime/audio/music_policy.h"
+#include "tie_runtime/audio/tftc_music.h"
 #include "tie_runtime/diagnostics/diagnostics.h"
 #include "tie_runtime/diagnostics/flight_trace.h"
 #include "tie_runtime/display/classic_display.h"
@@ -1215,6 +1217,14 @@ uint8_t deadflag_EB774;
 // GLOBAL: TIE95 0xEB747
 uint8_t lastmusicstate;
 
+#ifdef TIE_MODERN
+/* TFTC music mode only: set once a hostile came within combat range, so the
+ * range doubles from then on, as TFTC's hook does. Separate from
+ * entercombatflag, which keeps driving the iMUSE and CD music rules. */
+static uint8_t tftc_music_encountered;
+
+#endif
+
 // GLOBAL: TIE98 0x596B80
 static int cdmusic_kind;
 // GLOBAL: TIE98 0x597180
@@ -1545,6 +1555,14 @@ void tie_simulator(int replay_mode) {
 			}
 #endif
 #ifdef TIE_MODERN
+			/* TFTC: the front end piece makes way for the intro state;
+			 * tie_updatemusic moves it on from there. */
+			if (TieMusicPolicy_UsesTftc()) {
+				tftc_music_encountered = 0;
+				TieTftcMusic_PlayRoom(NULL);
+				if (musicenabled)
+					TieTftcMusic_SetFlightState(1);
+			}
 			continuation->phase = TIE_SIM_PHASE_AFTER_MISSION;
 			TieFlightTask_BeginMission();
 			return;
@@ -1561,6 +1579,8 @@ void tie_simulator(int replay_mode) {
 			TIE_FLIGHT_TRACE_END_MISSION();
 			if (TieMusicPolicy_UsesTie98())
 				cdaudio_Close_Device();
+			if (TieMusicPolicy_UsesTftc())
+				TieTftcMusic_StopFlight();
 #else
 #ifdef TIE98
 		cdaudio_Close_Device();
@@ -3048,6 +3068,104 @@ void tie_updatetime(void) {
 	msg_updatemessageage();
 }
 
+#ifdef TIE_MODERN
+/* tie_updatemusic's state by TFTC's own music rules (xwa_hook_imuse,
+ * ImuseMissionFlowHook), for TFTC's pieces, which were written for them.
+ * TIE and the hook measure distance in the same units (0x8000 = 0.8 km).
+ * The rules, in order:
+ *   - primary goals failed: failure; complete: success (both held);
+ *   - no hostile craft: intro, or waiting once combat has started;
+ *   - nearest hostile beyond 12.8 km (25.6 km once combat started): intro;
+ *   - a missile locked on the player: panic;
+ *   - no hostile within 2.4 km: the IFF piece (Rebels, Red, others);
+ *   - within 2.4 km: panic within 0.8 km of a hostile starship, platform
+ *     or freighter; climax with one primary or one secondary goal left;
+ *     otherwise confident, challenge or panic by the balance of forces.
+ * Enemies are TIE's own (player_Is_Side_Enemy); as in the hook, every other
+ * craft, neutrals included, counts on the player's side.
+ * Unlike TIE's rules, distances are not shortened for large craft. */
+static int16_t tie_tftcmusicstate(void) {
+	uint16_t enemy_per_side[6] = { 0 };
+	uint16_t enemy_weight = 0, friendly_weight = 0;
+	uint32_t min_distance = 0xFFFFFFFFu;
+	uint32_t min_large = 0xFFFFFFFFu;
+	uint16_t i;
+
+	if (mission.primary_complete == 2 || mission.primary_global == 2)
+		return 10;
+	if (mission.primary_complete == 1)
+		return 11;
+
+	for (i = 0; i < NUM_CRAFTS; ++i) {
+		if (objects[i].ship_idx == 0)
+			continue;
+		const uint16_t weight =
+			(objects[i].genus == GENUS_STARSHIP || objects[i].genus == GENUS_PLATFORM) ? 4
+			: (objects[i].genus == GENUS_TRANSPORT || objects[i].genus == GENUS_FREIGHTER) ? 2
+																							: 1;
+		/* As TFTC's hook: only enemies count as threats; everyone else,
+		 * neutrals included, counts on the player's side. */
+		if (!player_Is_Side_Enemy(objects[i].side)) {
+			friendly_weight += weight;
+			continue;
+		}
+		enemy_weight += weight;
+		enemy_per_side[objects[i].side] += weight;
+		if (objects[i].craft_ptr->status_flags == 0)
+			continue;
+		pai_roughdistancebetween(i, pstate.object_idx);
+		const uint32_t distance = (uint32_t)roughdistance;
+		if (min_distance > distance)
+			min_distance = distance;
+		if ((objects[i].genus == GENUS_STARSHIP || objects[i].genus == GENUS_PLATFORM ||
+			 objects[i].genus == GENUS_FREIGHTER) &&
+			min_large > distance)
+			min_large = distance;
+	}
+
+	if (min_distance == 0xFFFFFFFFu)
+		return tftc_music_encountered ? 2 : 1;
+	if (min_distance > (tftc_music_encountered ? 0x100000u : 0x80000u))
+		return 1;
+	tftc_music_encountered = 1;
+
+	for (i = 48; i < 80; ++i) {
+		if (objects[i].ship_idx != 0 && objects[i].craft_ptr->species_idx != 0 &&
+			objects[i].craft_ptr->missile_target == pstate.object_idx)
+			return 8;
+	}
+
+	if (min_distance > 0x18000u && min_large > 0x18000u) {
+		if (enemy_per_side[0])
+			return 3; /* enemy Rebels: StEmpire */
+		if (enemy_per_side[4])
+			return 5; /* Red: StRival */
+		return 4;     /* hostile Blue/Yellow/Purple: StPirate */
+	}
+	if (min_large < 0x8000u)
+		return 8;
+
+	uint16_t primary_left = 0, secondary_left = 0;
+	for (i = 0; i < mission_file_header.num_fg; ++i) {
+		if (mission.primary_fg[i] && mission.primary_fg[i] != 1)
+			++primary_left;
+		if (mission.secondary_fg[i] && mission.secondary_fg[i] != 1)
+			++secondary_left;
+	}
+	if (primary_left == 1 || secondary_left == 1)
+		return 9;
+
+	if (enemy_weight <= friendly_weight)
+		return 7;
+	const uint16_t pct = math2_percentage(friendly_weight, enemy_weight);
+	if (pct >= 0xE000)
+		return 7;
+	if (pct >= 0x8000)
+		return 6;
+	return 8;
+}
+#endif
+
 /* Throttled iMUSE state evaluator. Training progress, objective state,
  * hostile proximity, missile locks, and force balance determine the music
  * state and intensity. */
@@ -3065,10 +3183,25 @@ void tie_updatemusic(void) {
 	uint16_t primary_killed;
 	uint16_t primary_total;
 
+#ifdef TIE_MODERN
+	/* TFTC plays digital pieces: there is no MIDI flight music loaded. */
+	if (!musicenabled || (!music_buffer && !TieMusicPolicy_UsesTftc()) || timers[TIMER_MUSIC_CHANGE] != 0)
+		return;
+#else
 	if (!musicenabled || !music_buffer || timers[TIMER_MUSIC_CHANGE] != 0)
 		return;
+#endif
 	intensity = 0;
 	timers[TIMER_MUSIC_CHANGE] = 59;
+#ifdef TIE_MODERN
+	/* TFTC music mode: TFTC's rules (training keeps TIE's, below). */
+	if (TieMusicPolicy_UsesTftc() && mission.train_craft_type == 0) {
+		const int16_t tftc_state = tie_tftcmusicstate();
+		lastmusicstate = (uint8_t)tftc_state;
+		TieTftcMusic_SetFlightState(tftc_state);
+		return;
+	}
+#endif
 
 	if (mission.train_craft_type != 0) {
 		/* Training: gate progress, or urgency once under 20 seconds. */
@@ -3217,6 +3350,13 @@ void tie_updatemusic(void) {
 	if (intensity > 5)
 		intensity = 5;
 	lastmusicstate = (uint8_t)state;
+#ifdef TIE_MODERN
+	if (TieMusicPolicy_UsesTftc()) {
+		/* As the TIE98 CD music does: failed primary goals play failure. */
+		TieTftcMusic_SetFlightState(mission.primary_global == 2 ? 10 : state);
+		return;
+	}
+#endif
 	fscript_MsSetState(state);
 	fscript_MsSetAttribute(0, (int16_t)intensity);
 	fscript_MsRefreshScript();
