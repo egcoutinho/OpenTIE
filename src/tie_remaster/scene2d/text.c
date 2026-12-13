@@ -19,6 +19,7 @@
 #include "aeron/scene/font_atlas.h"
 
 #include <math.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,6 +29,13 @@
  * PNG → sampled texture + metrics) moved to aeron_scene (C3b). */
 typedef AeronFontGlyph TieScene2dTextGlyphMetric;
 typedef AeronFontAtlas TieScene2dTextFontAtlas;
+
+/* The compose layer reads Aeron's glyph array as TieScene2dGlyphMetric. */
+_Static_assert(sizeof(TieScene2dGlyphMetric) == sizeof(AeronFontGlyph), "glyph metric must mirror AeronFontGlyph");
+_Static_assert(offsetof(TieScene2dGlyphMetric, advance) == offsetof(AeronFontGlyph, advance),
+			   "glyph metric must mirror AeronFontGlyph");
+_Static_assert(offsetof(TieScene2dGlyphMetric, offset_y) == offsetof(AeronFontGlyph, offset_y),
+			   "glyph metric must mirror AeronFontGlyph");
 
 #define MAX_FONTS 7 /* Landru 0..3, title 4, cockpit 5..6. */
 

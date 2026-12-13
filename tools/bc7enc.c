@@ -82,7 +82,7 @@ static bool TieBc7encCli_WriteSingleLevel(const char* path, int w, int h, const 
 			.data = pma,
 			.size = (size_t)w * (size_t)h * 4u,
 		};
-		ok = write_ktx2_rgba_mips(path, &l, 1, tf, zstd);
+		ok = write_ktx2_rgba_mips(path, &l, 1, tf, zstd, KTX2_ALPHA_PREMULTIPLIED);
 	} else {
 		bc7_codec_init();
 		Bc7Quality bcq = (q == KTX2_BC7_QUALITY_UBER)  ? BC7_QUALITY_UBER
@@ -99,7 +99,7 @@ static bool TieBc7encCli_WriteSingleLevel(const char* path, int w, int h, const 
 					.data = bc7_data,
 					.size = bc_bytes,
 				};
-				ok = write_ktx2_bc7_mips(path, &l, 1, tf, zstd);
+				ok = write_ktx2_bc7_mips(path, &l, 1, tf, zstd, KTX2_ALPHA_PREMULTIPLIED);
 			}
 			free(bc7_data);
 		}

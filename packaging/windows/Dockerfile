@@ -23,26 +23,26 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 
-ARG SDL_VERSION=3.4.14
-ARG ZSTD_VERSION=1.5.7
-ARG FFMPEG_VERSION=8.0.1
-ARG SHADERCROSS_COMMIT=6b06e55c7c5d7e7a09a8a14f76e866dcfad5ab99
+# Empty means the version in aeron/packaging/dependencies.
+ARG SDL_VERSION=
+ARG ZSTD_VERSION=
+ARG FFMPEG_VERSION=
+ARG SHADERCROSS_COMMIT=
 
 FROM build-base AS host-tools
 
-RUN git clone --branch "release-${SDL_VERSION}" --depth 1 \
-        https://github.com/libsdl-org/SDL.git /deps/SDL \
-    && cmake -S /deps/SDL -B /build/sdl-host -G Ninja \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_INSTALL_PREFIX=/opt/tie-host \
-        -DSDL_SHARED=ON \
-        -DSDL_STATIC=OFF \
-        -DSDL_TESTS=OFF \
-        -DSDL_UNIX_CONSOLE_BUILD=ON \
-    && cmake --build /build/sdl-host --parallel \
-    && cmake --install /build/sdl-host
+# build-sdl.sh clones SDL at aeron's pinned version, applies aeron's patches,
+# and builds and installs it. aeron checks the SDL version even when it
+# builds only the host tools.
+COPY aeron/packaging/dependencies/apply-patches.sh /tmp/aeron/apply-patches.sh
+COPY aeron/packaging/dependencies/build-sdl.sh /tmp/aeron/build-sdl.sh
+COPY aeron/packaging/dependencies/sdl /tmp/aeron/sdl
 
-COPY packaging/common/shadercross-fsr3.patch /tmp/shadercross-fsr3.patch
+RUN SDL_VERSION="${SDL_VERSION}" /tmp/aeron/build-sdl.sh \
+        --source /deps/SDL --build /build/sdl-host /opt/tie-host \
+        -DSDL_UNIX_CONSOLE_BUILD=ON
+
+COPY aeron/packaging/dependencies/shadercross /tmp/aeron/shadercross
 
 # DXC 1.9 requires glibc 2.38; keep the Debian 12-compatible 1.8 release.
 ARG DXC_VERSION=1.8.2502
@@ -54,8 +54,8 @@ ADD --checksum=sha256:${DXC_LINUX_X64_SHA256} \
     /tmp/dxc.tar.gz
 
 RUN git clone https://github.com/libsdl-org/SDL_shadercross.git /deps/SDL_shadercross \
-    && git -C /deps/SDL_shadercross checkout "${SHADERCROSS_COMMIT}" \
-    && git -C /deps/SDL_shadercross apply /tmp/shadercross-fsr3.patch \
+    && git -C /deps/SDL_shadercross checkout "${SHADERCROSS_COMMIT:-$(cat /tmp/aeron/shadercross/version)}" \
+    && /tmp/aeron/apply-patches.sh /tmp/aeron/shadercross /deps/SDL_shadercross \
     && git -C /deps/SDL_shadercross submodule update --init --depth 1 \
         external/SPIRV-Cross \
     && mkdir -p \
@@ -98,30 +98,23 @@ RUN git clone https://github.com/libsdl-org/SDL_shadercross.git /deps/SDL_shader
 FROM build-base AS sdl-windows
 
 COPY cmake/toolchains/mingw-w64-x86_64.cmake /opt/tie-toolchain.cmake
-COPY packaging/common/sdl-gpu-d3d12-hdr.patch /tmp/sdl-gpu-d3d12-hdr.patch
 
-# SDL's D3D12 SDL_GPU backend queries HDR swapchain composition support against
-# the live SDR swapchain, which DXGI can never report scRGB as presentable on,
-# so HDR output is unreachable on that backend. Only the Windows target build
-# has a D3D12 backend, so the host SDL above is left unpatched.
-RUN git clone --branch "release-${SDL_VERSION}" --depth 1 \
-        https://github.com/libsdl-org/SDL.git /deps/SDL \
-    && git -C /deps/SDL apply /tmp/sdl-gpu-d3d12-hdr.patch \
-    && cmake -S /deps/SDL -B /build/sdl-windows -G Ninja \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_INSTALL_PREFIX=/opt/tie-windows \
-        -DCMAKE_TOOLCHAIN_FILE=/opt/tie-toolchain.cmake \
-        -DSDL_SHARED=ON \
-        -DSDL_STATIC=OFF \
-        -DSDL_TESTS=OFF \
-    && cmake --build /build/sdl-windows --parallel \
-    && cmake --install /build/sdl-windows
+# aeron's SDL patches fix the D3D12 backend: HDR swapchain compositions and
+# descriptor heap overflows (aeron/packaging/dependencies/README.md).
+COPY aeron/packaging/dependencies/apply-patches.sh /tmp/aeron/apply-patches.sh
+COPY aeron/packaging/dependencies/build-sdl.sh /tmp/aeron/build-sdl.sh
+COPY aeron/packaging/dependencies/sdl /tmp/aeron/sdl
+
+RUN SDL_VERSION="${SDL_VERSION}" /tmp/aeron/build-sdl.sh \
+        --source /deps/SDL --build /build/sdl-windows /opt/tie-windows \
+        -DCMAKE_TOOLCHAIN_FILE=/opt/tie-toolchain.cmake
 
 FROM build-base AS zstd-windows
 
 COPY cmake/toolchains/mingw-w64-x86_64.cmake /opt/tie-toolchain.cmake
+COPY aeron/packaging/dependencies/zstd /tmp/aeron/zstd
 
-RUN git clone --branch "v${ZSTD_VERSION}" --depth 1 \
+RUN git clone --branch "v${ZSTD_VERSION:-$(cat /tmp/aeron/zstd/version)}" --depth 1 \
         https://github.com/facebook/zstd.git /deps/zstd \
     && cmake -S /deps/zstd/build/cmake -B /build/zstd-windows -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
@@ -136,7 +129,9 @@ RUN git clone --branch "v${ZSTD_VERSION}" --depth 1 \
 
 FROM build-base AS ffmpeg-windows
 
-RUN git clone --branch "n${FFMPEG_VERSION}" --depth 1 \
+COPY aeron/packaging/dependencies/ffmpeg /tmp/aeron/ffmpeg
+
+RUN git clone --branch "n${FFMPEG_VERSION:-$(cat /tmp/aeron/ffmpeg/version)}" --depth 1 \
         https://github.com/FFmpeg/FFmpeg.git /deps/FFmpeg \
     && cd /deps/FFmpeg \
     && ./configure \
@@ -266,6 +261,7 @@ RUN case "${TIE_BUILD_TYPE}" in \
         -DCMAKE_TOOLCHAIN_FILE=/opt/tie-toolchain.cmake \
         -DAERON_FSR3_SHADERGEN_EXECUTABLE=/opt/tie-host/bin/aeron_fsr3_shadergen \
         -DAERON_SHADERCROSS_EXECUTABLE=/opt/tie-host/bin/shadercross \
+        -DAERON_XR=OFF \
         -DENABLE_ASAN=OFF \
         -DENABLE_FLUIDSYNTH=ON \
         -DENABLE_NUKED_SC55=ON \

@@ -14,6 +14,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "aeron/asset/flight_names.h"
 #include "aeron/vfs.h"
 #include "lfd_file.h"
 #include "opt.h"
@@ -89,6 +90,13 @@ typedef struct TieModelCompatTotals {
 	unsigned no_opt;
 	unsigned errors;
 } TieModelCompatTotals;
+
+/* Aeron keeps the OPT mesh type names in its flight-name list (same
+ * numbering as the OPT enum). */
+static const char* TieModelCompat_MeshTypeName(int value) {
+	const char* name = value >= 0 ? Aeron_FlightName(AERON_FLIGHT_MESH_TYPES, (uint32_t)value) : NULL;
+	return name ? name : "<unknown>";
+}
 
 static void TieModelCompat_Usage(FILE* stream, const char* program) {
 	fprintf(stream,
@@ -483,8 +491,8 @@ static void TieModelCompat_PrintVerboseDetails(const TieModelCompatPointSet* cla
 		if (classic_meshes[source].mesh_type != opt_type || classic_rotates || opt_nondefault || opt_rotary) {
 			printf("      mesh %u -> %u: type %s/%s, "
 				   "TIE95 rotation=%s, OPT frame=%s, OPT rotary type=%s\n",
-				   source, destination, opt_mesh_type_name((opt_mesh_type_t)classic_meshes[source].mesh_type),
-				   opt_mesh->has_descriptor ? opt_mesh_type_name(opt_mesh->descriptor.mesh_type)
+				   source, destination, TieModelCompat_MeshTypeName((int)classic_meshes[source].mesh_type),
+				   opt_mesh->has_descriptor ? TieModelCompat_MeshTypeName((int)opt_mesh->descriptor.mesh_type)
 											: "<missing>",
 				   classic_rotates ? "yes" : "no",
 				   !opt_mesh->has_rotation_scale ? "absent"

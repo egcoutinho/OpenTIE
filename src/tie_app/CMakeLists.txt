@@ -31,6 +31,8 @@ add_executable(tie
 set_target_properties(tie PROPERTIES
     OUTPUT_NAME "OpenTIE"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+# aeron compiles its runtime shaders only for the programs that load them.
+add_dependencies(tie aeron_shaders)
 
 if(TIE_ENABLE_DEBUG_UI)
     target_sources(tie PRIVATE

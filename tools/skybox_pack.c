@@ -29,8 +29,8 @@ typedef enum {
 } TieSkyboxTonemapOperation;
 
 typedef enum {
-	OUTFMT_BC7 = 0,  /* LDR: sRGB-encoded uint8 → BC7. */
-	OUTFMT_BC6H = 1, /* HDR: linear float RGB → BC6H_UFLOAT. */
+	OUTFMT_BC7 = 0,  /* LDR: sRGB-encoded uint8 → BC7. Not loadable as a flight sky. */
+	OUTFMT_BC6H = 1, /* Linear float RGB → BC6H_UFLOAT, what the flight sky loads. */
 } TieSkyboxOutputFormat;
 
 /* sRGB → linear LUT for fast u8 decode in the bilinear gather hot
@@ -301,9 +301,10 @@ static void TieSkyboxPack_Usage(void) {
 					"cubemap for the TIE flight skybox loader.\n"
 					"\n"
 					"Options:\n"
-					"  --format {bc7|bc6h}\n"
-					"                   Output codec. bc7 (default) = LDR sRGB; bc6h\n"
-					"                   = linear HDR (requires .hdr / .exr input).\n"
+					"  --format {bc6h|bc7}\n"
+					"                   Output codec. bc6h (default) = linear HDR, the\n"
+					"                   only codec the flight skybox loader accepts (a\n"
+					"                   PNG is decoded from sRGB); bc7 = LDR sRGB.\n"
 					"  --face-size N    Per-face dim. Default: min(input_w/4, 2048)\n"
 					"                   rounded down to a multiple of 4.\n"
 					"  --quality {fast|med|uber}\n"
@@ -328,7 +329,7 @@ int main(int argc, char** argv) {
 	const char* out_path = NULL;
 	const char* dump_dir = NULL;
 	int face_size = 0;
-	TieSkyboxOutputFormat outfmt = OUTFMT_BC7;
+	TieSkyboxOutputFormat outfmt = OUTFMT_BC6H;
 	Ktx2Bc7Quality quality = KTX2_BC7_QUALITY_FAST;
 	bool zstd = true;
 	float exposure = 1.0f;
@@ -399,17 +400,12 @@ int main(int argc, char** argv) {
 	if (!TieSkyboxPack_EquirectLoad(in_path, &eq))
 		return 1;
 
-	/* bc6h requires an HDR source — LDR PNG has no HDR information
-	 * to preserve and the resulting cube would just be a linear
-	 * upcast of sRGB-decoded bytes. */
-	if (outfmt == OUTFMT_BC6H && !eq.is_hdr) {
-		fprintf(stderr,
-				"skybox_pack: --format bc6h requires an HDR input "
-				"(.hdr); got LDR '%s'\n",
-				in_path);
-		TieSkyboxPack_EquirectFree(&eq);
-		return 1;
-	}
+	/* Aeron's environment library loads only HDR cubes (BC6H or
+	 * RGBA16F), so the flight sky needs bc6h. An LDR PNG is decoded from
+	 * sRGB to linear and stored as BC6H. */
+	if (outfmt == OUTFMT_BC7)
+		fprintf(stderr, "skybox_pack: warning: the flight skybox loader does not accept BC7 cubes; "
+						"use --format bc6h for a flight sky\n");
 
 	if (face_size <= 0) {
 		face_size = eq.width / 4;

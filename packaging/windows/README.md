@@ -76,13 +76,15 @@ not included.
 
 ## Dependency versions
 
-Dependency and shader-tool revisions are pinned as Docker build arguments in
-the Dockerfile. Override a pin explicitly when testing an update:
+SDL, SDL_shadercross, zstd and FFmpeg use the versions and patches in
+`aeron/packaging/dependencies`; the other dependencies are pinned as Docker
+build arguments in the Dockerfile. Override a pin explicitly when testing an
+update:
 
 ```sh
 docker buildx build \
   --file packaging/windows/Dockerfile \
-  --build-arg SDL_VERSION=3.4.14 \
+  --build-arg VCPKG_REF=2025.10.17 \
   --target artifact \
   --output type=local,dest=build/artifacts \
   .
@@ -96,14 +98,13 @@ from `cmake/windows/tie.rc.in`.
 ## Applied dependency patches
 
 Patches under `packaging/common/` are applied to cloned sources before the
-dependency builds. Recheck them when a pinned revision changes; `git apply`
+dependency builds. SDL's and SDL_shadercross's patches come from aeron
+(`aeron/packaging/dependencies/README.md`). Recheck them when a pinned revision changes; `git apply`
 fails the build if a patch no longer applies.
 
 | Patch | Applies to | Purpose |
 |-|-|-|
 | `fluidsynth-library-only.patch` | FluidSynth | Allows building and installing the library without the command-line program |
-| `shadercross-fsr3.patch` | SDL_shadercross (host) | FSR3 shader generation support |
-| `sdl-gpu-d3d12-hdr.patch` | SDL3 (Windows target) | Lets the D3D12 SDL_GPU backend report and enable HDR swapchain compositions |
 | `vcpkg-fluidsynth-library-only.patch` | vcpkg FluidSynth port | Selects the library-only build for OpenTIE's Windows dependency package |
 
 SDL_shadercross is a build-host tool. The Dockerfile builds it for Linux and

@@ -5,12 +5,15 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "${script_dir}/../.." && pwd)"
 
-sdl_version="${SDL_VERSION:-3.4.14}"
-zstd_version="${ZSTD_VERSION:-1.5.7}"
-ffmpeg_version="${FFMPEG_VERSION:-8.0.1}"
+# The versions and patches of aeron's dependencies; the variables build
+# another version.
+dependency_dir="${repo_root}/aeron/packaging/dependencies"
+sdl_version="${SDL_VERSION:-$(cat "${dependency_dir}/sdl/version")}"
+zstd_version="${ZSTD_VERSION:-$(cat "${dependency_dir}/zstd/version")}"
+ffmpeg_version="${FFMPEG_VERSION:-$(cat "${dependency_dir}/ffmpeg/version")}"
+shadercross_commit="${SHADERCROSS_COMMIT:-$(cat "${dependency_dir}/shadercross/version")}"
 fluidsynth_version="${FLUIDSYNTH_VERSION:-2.4.8}"
 speexdsp_version="${SPEEXDSP_VERSION:-1.2.1}"
-shadercross_commit="${SHADERCROSS_COMMIT:-6b06e55c7c5d7e7a09a8a14f76e866dcfad5ab99}"
 deployment_target="${TIE_MACOS_DEPLOYMENT_TARGET:-13.0}"
 architecture="${TIE_MACOS_ARCHITECTURE:-$(uname -m)}"
 application_version="${TIE_VERSION:-0.0.0-dev}"
@@ -65,9 +68,27 @@ clone_tag() {
     fi
 }
 
+# Applies aeron's patches for a dependency to its checkout. A stamp beside the
+# checkout records the patches, so a new or changed patch resets the checkout
+# and applies them all again.
+apply_dependency_patches() {
+    local dependency="$1"
+    local destination="$2"
+    local stamp="${destination}.aeron-patches"
+    local key
+
+    key="$(cat "${dependency_dir}/${dependency}"/*.patch 2>/dev/null | shasum -a 256 | cut -d ' ' -f 1)"
+    if [[ -f "${stamp}" && "$(cat "${stamp}")" == "${key}" ]]; then
+        return
+    fi
+    git -C "${destination}" reset --hard --quiet
+    git -C "${destination}" clean -fd --quiet
+    "${dependency_dir}/apply-patches.sh" "${dependency_dir}/${dependency}" "${destination}"
+    echo "${key}" > "${stamp}"
+}
+
 prepare_shadercross() {
     local destination="${source_root}/SDL_shadercross"
-    local patch="${repo_root}/packaging/common/shadercross-fsr3.patch"
     local checkout
 
     if [[ ! -d "${destination}/.git" ]]; then
@@ -85,12 +106,7 @@ prepare_shadercross() {
         exit 1
     fi
 
-    if git -C "${destination}" apply --check "${patch}" >/dev/null 2>&1; then
-        git -C "${destination}" apply "${patch}"
-    elif ! git -C "${destination}" apply --reverse --check "${patch}" >/dev/null 2>&1; then
-        echo "SDL_shadercross patch cannot be applied cleanly" >&2
-        exit 1
-    fi
+    apply_dependency_patches shadercross "${destination}"
 
     git -C "${destination}" submodule update --init --recursive
 }
@@ -103,8 +119,6 @@ build_dependencies() {
         "-DCMAKE_OSX_DEPLOYMENT_TARGET=${deployment_target}"
     )
 
-    clone_tag https://github.com/libsdl-org/SDL.git \
-        "release-${sdl_version}" "${source_root}/SDL-${sdl_version}"
     clone_tag https://github.com/facebook/zstd.git \
         "v${zstd_version}" "${source_root}/zstd-${zstd_version}"
     clone_tag https://github.com/FFmpeg/FFmpeg.git \
@@ -114,17 +128,15 @@ build_dependencies() {
     clone_tag https://github.com/FluidSynth/fluidsynth.git \
         "v${fluidsynth_version}" "${source_root}/fluidsynth-${fluidsynth_version}"
 
-    cmake -S "${source_root}/SDL-${sdl_version}" \
-        -B "${build_root}/sdl" \
+    # build-sdl.sh clones SDL at aeron's pinned version, applies aeron's
+    # patches, and builds and installs it.
+    SDL_VERSION="${sdl_version}" CMAKE_BUILD_PARALLEL_LEVEL="${jobs}" \
+        "${dependency_dir}/build-sdl.sh" \
+        --source "${source_root}/SDL-${sdl_version}" \
+        --build "${build_root}/sdl-${sdl_version}" \
+        "${dependency_prefix}" \
         "${common_cmake[@]}" \
-        "-DCMAKE_INSTALL_PREFIX=${dependency_prefix}" \
-        -DSDL_HIDAPI_LIBUSB=OFF \
-        -DSDL_INSTALL_DOCS=OFF \
-        -DSDL_SHARED=ON \
-        -DSDL_STATIC=OFF \
-        -DSDL_TESTS=OFF
-    cmake --build "${build_root}/sdl" --parallel "${jobs}"
-    cmake --install "${build_root}/sdl"
+        -DSDL_HIDAPI_LIBUSB=OFF
 
     cmake -S "${source_root}/zstd-${zstd_version}/build/cmake" \
         -B "${build_root}/zstd" \

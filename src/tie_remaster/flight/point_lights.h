@@ -16,14 +16,11 @@ struct TieSnapshot;
 
 typedef struct TieFlightPointLightParams {
 	bool enabled;
-	bool clustered;
 	int cluster_depth_slices;
 	bool cluster_debug;
 	float scale;
 	float range_scale;
 	float min_distance;
-	float spec_weight;
-	float diffuse_wrap;
 	float contrib_cap;
 	/* Remaster-only navigation light for the enclosed training course. */
 	bool training_headlight_enabled;

@@ -22,7 +22,7 @@ target_include_directories(starfield_core PUBLIC
 target_include_directories(starfield_core PRIVATE
     ${CMAKE_SOURCE_DIR}/aeron/third_party/stb) # stb_image.h
 target_link_libraries(starfield_core PUBLIC
-    imgbake aeron tie_libm)
+    imgbake imgbake_bc6h aeron tie_libm)
 set_target_properties(starfield_core PROPERTIES C_STANDARD 11)
 
 # ---------- CLI baker ----------

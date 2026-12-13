@@ -14,12 +14,12 @@ add_subdirectory(starfield)
 
 # opt2gltf and aeron_gltf_cook are provided by the Aeron submodule.
 add_executable(opt_dump opt/opt_dump.c)
-target_link_libraries(opt_dump PRIVATE lucas_opt tie_libm)
+target_link_libraries(opt_dump PRIVATE aeron_opt aeron_flight_model tie_libm)
 set_target_properties(opt_dump PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
 add_executable(opt_textures opt/opt_textures.c)
 target_include_directories(opt_textures PRIVATE ${CMAKE_SOURCE_DIR}/aeron/third_party/stb)
-target_link_libraries(opt_textures PRIVATE lucas_opt tie_libm)
+target_link_libraries(opt_textures PRIVATE aeron_opt tie_libm)
 set_target_properties(opt_textures PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
 # Convert PNG alpha coverage into a compact rectangle mesh.
@@ -40,7 +40,8 @@ target_link_libraries(tie_model_compat PRIVATE
     tie_tool_lfd
     tie_core
     aeron
-    lucas_opt
+    aeron_opt
+    aeron_flight_model
     tie_formats
     tie_libm)
 set_target_properties(tie_model_compat PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
@@ -72,4 +73,4 @@ add_executable(skybox_pack skybox_pack.c)
 target_include_directories(skybox_pack PRIVATE
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/aeron/third_party/stb)
-target_link_libraries(skybox_pack PRIVATE imgbake tie_libm)
+target_link_libraries(skybox_pack PRIVATE imgbake imgbake_bc6h tie_libm)

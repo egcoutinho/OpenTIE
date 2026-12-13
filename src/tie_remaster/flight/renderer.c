@@ -275,8 +275,9 @@ TieFlightRenderer* TieFlightRenderer_Init(int rt_w, int rt_h, AeronTextureFormat
 	/* The cooked-glb (pbr) mesh / prepass / forward pipelines and their
 	 * shaders live in aeron_scene's pbr class now (lazy-init on the
 	 * first AeronScene_Render); the 1x1 white placeholder texture moved
-	 * with them. The sky-cube draw moved to AeronScene_SetSkyCube —
-	 * this application only selects + loads the cube textures. */
+	 * with them. The sky draw is Aeron's too
+	 * (AeronScene_SetSkyEnvironment); this application only loads the
+	 * catalog skybox and selects when it shows. */
 
 	/* Aeron owns the SDR/HDR tonemap shaders and pipelines. Create chains for
 	 * the application target and current swapchain formats. */
@@ -392,10 +393,7 @@ void TieFlightRenderer_ReleaseMissionAssets(TieFlightRenderer* g) {
 		TieFlightRenderer_ReleaseSceneSpeciesShip(g, &g->scene_ships[i]);
 	}
 	TieFlightSpriteCache_ReleaseMissionAssets(g->sprites);
-	if (g->skybox_cube) {
-		Aeron_DestroyTexture(g->skybox_cube);
-		g->skybox_cube = NULL;
-	}
+	TieFlightRenderer_ReleaseSkybox(g);
 	g->skybox_loaded_battle = -1;
 	g->last_warmed_mission_gen = UINT32_MAX;
 	g->fsr_reset_pending = true;
@@ -592,15 +590,11 @@ static void TieFlightRenderer_SanitizeShadowSettings(TieFlightShadowSettings* se
 		settings->split_positions[1], settings->split_positions[0] + gap, 1.0f - 2.0f * gap);
 	settings->split_positions[2] = TieFlightRenderer_ClampShadowValue(
 		settings->split_positions[2], settings->split_positions[1] + gap, 1.0f - gap);
-	if (settings->filter_quality > 3)
-		settings->filter_quality = 3;
-	settings->filter_radius = TieFlightRenderer_ClampShadowValue(settings->filter_radius, 0.5f, 3.0f);
 	settings->light_angular_radius_degrees =
 		TieFlightRenderer_ClampShadowValue(settings->light_angular_radius_degrees, 0.0f, 5.0f);
-	settings->max_filter_radius =
-		TieFlightRenderer_ClampShadowValue(settings->max_filter_radius, settings->filter_radius, 16.0f);
-	settings->pcss_min_filter_radius =
-		TieFlightRenderer_ClampShadowValue(settings->pcss_min_filter_radius, 0.5f, settings->filter_radius);
+	settings->max_filter_radius = TieFlightRenderer_ClampShadowValue(settings->max_filter_radius, 1.0f, 16.0f);
+	settings->pcss_min_filter_radius = TieFlightRenderer_ClampShadowValue(settings->pcss_min_filter_radius, 0.5f,
+																		  settings->max_filter_radius);
 	settings->normal_bias_texels =
 		TieFlightRenderer_ClampShadowValue(settings->normal_bias_texels, 0.0f, 4.0f);
 	settings->depth_bias_texels = TieFlightRenderer_ClampShadowValue(settings->depth_bias_texels, 0.0f, 4.0f);
@@ -847,7 +841,7 @@ bool TieFlightRenderer_ApplyBloom(TieFlightRenderer* g, AeronCommandBuffer* cmd,
 	if (!scene)
 		return false;
 	return AeronSceneBloom_Apply(g->bloom, cmd, Aeron_RenderTargetGetTexture(scene), g->rt_w, g->rt_h,
-								 max_y) != 0;
+								 max_y, /*mesh=*/NULL, /*extra=*/NULL, /*userdata=*/NULL) != 0;
 }
 
 AeronRenderTarget* TieFlightRenderer_BloomRt(const TieFlightRenderer* g) {
@@ -903,8 +897,8 @@ void TieFlightRenderer_Present(TieFlightRenderer* g, AeronCommandBuffer* cmd, Ae
 	AeronScenePresentChain_Draw(
 		g->present_chain, pass, Aeron_RenderTargetGetTexture(scene_target), g->sampler_linear,
 		bloom_active ? Aeron_RenderTargetGetTexture(bloom_target) : NULL, AeronSceneBloom_Intensity(),
-		g->rt_w, g->rt_h, g->last_bloom_bar_y_uv, present_tint,
-		/*src_coverage=*/0);
+		/*exposure=*/1.0f, /*exposure_tex=*/NULL, g->rt_w, g->rt_h, g->last_bloom_bar_y_uv, present_tint,
+		/*src_coverage=*/0, /*mesh=*/NULL, /*source_uv=*/NULL);
 }
 
 void TieFlightRenderer_PresentSwapchain(TieFlightRenderer* g, AeronCommandBuffer* cmd,
@@ -920,5 +914,6 @@ void TieFlightRenderer_PresentSwapchain(TieFlightRenderer* g, AeronCommandBuffer
 	AeronScenePresentChain_Draw(
 		g->swapchain_present_chain, pass, Aeron_RenderTargetGetTexture(scene_target), g->sampler_linear,
 		bloom_active ? Aeron_RenderTargetGetTexture(bloom_target) : NULL, AeronSceneBloom_Intensity(),
-		g->rt_w, g->rt_h, g->last_bloom_bar_y_uv, tint, 0);
+		/*exposure=*/1.0f, /*exposure_tex=*/NULL, g->rt_w, g->rt_h, g->last_bloom_bar_y_uv, tint, 0,
+		/*mesh=*/NULL, /*source_uv=*/NULL);
 }

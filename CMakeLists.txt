@@ -588,7 +588,7 @@ target_link_libraries(tie_core PRIVATE
     aeron_compat
     aeron_asset
     aeron_scene
-    lucas_opt
+    aeron_opt
     tie_libm)
 
 # Compiles HLSL sources into every format in AERON_SHADER_FORMATS.

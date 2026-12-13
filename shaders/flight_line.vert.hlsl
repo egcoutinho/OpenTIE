@@ -109,13 +109,13 @@ struct VSOut
 VSOut main(VSIn v)
 {
     uint mi = (uint)clamp((int)round(v.mesh_index), 0,
-                         AERON_MAX_MESH_SLOTS - 1);
+                         TIE_CLASSIC_MESH_SLOTS - 1);
 
     /* Visibility — destroyed meshes hide their lines too. Push the
      * vertex behind the camera (negative w) so the rasterizer drops
      * every triangle for this quad. */
     float vis = flight_mesh_table_scalar(mesh_table_index,
-                                         AERON_MESH_VISIBILITY_OFFSET, mi);
+                                         TIE_MESH_VISIBILITY_OFFSET, mi);
     if (vis < 0.5f) {
         VSOut hidden;
         hidden.position     = float4(0.0f, 0.0f, 0.0f, -1.0f);
@@ -205,14 +205,14 @@ VSOut main(VSIn v)
     o.v_color      = v.color;
     o.v_material   = v.material_id;
     o.v_highlight = flight_mesh_table_scalar(mesh_table_index,
-                                             AERON_MESH_HIGHLIGHT_OFFSET, mi);
+                                             TIE_MESH_HIGHLIGHT_OFFSET, mi);
     o.face_u       = 0.0f;
     o.face_v       = 0.0f;
     o.decal_offset = 0.0f;
     o.decal_count  = 0.0f;
     o.v_markings_enabled = 0.0f;
     o.v_emissive = flight_mesh_table_scalar(mesh_table_index,
-                                            AERON_MESH_EMISSIVE_OFFSET, mi);
+                                            TIE_MESH_EMISSIVE_OFFSET, mi);
     o.local_rgb    = float3(0.0f, 0.0f, 0.0f);
     o.v_gouraud    = (gouraud_enabled > 0.5f &&
                       ((int)round(v.face_flags) & 1) != 0) ? 1.0f : 0.0f;

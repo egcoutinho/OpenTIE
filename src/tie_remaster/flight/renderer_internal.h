@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "aeron/scene/environment.h"
 #include "aeron/scene/gltf_mesh.h"
 #include "aeron/scene/mesh.h"
 #include "aeron/scene/present.h"
@@ -40,7 +41,17 @@
 #define TIE_CLASSIC_VERTEX_TO_WORLD_UNITS 0.5f
 #define TIE_NATIVE_MODEL_TO_WORLD_UNITS 1.0f
 
-/* AERON_MAX_MESH_SLOTS is the shared retained-scene table capacity. */
+#include "../../../shaders/tie_mesh_table_layout.hlsli"
+
+/* One craft's classic mesh table, as the classic vertex shaders read it
+ * (shaders/tie_mesh_table_layout.hlsli). */
+typedef struct TieClassicMeshTable {
+	float rows[TIE_CLASSIC_MESH_SLOTS][3][4];
+	float visibility_packed[TIE_MESH_PACKED_LANES][4];
+	float highlight_packed[TIE_MESH_PACKED_LANES][4];
+	float markings_packed[TIE_MESH_PACKED_LANES][4];
+	float emissive_packed[TIE_MESH_PACKED_LANES][4];
+} TieClassicMeshTable;
 
 /* ----- Per-species retained-scene cache ----- */
 
@@ -138,12 +149,12 @@ typedef struct TieFlightSceneFrame {
 
 typedef struct TieFlightClassicMeshTables {
 	AeronBuffer* buffer;
-	AeronSceneMeshTable tables[TIE_MAX_FLIGHT_OBJECTS + TIE_MAX_STATIC_OBJECTS + 1];
+	TieClassicMeshTable tables[TIE_MAX_FLIGHT_OBJECTS + TIE_MAX_STATIC_OBJECTS + 1];
 	uint32_t count;
 } TieFlightClassicMeshTables;
 
-_Static_assert(sizeof(AeronSceneMeshTable) == AERON_MESH_TABLE_STRIDE_VEC4 * sizeof(float[4]),
-			   "classic mesh table must match the shared shader layout");
+_Static_assert(sizeof(TieClassicMeshTable) == TIE_MESH_TABLE_STRIDE_VEC4 * sizeof(float[4]),
+			   "classic mesh table must match the classic shader layout");
 
 /* ----- TieFlightRenderer state ----- */
 
@@ -320,8 +331,10 @@ struct TieFlightRenderer {
 	bool scene_reload_all;
 	uint16_t scene_reload_one_idx;
 
-	/* Active cube map. */
-	AeronTexture* skybox_cube;
+	/* Catalog skybox: one Aeron environment that only has a sky. */
+	AeronEnvironmentDefinitionSet* sky_definitions;
+	AeronEnvironmentLibrary* sky_library;
+	const AeronPreparedEnvironment* sky_environment; /* NULL = no sky */
 	int skybox_loaded_battle; /* -1 = none */
 };
 
@@ -504,5 +517,7 @@ bool TieFlightRenderer_UploadToTexture(AeronCommandBuffer* cmd, AeronTexture* te
 									   const void* data);
 bool TieFlightRenderer_UploadToBuffer(AeronCommandBuffer* cmd, AeronBuffer* buf, const void* data,
 									  uint32_t size);
+
+void TieFlightRenderer_ReleaseSkybox(TieFlightRenderer* g);
 
 #endif

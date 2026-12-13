@@ -83,8 +83,11 @@ static bool TieTftcImc_ReadTable(TieTftcImc* imc) {
 		if (at + packed > imc->file_size || decoded + size > UINT32_MAX)
 			return false;
 		const char* codec = names;
-		for (uint32_t n = entry[0]; n && codec < names + names_size; n--)
-			codec += strnlen(codec, (size_t)(names + names_size - codec)) + 1;
+		/* memchr, not strnlen: strnlen is POSIX, hidden by glibc under -std=c11. */
+		for (uint32_t n = entry[0]; n && codec < names + names_size; n--) {
+			const char* end = memchr(codec, '\0', (size_t)(names + names_size - codec));
+			codec = end ? end + 1 : names + names_size;
+		}
 		imc->vima[i] = codec + 4 <= names + names_size && memcmp(codec, "VIMA", 4) == 0;
 		imc->start[i] = (uint32_t)decoded;
 		imc->packed_at[i] = (uint32_t)at;

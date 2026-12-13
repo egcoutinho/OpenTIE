@@ -78,14 +78,16 @@ user-configured. Original game assets are not included.
 
 ## Dependency versions
 
-Dependency and shader-tool revisions are pinned as Docker build arguments in
-the Dockerfile. Override a pin explicitly when testing an update:
+SDL, SDL_shadercross, zstd and FFmpeg use the versions and patches in
+`aeron/packaging/dependencies`; the other dependencies are pinned as Docker
+build arguments in the Dockerfile. Override a pin explicitly when testing an
+update:
 
 ```sh
 docker buildx build \
   --platform linux/amd64 \
   --file packaging/linux/Dockerfile \
-  --build-arg SDL_VERSION=3.4.14 \
+  --build-arg FLUIDSYNTH_VERSION=2.4.8 \
   --target artifact \
   --output type=local,dest=build/artifacts \
   .

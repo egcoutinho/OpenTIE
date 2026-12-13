@@ -48,15 +48,15 @@ static void TieFlightRenderer_AffineMultiply(float out[3][4], const float left[3
 	memcpy(out, result, sizeof result);
 }
 
-static void TieFlightRenderer_ApplyTie98BwingBridge(const AeronMeshRot* mesh_rot,
+static void TieFlightRenderer_ApplyTie98BwingBridge(const AeronSceneMesh* mesh,
 													const TieFlightObjectState* flight,
 													const TieSnapshot* snapshot, AeronSceneMeshTable* table) {
 	if (flight->ship_idx != TIE_SPECIES_B_WING || !snapshot->flight_components)
 		return;
 	int bridge = -1;
-	for (int mesh = 0; mesh < AERON_MAX_MESH_SLOTS; ++mesh) {
-		if (mesh_rot[mesh].mesh_type == 7) {
-			bridge = mesh;
+	for (uint32_t i = 0; i < mesh->component_count; ++i) {
+		if (mesh->component_rot[i].mesh_type == 7) {
+			bridge = (int)i;
 			break;
 		}
 	}
@@ -78,15 +78,22 @@ static void TieFlightRenderer_ApplyTie98BwingBridge(const AeronMeshRot* mesh_rot
 	float parent[3][4];
 	TieRenderMath_Mat3x4RotationAboutPivot(
 		parent, axis, pivot, (float)(uint16_t)rotation * (2.0f * 3.14159265358979323846f / 65536.0f));
-	for (int mesh = 0; mesh < AERON_MAX_MESH_SLOTS; ++mesh)
-		TieFlightRenderer_AffineMultiply(table->rows[mesh], parent, table->rows[mesh]);
+	for (uint32_t row = 0; row < table->component_count; ++row)
+		TieFlightRenderer_AffineMultiply(table->rows[row], parent, table->rows[row]);
 }
 
-void TieFlightMesh_BuildmeshTable(const AeronMeshRot* mesh_rot, const TieFlightObjectState* fl,
+/* The rows a model's mesh table fills: its components, then its controls. */
+static uint32_t TieFlightMesh_TableRows(const AeronSceneMesh* mesh) {
+	uint32_t rows = mesh->row_count;
+	return rows > AERON_MAX_MESH_COMPONENTS ? AERON_MAX_MESH_COMPONENTS : rows;
+}
+
+void TieFlightMesh_BuildmeshTable(const AeronSceneMesh* mesh, const TieFlightObjectState* fl,
 								  const TieSnapshot* curr, AeronSceneMeshTable* mtu) {
-	for (uint32_t mi = 0; mi < AERON_MAX_MESH_SLOTS; ++mi)
+	const uint32_t rows = TieFlightMesh_TableRows(mesh);
+	mtu->component_count = rows;
+	for (uint32_t mi = 0; mi < rows; ++mi) {
 		TieRenderMath_Mat3x4Identity(mtu->rows[mi]);
-	for (uint32_t mi = 0; mi < AERON_MAX_MESH_SLOTS; ++mi) {
 		mtu->visibility_packed[mi >> 2][mi & 3] = 1.0f;
 		mtu->highlight_packed[mi >> 2][mi & 3] = 0.0f;
 		mtu->markings_packed[mi >> 2][mi & 3] = 0.0f;
@@ -99,9 +106,9 @@ void TieFlightMesh_BuildmeshTable(const AeronMeshRot* mesh_rot, const TieFlightO
 	 * the same permutation the component loop below uses so the glTF
 	 * per-vertex `mesh_index` (opt-space) lookup hits the right slot. */
 	if (fl->genus == TIE_GENUS_DEBRIS) {
-		for (uint32_t mi = 0; mi < AERON_MAX_MESH_SLOTS; ++mi)
+		for (uint32_t mi = 0; mi < rows; ++mi)
 			mtu->visibility_packed[mi >> 2][mi & 3] = 0.0f;
-		if (fl->submesh_idx < AERON_MAX_MESH_SLOTS)
+		if (fl->submesh_idx < rows)
 			mtu->visibility_packed[fl->submesh_idx >> 2][fl->submesh_idx & 3] = 1.0f;
 	}
 
@@ -115,7 +122,7 @@ void TieFlightMesh_BuildmeshTable(const AeronMeshRot* mesh_rot, const TieFlightO
 
 		/* TIE98 state and the common model share component ordinals. */
 		const uint32_t opt_mi = c->mesh_idx;
-		if (opt_mi >= AERON_MAX_MESH_SLOTS)
+		if (opt_mi >= mesh->component_count)
 			continue;
 
 		/* component flag bit 0 = visible; clearing it hides this mesh. */
@@ -125,7 +132,7 @@ void TieFlightMesh_BuildmeshTable(const AeronMeshRot* mesh_rot, const TieFlightO
 		/* component flag bit 1 = articulated; if not set, no rotation. */
 		if (!(c->flags & 0x2u))
 			continue;
-		const AeronMeshRot* r = &mesh_rot[opt_mi];
+		const AeronMeshRot* r = &mesh->component_rot[opt_mi];
 		if (!r->has_rotation)
 			continue;
 
@@ -133,7 +140,7 @@ void TieFlightMesh_BuildmeshTable(const AeronMeshRot* mesh_rot, const TieFlightO
 		const float angle = (float)(uint16_t)c->rotation_angle * (2.0f * 3.14159265358979323846f / 65536.0f);
 		TieRenderMath_Mat3x4RotationAboutPivot(mtu->rows[opt_mi], r->axis, r->pivot, angle);
 	}
-	TieFlightRenderer_ApplyTie98BwingBridge(mesh_rot, fl, curr, mtu);
+	TieFlightRenderer_ApplyTie98BwingBridge(mesh, fl, curr, mtu);
 }
 
 static void TieFlightMesh_BuildTie95TrainingRotation(float out[3][4], const TieFlightSpeciesMesh* mesh,
@@ -150,7 +157,7 @@ static void TieFlightMesh_BuildTie95TrainingRotation(float out[3][4], const TieF
 
 void TieFlightMesh_BuildclassicMeshTable(const TieFlightSpeciesMesh* mesh, const TieFlightObjectState* flight,
 										 const TieSnapshot* snapshot, TieFlightMeshTablePurpose purpose,
-										 AeronSceneMeshTable* out) {
+										 TieClassicMeshTable* out) {
 	const bool markings = snapshot->drawmarkingsflag != 0;
 	/* Whole-object targeting is the default; selected meshes override it. */
 	const float whole_highlight =
@@ -158,7 +165,7 @@ void TieFlightMesh_BuildclassicMeshTable(const TieFlightSpeciesMesh* mesh, const
 			? (float)flight->highlight
 			: 0.0f;
 	const uint16_t species = flight->genus == TIE_GENUS_DEBRIS ? flight->parent_ship_idx : flight->ship_idx;
-	for (uint32_t i = 0; i < AERON_MAX_MESH_SLOTS; ++i) {
+	for (uint32_t i = 0; i < TIE_CLASSIC_MESH_SLOTS; ++i) {
 		TieRenderMath_Mat3x4Identity(out->rows[i]);
 		out->visibility_packed[i >> 2][i & 3] = 1.0f;
 		out->highlight_packed[i >> 2][i & 3] = whole_highlight;
@@ -173,9 +180,9 @@ void TieFlightMesh_BuildclassicMeshTable(const TieFlightSpeciesMesh* mesh, const
 	}
 
 	if (flight->genus == TIE_GENUS_DEBRIS) {
-		for (uint32_t i = 0; i < AERON_MAX_MESH_SLOTS; ++i)
+		for (uint32_t i = 0; i < TIE_CLASSIC_MESH_SLOTS; ++i)
 			out->visibility_packed[i >> 2][i & 3] = 0.0f;
-		if (flight->submesh_idx < AERON_MAX_MESH_SLOTS)
+		if (flight->submesh_idx < TIE_CLASSIC_MESH_SLOTS)
 			out->visibility_packed[flight->submesh_idx >> 2][flight->submesh_idx & 3] = 1.0f;
 	}
 
@@ -183,8 +190,8 @@ void TieFlightMesh_BuildclassicMeshTable(const TieFlightSpeciesMesh* mesh, const
 		return;
 
 	uint32_t mesh_count = mesh->mesh_count;
-	if (mesh_count > AERON_MAX_MESH_SLOTS)
-		mesh_count = AERON_MAX_MESH_SLOTS;
+	if (mesh_count > TIE_CLASSIC_MESH_SLOTS)
+		mesh_count = TIE_CLASSIC_MESH_SLOTS;
 	for (uint32_t i = 0; i < flight->component_count; ++i) {
 		const TieFlightObjectComponent* component = &snapshot->flight_components[flight->component_start + i];
 		uint32_t mesh_index = component->mesh_idx;

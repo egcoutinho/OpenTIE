@@ -27,8 +27,6 @@ char g_pbr_config_error[256] = {0};
 
 void TiePbrGlobalInspector_ApplyConfig(const TieFlightPbrConfig &config, TieFlightPbrUniforms *uniforms) {
 	uniforms->light_intensity = config.light_intensity;
-	uniforms->global_spec_mul = config.global_specular_multiplier;
-	uniforms->light_wrap = config.light_wrap;
 	uniforms->spec_geom_adapt =
 			config.geometric_specular_adaptation ? 1.0f : 0.0f;
 	TieFlightPbr_SetUniforms(uniforms);
@@ -55,8 +53,6 @@ extern "C" void TiePbrInspector_Draw(bool *p_open)
 	TieFlightPbrUniforms def = u;
 	if (config) {
 		def.light_intensity = config->defaults.pbr.light_intensity;
-		def.global_spec_mul = config->defaults.pbr.global_specular_multiplier;
-		def.light_wrap = config->defaults.pbr.light_wrap;
 		def.spec_geom_adapt =
 				config->defaults.pbr.geometric_specular_adaptation ? 1.0f : 0.0f;
 	}
@@ -69,21 +65,6 @@ extern "C" void TiePbrInspector_Draw(bool *p_open)
 						   0.0f, 4.0f, "%.3f")) persistent_dirty = true;
 	if (TiePbrGlobalInspector_ResetButton("rli", &u.light_intensity,
 					 def.light_intensity)) persistent_dirty = true;
-	if (ImGui::SliderFloat("Light wrap", &u.light_wrap,
-						   0.0f, 1.0f, "%.3f")) persistent_dirty = true;
-	if (TiePbrGlobalInspector_ResetButton("rlw", &u.light_wrap,
-					 def.light_wrap)) persistent_dirty = true;
-	if (ImGui::SliderFloat("Global spec mul", &u.global_spec_mul,
-						   0.0f, 4.0f, "%.3f")) persistent_dirty = true;
-	if (TiePbrGlobalInspector_ResetButton("rgs", &u.global_spec_mul,
-					 def.global_spec_mul)) persistent_dirty = true;
-    ImGui::TextDisabled(
-        "Light wrap is a single softness knob: 0 = Lambert (sharp\n"
-        "terminator), 1 = Half-Lambert (full hemisphere wrap with\n"
-        "squared falloff for a soft curved terminator). Intermediate\n"
-        "values blend the linear-wrap and squared responses, so the\n"
-        "lower half mostly shifts the terminator while the upper half\n"
-        "increasingly curves the falloff near it.");
 
     ImGui::Separator();
     ImGui::Text("Specular normal adaptation");
@@ -152,8 +133,6 @@ extern "C" void TiePbrInspector_Draw(bool *p_open)
 		TieFlightPbrConfig edited = config ? config->requested.pbr
 										: TieFlightPbrConfig{};
 		edited.light_intensity = u.light_intensity;
-		edited.global_specular_multiplier = u.global_spec_mul;
-		edited.light_wrap = u.light_wrap;
 		edited.geometric_specular_adaptation = spec_adapt;
 		if (TieAppConfig_SetPbrGlobals(
 					config, &edited, g_pbr_config_error,
@@ -172,6 +151,5 @@ extern "C" void TiePbrInspector_Draw(bool *p_open)
     ImGui::Separator();
     ImGui::Text("Live state");
     ImGui::BulletText("Light intensity: %.3f", u.light_intensity);
-    ImGui::BulletText("Global spec mul: %.3f", u.global_spec_mul);
     ImGui::End();
 }

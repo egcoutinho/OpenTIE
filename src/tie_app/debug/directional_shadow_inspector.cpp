@@ -99,37 +99,13 @@ extern "C" void TieDirectionalShadowInspector_Draw(bool *p_open) {
                                       0.0f, 1.0f, "%.2f");
     }
 
-    static const char *const filter_names[] = {
-        "Hard",
-        "Low (3x3 PCF / 8-tap PCSS)",
-        "Medium (5x5 PCF / 16-tap PCSS)",
-        "High (7x7 PCF / 24-tap PCSS)",
-    };
-    int filter_quality = (int)settings.filter_quality;
-    if (ImGui::Combo("Filter", &filter_quality, filter_names, 4)) {
-        settings.filter_quality = (uint32_t)filter_quality;
-        changed = true;
-    }
-    changed |= ImGui::SliderFloat("Filter radius",
-                                  &settings.filter_radius,
-                                  0.5f, 3.0f, "%.2f texels");
-    bool contact_hardening = settings.contact_hardening != 0;
-    if (ImGui::Checkbox("Contact-hardening PCSS", &contact_hardening)) {
-        settings.contact_hardening = contact_hardening;
-        changed = true;
-    }
-    if (!settings.contact_hardening) ImGui::BeginDisabled();
-    changed |= ImGui::SliderFloat(
-        "Light angular radius",
-        &settings.light_angular_radius_degrees,
-        0.0f, 5.0f, "%.3f deg");
-    changed |= ImGui::SliderFloat(
-        "Maximum filter radius", &settings.max_filter_radius,
-        settings.filter_radius, 16.0f, "%.2f texels");
-    changed |= ImGui::SliderFloat(
-        "Minimum PCSS radius", &settings.pcss_min_filter_radius,
-        0.5f, settings.filter_radius, "%.2f texels");
-    if (!settings.contact_hardening) ImGui::EndDisabled();
+    ImGui::TextDisabled("Shadows always use contact-hardening PCSS.");
+    changed |= ImGui::SliderFloat("Light angular radius", &settings.light_angular_radius_degrees,
+                                  0.0f, 5.0f, "%.3f deg");
+    changed |= ImGui::SliderFloat("Maximum filter radius", &settings.max_filter_radius,
+                                  1.0f, 16.0f, "%.2f texels");
+    changed |= ImGui::SliderFloat("Minimum PCSS radius", &settings.pcss_min_filter_radius,
+                                  0.5f, settings.max_filter_radius, "%.2f texels");
 
     changed |= ImGui::SliderFloat("Normal bias (texels)", &settings.normal_bias_texels,
                                   0.0f, 4.0f, "%.2f");

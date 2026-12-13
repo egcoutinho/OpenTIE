@@ -233,6 +233,22 @@ void TieFlightPointLights_DerivePrimaryView(TieFlightPointLightFrame* frame, con
 	TieFlightPointLights_AppendDynamicSources(frame, snapshot, origin_world);
 }
 
+/* Aeron's point lights are physical: color / max(d, source_radius)^2, with
+ * Lambert diffuse divided by pi. TIE's values were tuned for the classic
+ * law, color * 0.5 / max(d, min_distance) with the brightest channel capped
+ * at contrib_cap, which is flat out to a distance K (min_distance, or where
+ * the cap stops binding). A sphere of radius K and color * 0.5 * K * pi has
+ * the same flat core; past K the light falls as 1/d^2 instead of 1/d. */
+static void TieFlightPointLights_ToPhysical(AeronSceneLight* light, const TieFlightPointLightParams* params) {
+	const float peak = fmaxf(light->color[0], fmaxf(light->color[1], light->color[2]));
+	float knee = params->min_distance;
+	if (params->contrib_cap > 0.0f)
+		knee = fmaxf(knee, 0.5f * peak / params->contrib_cap);
+	light->source_radius = knee;
+	for (int channel = 0; channel < 3; ++channel)
+		light->color[channel] *= 0.5f * knee * 3.14159265f;
+}
+
 uint32_t TieFlightPointLights_Submit(AeronScene3D* scene, TieFlightPointLightFrame* frame,
 									 bool publish_stats) {
 	if (!scene || !frame)
@@ -244,6 +260,7 @@ uint32_t TieFlightPointLights_Submit(AeronScene3D* scene, TieFlightPointLightFra
 		for (int channel = 0; channel < 3; ++channel)
 			light.color[channel] *= g_point_lights.live.scale;
 		light.radius *= g_point_lights.live.range_scale;
+		TieFlightPointLights_ToPhysical(&light, &g_point_lights.live);
 		const float luminance =
 			0.2126f * light.color[0] + 0.7152f * light.color[1] + 0.0722f * light.color[2];
 		if (!(light.radius > 0.0f) || !(luminance > 0.0f) || !isfinite(light.radius) ||
@@ -276,10 +293,7 @@ bool TieFlightPointLights_ConfigureScene(AeronScene3D* scene) {
 		return false;
 	const TieFlightPointLightParams* params = &g_point_lights.live;
 	return AeronScene_SetClusteredLights(scene, &(AeronSceneClusteredLightDesc) {
-													.enabled = params->clustered,
 													.depth_slices = (uint32_t)params->cluster_depth_slices,
-													.min_distance = params->min_distance,
-													.contribution_cap = params->contrib_cap,
 													.debug_view = params->cluster_debug,
 												}) != 0;
 }

@@ -287,9 +287,6 @@ static bool TieFlightSpriteCache_PrepareSpecies(TieFlightSpriteCache* cache, Aer
 		entry->atlas = &owner->original.layout;
 		entry->runtime_atlas = &owner->original;
 	}
-	entry->scale_factor = 1.0f;
-	if (entry->atlas->classic_atlas_w > 0)
-		entry->scale_factor = (float)entry->atlas->atlas_w / (float)entry->atlas->classic_atlas_w;
 	cache->entry_ready[species_idx] = true;
 	return true;
 }

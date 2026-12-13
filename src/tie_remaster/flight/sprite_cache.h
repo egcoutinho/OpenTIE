@@ -17,8 +17,20 @@ typedef struct TieFlightSpriteEntry {
 	const AeronSpriteAtlas* atlas;
 	const AeronRuntimeAtlas* runtime_atlas;
 	AeronTexture* texture;
-	float scale_factor;
 } TieFlightSpriteEntry;
+
+/* A frame's size in classic pixels: the atlas's per-frame `size`, or the
+ * frame's own size when the atlas has none (an atlas at classic size). */
+static inline float TieFlightSprite_ClassicSize(const AeronSpriteAtlas* atlas, int frame, int axis) {
+	if (atlas->size && atlas->size[2 * frame + axis] > 0.0f)
+		return atlas->size[2 * frame + axis];
+	return axis == 0 ? atlas->frames[frame].w : atlas->frames[frame].h;
+}
+
+/* A frame's anchor in classic pixels; 0 when the atlas has no offsets. */
+static inline float TieFlightSprite_Anchor(const AeronSpriteAtlas* atlas, int frame, int axis) {
+	return atlas->offset ? atlas->offset[2 * frame + axis] : 0.0f;
+}
 
 TieFlightSpriteCache* TieFlightSpriteCache_Create(const struct TieFlightAssetSource* source);
 void TieFlightSpriteCache_Destroy(TieFlightSpriteCache* cache);

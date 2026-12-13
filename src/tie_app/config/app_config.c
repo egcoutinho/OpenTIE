@@ -190,23 +190,22 @@ static bool TieAppConfig_ValidateSchemaKeys(const AeronConfigFile* document, boo
 	VALIDATE_KEYS(document, "render", warn, "anisotropy", "ssao", "temporal_upscaling", "shadows", "tonemap",
 				  "motion_blur", "msaa_samples", "starfield_style");
 	VALIDATE_KEYS(document, "render.motion_blur", warn, "quality", "shutter");
-	VALIDATE_KEYS(document, "render.ssao", warn, "quality", "intensity", "power", "radius_view", "bias_view",
+	VALIDATE_KEYS(document, "render.ssao", warn, "quality", "method", "intensity", "power", "radius_view", "bias_view",
 				  "direct", "debug_viz", "min_screen_frac", "max_screen_frac", "sample_jitter");
 	VALIDATE_KEYS(document, "render.temporal_upscaling", warn, "mode", "sharpness");
 	VALIDATE_KEYS(document, "render.shadows", warn, "mode", "atlas_size", "cascade_count", "fit_mode",
 				  "max_distance", "split_lambda", "explicit_splits", "split_1", "split_2", "split_3",
-				  "filter_quality", "filter_radius", "contact_hardening", "light_angular_radius_degrees",
-				  "max_filter_radius", "pcss_min_filter_radius", "normal_bias_texels", "depth_bias_texels",
-				  "transition_fraction", "distance_fade_fraction", "debug_cascades");
+				  "light_angular_radius_degrees", "max_filter_radius", "pcss_min_filter_radius",
+				  "normal_bias_texels", "depth_bias_texels", "transition_fraction", "distance_fade_fraction",
+				  "debug_cascades", "receiver_local_near_distance_m");
 	VALIDATE_KEYS(document, "render.tonemap", warn, "operator", "agx_look", "agx_eotf_exponent",
-				  "agx_punchy_power", "agx_punchy_saturation", "aces_pre_exposure");
-	VALIDATE_KEYS(document, "pbr", warn, "light_intensity", "global_specular_multiplier", "light_wrap",
-				  "geometric_specular_adaptation", "ambient_default");
+				  "agx_punchy_power", "agx_punchy_saturation", "agx_highlight_saturation",
+				  "agx_highlight_ev_start", "agx_highlight_ev_end", "agx_highlight_hue", "aces_pre_exposure");
+	VALIDATE_KEYS(document, "pbr", warn, "light_intensity", "geometric_specular_adaptation", "ambient_default");
 	VALIDATE_KEYS(document, "pbr.ambient_default", warn, "pos_x", "neg_x", "pos_y", "neg_y", "pos_z", "neg_z",
 				  "sun_color");
-	VALIDATE_KEYS(document, "point_lights", warn, "enabled", "clustered", "cluster_depth_slices",
-				  "cluster_debug", "scale", "range_scale", "min_distance", "spec_weight", "diffuse_wrap",
-				  "contrib_cap", "training_headlight");
+	VALIDATE_KEYS(document, "point_lights", warn, "enabled", "cluster_depth_slices", "cluster_debug", "scale",
+				  "range_scale", "min_distance", "contrib_cap", "training_headlight");
 	VALIDATE_KEYS(document, "point_lights.training_headlight", warn, "enabled", "color", "intensity",
 				  "range_m", "nose_offset_m");
 	return true;
@@ -353,9 +352,6 @@ static bool TieAppConfig_ParsePbr(const AeronConfigFile* document, TieFlightPbrC
 	memset(out, 0, sizeof *out);
 	if (!TieAppConfig_ReadFloat(document, "pbr.light_intensity", 0, INFINITY, &out->light_intensity, error,
 								capacity) ||
-		!TieAppConfig_ReadFloat(document, "pbr.global_specular_multiplier", 0, INFINITY,
-								&out->global_specular_multiplier, error, capacity) ||
-		!TieAppConfig_ReadFloat(document, "pbr.light_wrap", 0, 1, &out->light_wrap, error, capacity) ||
 		!TieAppConfig_ReadBool(document, "pbr.geometric_specular_adaptation",
 							   &out->geometric_specular_adaptation, error, capacity))
 		return false;
@@ -378,7 +374,6 @@ static bool TieAppConfig_ParsePointLights(const AeronConfigFile* document, TieFl
 										  char* error, size_t capacity) {
 	memset(out, 0, sizeof *out);
 	if (!TieAppConfig_ReadBool(document, "point_lights.enabled", &out->enabled, error, capacity) ||
-		!TieAppConfig_ReadBool(document, "point_lights.clustered", &out->clustered, error, capacity) ||
 		!TieAppConfig_ReadInt(document, "point_lights.cluster_depth_slices", 4, 64,
 							  &out->cluster_depth_slices, error, capacity) ||
 		!TieAppConfig_ReadBool(document, "point_lights.cluster_debug", &out->cluster_debug, error,
@@ -387,10 +382,6 @@ static bool TieAppConfig_ParsePointLights(const AeronConfigFile* document, TieFl
 		!TieAppConfig_ReadFloat(document, "point_lights.range_scale", 0, FLT_MAX, &out->range_scale, error,
 								capacity) ||
 		!TieAppConfig_ReadFloat(document, "point_lights.min_distance", 0, FLT_MAX, &out->min_distance, error,
-								capacity) ||
-		!TieAppConfig_ReadFloat(document, "point_lights.spec_weight", 0, FLT_MAX, &out->spec_weight, error,
-								capacity) ||
-		!TieAppConfig_ReadFloat(document, "point_lights.diffuse_wrap", 0, 1, &out->diffuse_wrap, error,
 								capacity) ||
 		!TieAppConfig_ReadFloat(document, "point_lights.contrib_cap", 0, FLT_MAX, &out->contrib_cap, error,
 								capacity) ||
@@ -595,6 +586,7 @@ bool TieAppConfig_Load(AeronVfs* vfs, TieAppConfigState* state, char* error, siz
 	bool success = false;
 	bool reset_controllers = false;
 	bool migrated_keyboard = false;
+	bool removed_obsolete = false;
 	TieControllerProfile gamepad_defaults;
 
 	if (!vfs || !state)
@@ -644,6 +636,26 @@ bool TieAppConfig_Load(AeronVfs* vfs, TieAppConfigState* state, char* error, siz
 				goto done;
 			}
 		}
+		/* Settings the current Aeron no longer has: shadows are always
+		 * contact-hardening PCSS, and the remaster lighting is physical. A
+		 * saved config that still has the shadow keys would stop Aeron's
+		 * strict settings reader, so all of them are dropped and saved. */
+		static const char* const k_removed_keys[] = {
+			"render.shadows.filter_quality", "render.shadows.filter_radius",
+			"render.shadows.contact_hardening", "pbr.global_specular_multiplier",
+			"pbr.light_wrap", "point_lights.clustered",
+			"point_lights.spec_weight", "point_lights.diffuse_wrap",
+		};
+		for (size_t i = 0; i < sizeof k_removed_keys / sizeof k_removed_keys[0]; ++i) {
+			if (!AeronConfigFile_Has(user, k_removed_keys[i]))
+				continue;
+			Aeron_LogInfo("tie.config", "removing obsolete setting %s", k_removed_keys[i]);
+			if (!AeronConfigFile_Remove(user, k_removed_keys[i], &aeron_error)) {
+				TieAppConfig_LogAeronError(&aeron_error, error, capacity);
+				goto done;
+			}
+			removed_obsolete = true;
+		}
 		if (!TieAppConfig_CheckVersion(user, error, capacity) ||
 			!TieAppConfig_ValidateSchemaKeys(user, true, error, capacity))
 			goto done;
@@ -669,7 +681,7 @@ bool TieAppConfig_Load(AeronVfs* vfs, TieAppConfigState* state, char* error, siz
 	state->defaults = defaults_value;
 	state->gamepad_defaults = gamepad_defaults;
 	state->controllers_reset = reset_controllers;
-	state->dirty = reset_controllers || migrated_keyboard;
+	state->dirty = reset_controllers || migrated_keyboard || removed_obsolete;
 	state->requested = requested_value;
 	state->shipped_document = shipped;
 	state->user_document = user;
@@ -1239,12 +1251,6 @@ static bool TieAppConfig_SetShadowValues(AeronConfigFile* document, const AeronS
 		   AeronConfigFile_SetFloat(document, "render.shadows.split_1", shadows->split_positions[0], error) &&
 		   AeronConfigFile_SetFloat(document, "render.shadows.split_2", shadows->split_positions[1], error) &&
 		   AeronConfigFile_SetFloat(document, "render.shadows.split_3", shadows->split_positions[2], error) &&
-		   AeronConfigFile_SetInt(document, "render.shadows.filter_quality", shadows->filter_quality,
-								  error) &&
-		   AeronConfigFile_SetFloat(document, "render.shadows.filter_radius", shadows->filter_radius,
-									error) &&
-		   AeronConfigFile_SetBool(document, "render.shadows.contact_hardening", shadows->contact_hardening,
-								   error) &&
 		   AeronConfigFile_SetFloat(document, "render.shadows.light_angular_radius_degrees",
 									shadows->light_angular_radius_degrees, error) &&
 		   AeronConfigFile_SetFloat(document, "render.shadows.max_filter_radius", shadows->max_filter_radius,
@@ -1334,9 +1340,6 @@ bool TieAppConfig_SetPbrGlobals(TieAppConfigState* state, const TieFlightPbrConf
 		return TieAppConfig_ConfigError(error, capacity, "application configuration is unavailable");
 	if (!AeronConfigFile_Clone(state->user_document, &candidate, &aeron_error) ||
 		!AeronConfigFile_SetFloat(candidate, "pbr.light_intensity", pbr->light_intensity, &aeron_error) ||
-		!AeronConfigFile_SetFloat(candidate, "pbr.global_specular_multiplier",
-								  pbr->global_specular_multiplier, &aeron_error) ||
-		!AeronConfigFile_SetFloat(candidate, "pbr.light_wrap", pbr->light_wrap, &aeron_error) ||
 		!AeronConfigFile_SetBool(candidate, "pbr.geometric_specular_adaptation",
 								 pbr->geometric_specular_adaptation, &aeron_error)) {
 		AeronConfigFile_Destroy(candidate);
@@ -1350,8 +1353,7 @@ bool TieAppConfig_SetPbrGlobals(TieAppConfigState* state, const TieFlightPbrConf
 }
 
 bool TieAppConfig_RestorePbrGlobals(TieAppConfigState* state, char* error, size_t capacity) {
-	static const char* const paths[] = { "pbr.light_intensity", "pbr.global_specular_multiplier",
-										 "pbr.light_wrap", "pbr.geometric_specular_adaptation" };
+	static const char* const paths[] = { "pbr.light_intensity", "pbr.geometric_specular_adaptation" };
 	return TieAppConfig_RestoreUserPaths(state, paths, sizeof paths / sizeof paths[0], error, capacity);
 }
 

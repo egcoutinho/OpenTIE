@@ -11,7 +11,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "tie_remaster/flight/point_lights.h"
 #include "tie_remaster/flight/world_ambient.h"
 
 /* ===== Module-private state ========================================= */
@@ -36,8 +35,6 @@ void TieFlightPbr_Init(const char* remaster_dir, const TieFlightPbrConfig* confi
 
 	memset(&g_pbr.uniforms, 0, sizeof g_pbr.uniforms);
 	g_pbr.uniforms.light_intensity = config->light_intensity;
-	g_pbr.uniforms.global_spec_mul = config->global_specular_multiplier;
-	g_pbr.uniforms.light_wrap = config->light_wrap;
 	g_pbr.uniforms.spec_geom_adapt = config->geometric_specular_adaptation ? 1.0f : 0.0f;
 	g_pbr.ambient_default = config->ambient_default;
 	g_pbr.ambient = g_pbr.ambient_default;
@@ -58,56 +55,31 @@ void TieFlightPbr_Shutdown(void) { g_pbr.initialised = false; }
 
 /* ===== Per-pass helpers ============================================= */
 
-void TieFlightPbr_BuildPassUniforms(TieFlightPbrPassUniforms* out, const float cam_pos_world[3],
-									const float directional_dir[3], bool xvt_flat,
-									const TieFlightPbrAoParams* ao,
-									const TieFlightPointLightParams* point_lights) {
-	if (!out || !cam_pos_world || !directional_dir || !point_lights)
+void TieFlightPbr_BuildPassUniforms(TieFlightPbrPassUniforms* out, const float directional_dir[3],
+									const TieFlightPbrAoParams* ao) {
+	if (!out || !directional_dir)
 		return;
+	const TieFlightPbrUniforms* pu = &g_pbr.uniforms;
+	/* Aeron divides direct diffuse by pi (Lambert); scaling the sun by pi
+	 * keeps the hulls as bright as before. light_intensity stays the sun's
+	 * scale. */
+	const float sun_scale = pu->light_intensity * 3.14159265358979f;
 
-	/* Push a copy with the per-pass XvT flag + SSAO inputs stamped in,
-	 * leaving the inspector-tuned global state untouched. A NULL `ao`
-	 * disables AO (intensity 0 → ambient term unchanged in the FS). */
-	TieFlightPbrUniforms pu = g_pbr.uniforms;
-	pu.xvt_flat = xvt_flat ? 1.0f : 0.0f;
-	if (ao) {
-		pu.ssao_intensity = ao->intensity;
-		pu.ssao_power = ao->power;
-		pu.ssao_rt_w = ao->rt_w;
-		pu.ssao_rt_h = ao->rt_h;
-		pu.ssao_direct = ao->direct;
-	} else {
-		pu.ssao_intensity = 0.0f;
-		pu.ssao_power = 1.0f;
-		pu.ssao_rt_w = 0.0f;
-		pu.ssao_rt_h = 0.0f;
-		pu.ssao_direct = 0.0f;
-	}
 	*out = (TieFlightPbrPassUniforms) { 0 };
-	out->light_intensity = pu.light_intensity;
-	out->global_spec_mul = pu.global_spec_mul;
-	out->debug_isolate_term = pu.debug_isolate_term;
-	out->light_wrap = pu.light_wrap;
-	out->xvt_flat = pu.xvt_flat;
-	out->ssao_intensity = pu.ssao_intensity;
-	out->ssao_power = pu.ssao_power;
-	out->ssao_rt_w = pu.ssao_rt_w;
-	out->ssao_rt_h = pu.ssao_rt_h;
-	out->ssao_direct = pu.ssao_direct;
-	out->spec_geom_adapt = pu.spec_geom_adapt;
-	memcpy(out->camera_pos_world, cam_pos_world, sizeof out->camera_pos_world);
+	out->debug_isolate_term = pu->debug_isolate_term;
+	out->ssao_intensity = ao ? ao->intensity : 0.0f;
+	out->ssao_power = ao ? ao->power : 1.0f;
+	out->ssao_direct = ao ? ao->direct : 0.0f;
+	out->spec_geom_adapt = pu->spec_geom_adapt;
 	memcpy(out->directional_dir, directional_dir, sizeof out->directional_dir);
-	memcpy(out->sun_color, g_pbr.ambient.sun_color, sizeof out->sun_color);
+	for (int k = 0; k < 3; ++k)
+		out->sun_color[k] = g_pbr.ambient.sun_color[k] * sun_scale;
 	memcpy(out->amb_pos_x, g_pbr.ambient.pos_x, sizeof out->amb_pos_x);
 	memcpy(out->amb_neg_x, g_pbr.ambient.neg_x, sizeof out->amb_neg_x);
 	memcpy(out->amb_pos_y, g_pbr.ambient.pos_y, sizeof out->amb_pos_y);
 	memcpy(out->amb_neg_y, g_pbr.ambient.neg_y, sizeof out->amb_neg_y);
 	memcpy(out->amb_pos_z, g_pbr.ambient.pos_z, sizeof out->amb_pos_z);
 	memcpy(out->amb_neg_z, g_pbr.ambient.neg_z, sizeof out->amb_neg_z);
-	out->point_params[0] = point_lights->min_distance;
-	out->point_params[1] = point_lights->spec_weight;
-	out->point_params[2] = point_lights->diffuse_wrap;
-	out->point_params[3] = point_lights->contrib_cap;
 }
 
 /* ===== Tuning surface (debug-UI tools) ============================== */

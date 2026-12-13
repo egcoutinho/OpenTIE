@@ -126,13 +126,13 @@ struct VSOut
 VSOut main(VSIn v)
 {
     uint mi = (uint)clamp((int)round(v.mesh_index), 0,
-                         AERON_MAX_MESH_SLOTS - 1);
+                         TIE_CLASSIC_MESH_SLOTS - 1);
 
     /* Visibility check: destroyed meshes get visibility = 0. Discard
      * the vertex by emitting a clip-space position behind the camera
      * (negative w), which fails all clip tests. */
     float vis = flight_mesh_table_scalar(mesh_table_index,
-                                         AERON_MESH_VISIBILITY_OFFSET, mi);
+                                         TIE_MESH_VISIBILITY_OFFSET, mi);
     if (vis < 0.5f) {
         VSOut hidden;
         hidden.position     = float4(0.0f, 0.0f, 0.0f, -1.0f);
@@ -246,15 +246,15 @@ VSOut main(VSIn v)
     o.v_color      = v.color;
     o.v_material   = v.material_id;
     o.v_highlight  = flight_mesh_table_scalar(mesh_table_index,
-                                              AERON_MESH_HIGHLIGHT_OFFSET, mi);
+                                              TIE_MESH_HIGHLIGHT_OFFSET, mi);
     o.face_u       = v.face_u;
     o.face_v       = v.face_v;
     o.decal_offset = v.decal_offset;
     o.decal_count  = v.decal_count;
     o.v_markings_enabled = flight_mesh_table_scalar(
-        mesh_table_index, AERON_MESH_MARKINGS_OFFSET, mi);
+        mesh_table_index, TIE_MESH_MARKINGS_OFFSET, mi);
     o.v_emissive = flight_mesh_table_scalar(
-        mesh_table_index, AERON_MESH_EMISSIVE_OFFSET, mi);
+        mesh_table_index, TIE_MESH_EMISSIVE_OFFSET, mi);
     o.local_rgb    = local_rgb;
     o.v_gouraud    = use_vnorm ? 1.0f : 0.0f;
     return o;

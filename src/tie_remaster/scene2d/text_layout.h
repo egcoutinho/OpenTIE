@@ -14,14 +14,16 @@
 extern "C" {
 #endif
 
-/* Per-glyph atlas metrics. Pixel coords inside the atlas. The
- * compose layer doesn't care how the atlas got built — it only
- * reads (atlas_x, atlas_y, atlas_w, atlas_h, advance) and writes
- * one quad per non-empty cell. */
+/* Per-glyph atlas metrics. Pixel coords inside the atlas. Mirrors
+ * AeronFontGlyph field for field (text.c shares Aeron's array through a
+ * cast and checks the layout at compile time). The compose layer reads
+ * (atlas_x, atlas_y, atlas_w, atlas_h, advance); the offsets are 0 for
+ * the cell-placed TIE fonts. */
 typedef struct TieScene2dGlyphMetric {
 	uint16_t atlas_x, atlas_y;
 	uint16_t atlas_w, atlas_h;
 	uint16_t advance;
+	int16_t offset_x, offset_y;
 } TieScene2dGlyphMetric;
 
 /* `cell_h` is the uniform font-cell height used for background fills;

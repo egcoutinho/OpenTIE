@@ -215,8 +215,8 @@ bool TieFlightRenderer_EnsureSpeciesMesh(TieFlightRenderer* g, AeronCommandBuffe
 	 * skip the uniform build/push for fully static ships. */
 	if (pm.mesh_count > 0 && pm.mesh_rot) {
 		uint32_t mc = pm.mesh_count;
-		if (mc > AERON_MAX_MESH_SLOTS)
-			mc = AERON_MAX_MESH_SLOTS;
+		if (mc > TIE_CLASSIC_MESH_SLOTS)
+			mc = TIE_CLASSIC_MESH_SLOTS;
 		m->mesh_rot = (AeronMeshRot*)calloc(mc, sizeof *m->mesh_rot);
 		if (m->mesh_rot) {
 			memcpy(m->mesh_rot, pm.mesh_rot, mc * sizeof *m->mesh_rot);

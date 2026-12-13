@@ -25,7 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "aeron/scene/image_cache.h"
+#include "aeron/scene/environment.h"
 #include "tie_runtime/audio/config.h"
 #include "tie_runtime/diagnostics/diagnostics.h"
 #include "tie_runtime/display/classic_display.h"
@@ -98,18 +98,88 @@ static float TieFlightRenderer_MotionBlurLogicalFrameShutter(const TieFlightRend
 /* The GLB package has exactly one required catalog skybox. */
 /* Scene submissions queue the PbrLightFS block before AeronScene_Render. */
 
-static AeronTexture* TieFlightRenderer_LoadSkyboxCube(TieFlightRenderer* g, AeronCommandBuffer* cmd,
-													  const char* full_path) {
-	TIE_GPU_PUSH(cmd, "Flight skybox upload");
-	AeronTexture* tex = Aeron_ImageLoadCubemapKtx2Vfs(cmd, g->assets->vfs, AERON_VFS_ROOT_ASSET, full_path,
-													  64u * 1024u * 1024u);
-	TIE_GPU_POP(cmd);
-	if (!tex) {
-		char error[384];
-		snprintf(error, sizeof error, "cannot load required ASSET/%s", full_path);
-		Aeron_RequestFatalError("Flight Asset Error", error);
+/* TIE-world → cube-sampling basis (90° about +X, proper rotation,
+ * det = +1):
+ *     TIE +X (right)   → cube +X (right)
+ *     TIE +Y (forward) → cube -Z (forward, per cube convention)
+ *     TIE +Z (up)      → cube +Y (up)
+ * so cubemaps can be authored in the standard tool convention
+ * (+X right, +Y up, +Z back; each face viewed from outside the
+ * cube) and render un-mirrored to the player inside the cube. */
+static const float k_tie_world_to_cube[9] = {
+	1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, -1.0f, 0.0f,
+};
+
+/* The catalog skybox, as an Aeron environment that only has a sky. Its
+ * empty light list matters only to games that take their lights from the
+ * environment; TIE keeps its own sun and never reads them. The radiance
+ * path is set from the catalog after parsing this text. */
+static const char k_tie_sky_environment_yaml[] =
+	"environments:\n"
+	"  tie_skybox:\n"
+	"    radiance: catalog\n"
+	"    intensity: 1.0\n"
+	"    directional_lights: []\n";
+
+void TieFlightRenderer_ReleaseSkybox(TieFlightRenderer* g) {
+	AeronEnvironmentLibrary_Destroy(g->sky_library);
+	AeronEnvironmentDefinitionSet_Destroy(g->sky_definitions);
+	g->sky_library = NULL;
+	g->sky_definitions = NULL;
+	g->sky_environment = NULL;
+}
+
+static void TieFlightRenderer_SkyboxFatal(const char* full_path, const char* reason) {
+	char error[768];
+	snprintf(error, sizeof error, "cannot load required ASSET/%s: %s", full_path, reason);
+	Aeron_RequestFatalError("Flight Asset Error", error);
+}
+
+/* The library accepts BC6H or RGBA16F cubes (tools/starfield bakes BC6H). */
+static void TieFlightRenderer_LoadSkybox(TieFlightRenderer* g, AeronCommandBuffer* cmd, const char* root,
+										 const char* rel) {
+	char full[1024];
+	char prefix[1024];
+	snprintf(full, sizeof full, "%s/%s", root, rel);
+	snprintf(prefix, sizeof prefix, "%s/", root);
+
+	AeronConfigError cfg_error = { 0 };
+	AeronConfigFile* doc = NULL;
+	const bool parsed =
+		AeronConfigFile_LoadYamlMemory(AERON_VFS_ROOT_ASSET, full, k_tie_sky_environment_yaml,
+									   sizeof k_tie_sky_environment_yaml - 1, &doc, &cfg_error) &&
+		AeronConfigFile_SetString(doc, "environments.tie_skybox.radiance", rel, &cfg_error) &&
+		AeronEnvironment_ParseDefinitions(AeronConfigNode_MapGet(AeronConfigFile_Root(doc), "environments"),
+										  &g->sky_definitions, &cfg_error);
+	AeronConfigFile_Destroy(doc);
+	if (!parsed) {
+		TieFlightRenderer_SkyboxFatal(full, cfg_error.message);
+		return;
 	}
-	return tex;
+
+	AeronEnvironmentLibraryDesc desc = {
+		.definitions = g->sky_definitions,
+		.vfs = g->assets->vfs,
+		.root = AERON_VFS_ROOT_ASSET,
+		.path_prefix = prefix,
+	};
+	memcpy(desc.base_world_to_cube, k_tie_world_to_cube, sizeof desc.base_world_to_cube);
+	g->sky_library = AeronEnvironmentLibrary_Create(&desc);
+	if (!g->sky_library) {
+		TieFlightRenderer_SkyboxFatal(full, "cannot create the environment library");
+		return;
+	}
+
+	AeronEnvironmentReference reference = { 0 };
+	snprintf(reference.environment, sizeof reference.environment, "%s", "tie_skybox");
+	TIE_GPU_PUSH(cmd, "Flight skybox upload");
+	const bool prepared = AeronEnvironmentLibrary_Prepare(g->sky_library, cmd, &reference, 1);
+	TIE_GPU_POP(cmd);
+	g->sky_environment = prepared ? AeronEnvironmentLibrary_Find(g->sky_library, 0) : NULL;
+	if (!g->sky_environment) {
+		const char* reason = prepared ? AeronEnvironmentLibrary_FailureReason(g->sky_library, 0) : NULL;
+		TieFlightRenderer_SkyboxFatal(full, reason ? reason : "cannot prepare the skybox");
+	}
 }
 
 /* ===== Per-frame driver ============================================== */
@@ -177,10 +247,7 @@ static void TieFlightRenderer_RefreshSkybox(TieFlightRenderer* g, AeronCommandBu
 		return;
 	}
 	/* Battle changed — release any previous cube. */
-	if (g->skybox_cube) {
-		Aeron_DestroyTexture(g->skybox_cube);
-		g->skybox_cube = NULL;
-	}
+	TieFlightRenderer_ReleaseSkybox(g);
 	g->skybox_loaded_battle = (int)battle_id;
 
 	const TieFlightAssetBundle* catalog =
@@ -192,11 +259,9 @@ static void TieFlightRenderer_RefreshSkybox(TieFlightRenderer* g, AeronCommandBu
 	if (!rel)
 		return;
 
-	char full[1024];
-	snprintf(full, sizeof full, "%s/%s", root, rel);
-	g->skybox_cube = TieFlightRenderer_LoadSkyboxCube(g, cmd, full);
-	if (g->skybox_cube)
-		Aeron_LogInfo("tie.flight", "skybox loaded: %s (battle=%u)", full, (unsigned)battle_id);
+	TieFlightRenderer_LoadSkybox(g, cmd, root, rel);
+	if (g->sky_environment)
+		Aeron_LogInfo("tie.flight", "skybox loaded: %s/%s (battle=%u)", root, rel, (unsigned)battle_id);
 }
 
 /* ===== Per-craft state batching helpers ============================
@@ -265,7 +330,8 @@ int TieFlightRenderer_CmpDrawKey(const void* a, const void* b) {
  * Picks the cube map for the current hyperspace phase / backdrop
  * state; the draw itself is the first operation in Aeron's color pass.
  * Returns NULL for the sky-less phases. */
-static AeronTexture* TieFlightRenderer_SelectSkyboxCube(TieFlightRenderer* g, const TieSnapshot* curr) {
+static const AeronPreparedEnvironment* TieFlightRenderer_SelectSkyEnvironment(TieFlightRenderer* g,
+																			  const TieSnapshot* curr) {
 	/* Per-phase cubemap selection:
 	 *   phase 3/5  cockpit-view streak phases — no skybox (engine
 	 *              gates rtsvga2_drawstars off here).
@@ -277,25 +343,13 @@ static AeronTexture* TieFlightRenderer_SelectSkyboxCube(TieFlightRenderer* g, co
 		case 5:
 			return NULL;
 		case 4:
-			return g->skybox_cube;
+			return g->sky_environment;
 		case 6:
-			return g->skybox_cube;
+			return g->sky_environment;
 		default:
-			return curr->backdrops.draw_enabled ? g->skybox_cube : NULL;
+			return curr->backdrops.draw_enabled ? g->sky_environment : NULL;
 	}
 }
-
-/* TIE-world → cube-sampling basis (90° about +X, proper rotation,
- * det = +1):
- *     TIE +X (right)   → cube +X (right)
- *     TIE +Y (forward) → cube -Z (forward, per cube convention)
- *     TIE +Z (up)      → cube +Y (up)
- * so cubemaps can be authored in the standard tool convention
- * (+X right, +Y up, +Z back; each face viewed from outside the
- * cube) and render un-mirrored to the player inside the cube. */
-static const float k_tie_world_to_cube[9] = {
-	1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, -1.0f, 0.0f,
-};
 
 /* Scene hooks read `g->frame`, which is valid only during AeronScene_Render. */
 
@@ -397,7 +451,7 @@ static bool TieFlightRenderer_PrepareClassicMeshTables(TieFlightRenderer* g, Aer
 										&g->classic_mesh_tables.tables[g->classic_pip_table_index]);
 	g->classic_mesh_tables.count = object_count + 1;
 	return Aeron_UploadBufferDataCmd(cmd, g->classic_mesh_tables.buffer, 0, g->classic_mesh_tables.tables,
-									 g->classic_mesh_tables.count * sizeof(AeronSceneMeshTable)) != 0;
+									 g->classic_mesh_tables.count * sizeof(TieClassicMeshTable)) != 0;
 }
 
 static bool TieFlightRenderer_PreparePip(TieFlightRenderer* g, AeronCommandBuffer* cmd,
@@ -484,10 +538,8 @@ static bool TieFlightRenderer_PreparePip(TieFlightRenderer* g, AeronCommandBuffe
 		TieFlightPointLights_Submit(g->pip_scene, &point_frame, false);
 		if (!TieFlightPointLights_ConfigureScene(g->pip_scene))
 			return false;
-		TieFlightPointLightParams point_params;
-		TieFlightPointLights_GetParams(&point_params);
 		TieFlightPbrPassUniforms pbr;
-		TieFlightPbr_BuildPassUniforms(&pbr, cam_pos, snap->directional_dir, false, NULL, &point_params);
+		TieFlightPbr_BuildPassUniforms(&pbr, snap->directional_dir, NULL);
 		AeronScene_SetFrameUniformData(g->pip_scene, AERON_SHADER_STAGE_FRAGMENT, 1, &pbr, sizeof pbr);
 		AeronScene_SetPbrDebugViews(g->pip_scene,
 									pbr.debug_isolate_term != 0.0f || pbr.spec_geom_adapt == 0.0f);
@@ -785,8 +837,6 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	TieFlightRenderer_ConfigureTemporal(g, delta_us, fsr_on ? g->fsr_mode : AERON_TEMPORAL_OFF, mb.enabled);
 	if (!AeronScene_Begin(g->scene, &fcam.camera))
 		return false;
-	int render_w, render_h;
-	AeronScene_RenderDims(g->scene, &render_w, &render_h);
 	TieFlightPointLightFrame point_frame = { 0 };
 	if (g->scene_model_backend)
 		TieFlightPointLights_DerivePrimaryView(&point_frame, curr, curr->camera.world_pos);
@@ -817,9 +867,6 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 						settings->split_positions[1],
 						settings->split_positions[2],
 				},
-				.filter_quality = (uint32_t) settings->filter_quality,
-				.filter_radius = settings->filter_radius,
-				.contact_hardening = settings->contact_hardening,
 				.light_angular_radius_degrees = settings->light_angular_radius_degrees,
 				.max_filter_radius = settings->max_filter_radius,
 				.pcss_min_filter_radius = settings->pcss_min_filter_radius,
@@ -832,11 +879,9 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 		AeronScene_SetDirectionalShadow(g->scene, &shadow);
 	}
 
-	/* Sky cube — phase/backdrop selection stays game-side; the draw
-	 * (first of the color pass, under SKY billboards + meshes) is
-	 * scene-owned. Exposure 1.0 = identity for the LDR/BC6H cubes the
-	 * bundles ship. NULL cube = no sky drawn this frame. */
-	AeronScene_SetSkyCube(g->scene, TieFlightRenderer_SelectSkyboxCube(g, curr), k_tie_world_to_cube, 1.0f);
+	/* Sky: phase/backdrop selection stays game-side; Aeron draws it first in
+	 * the color pass. Intensity 1.0 = the old exposure 1.0. NULL = no sky. */
+	AeronScene_SetSkyEnvironment(g->scene, TieFlightRenderer_SelectSkyEnvironment(g, curr));
 
 	/* Normalize the retained snapshot displacement to OpenXWA's 32 ms
 	 * reference frame so a configured shutter has the same exposure at every
@@ -845,6 +890,7 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	const float mb_shutter = mb_allow ? TieFlightRenderer_MotionBlurLogicalFrameShutter(g) : 0.0f;
 	AeronScenePostDesc post = {
 		.ssao_quality = ssao_on ? (g->ssao.ssao_quality == SSAO_LOW ? 1 : 2) : 0,
+		.ssao_method = g->ssao.ssao_method,
 		.ssao_intensity = g->ssao.ssao_intensity,
 		.ssao_power = g->ssao.ssao_power,
 		.ssao_radius_view = g->ssao.ssao_radius_view,
@@ -869,7 +915,7 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	 * would stamp a spurious zero and drop the blur on that frame. An
 	 * invalid prev (scene re-entry) invalidates the held velocity
 	 * outright (NULL prev_view_proj). */
-	AeronScene_SetMotionContext(g->scene, mb.enabled ? mb.prev_view_proj : NULL, mb_regen);
+	AeronScene_SetMotionContext(g->scene, mb.enabled ? mb.prev_view_proj : NULL, /*prev_ori=*/NULL, mb_regen);
 
 	/* Atlas sampler tracks the render style (XvT = point-sampled). */
 	if (!AeronScene_SetMeshSampler(g->scene, g->opt_sampler))
@@ -904,18 +950,13 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	TieFlightPointLights_Submit(g->scene, &point_frame, true);
 	if (!TieFlightPointLights_ConfigureScene(g->scene))
 		return false;
-	TieFlightPointLightParams point_params;
-	TieFlightPointLights_GetParams(&point_params);
 	TieFlightPbrAoParams frame_ao = {
 		.intensity = ssao_on ? g->ssao.ssao_intensity : 0.0f,
 		.power = g->ssao.ssao_power,
-		.rt_w = (float)render_w,
-		.rt_h = (float)render_h,
 		.direct = g->ssao.ssao_direct,
 	};
 	TieFlightPbrPassUniforms frame_pbr;
-	TieFlightPbr_BuildPassUniforms(&frame_pbr, fcam.camera.pos, curr->directional_dir, false, &frame_ao,
-								   &point_params);
+	TieFlightPbr_BuildPassUniforms(&frame_pbr, curr->directional_dir, &frame_ao);
 	AeronScene_SetFrameUniformData(g->scene, AERON_SHADER_STAGE_FRAGMENT, 1, &frame_pbr, sizeof frame_pbr);
 	AeronScene_SetPbrDebugViews(g->scene,
 								frame_pbr.debug_isolate_term != 0.0f || frame_pbr.spec_geom_adapt == 0.0f);

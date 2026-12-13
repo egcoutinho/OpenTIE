@@ -3,6 +3,7 @@
 #include "aeron/asset/opt_model.h"
 #include "aeron/log.h"
 #include "tie_runtime/flight_assets/store.h"
+#include "tie_runtime/species_id.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -243,11 +244,16 @@ static bool TieModelCache_LoadModelFromStore(TieFlightModelCache* cache, TieFlig
 		built = Aeron_FlightModelBuildMemory(bytes, size, entry->path, &slot->model);
 	} else {
 		AeronOptModelError opt_error = { 0 };
+		const bool projectile =
+			model_type >= TIE_SPECIES_PROJECTILE_FIRST && model_type <= TIE_SPECIES_PROJECTILE_LAST;
 		built = Aeron_OptModelBuildMemory(bytes, size, entry->path,
 										  &(AeronOptModelBuildOptions) {
 											  .smooth_angle_degrees = store->config.smooth_angle_degrees,
 											  .emissive_strength = store->config.opt_emissive_strength,
 											  .emissive = true,
+											  .projectile_strength = projectile
+												  ? store->config.opt_projectile_emissive_strength
+												  : 0.0f,
 										  },
 										  &slot->model, &opt_error);
 		if (!built)

@@ -20,7 +20,7 @@ contains only the FFmpeg decoder and demuxer needed by OpenTIE.
 The non-Apple build tools can be installed with Homebrew:
 
 ```sh
-brew install autoconf automake cmake glib libtool ninja pkg-config
+brew install autoconf automake cmake glib ispc libtool ninja pkg-config
 ```
 
 ## Build

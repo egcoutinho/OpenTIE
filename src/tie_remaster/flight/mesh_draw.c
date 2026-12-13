@@ -27,6 +27,15 @@
 #include "tie_runtime/runtime/profile.h" /* tie_species_symbolic_name */
 #include "tie_runtime/storage/storage.h"
 
+/* The radius of the sphere around the model's origin that holds its whole
+ * box, in metres: the same value the old AeronSceneMesh.bound_radius held. */
+static float TieFlightMesh_BoundRadius(const AeronSceneMesh* mesh) {
+	const float ex = fmaxf(fabsf(mesh->bound_min[0]), fabsf(mesh->bound_max[0]));
+	const float ey = fmaxf(fabsf(mesh->bound_min[1]), fabsf(mesh->bound_max[1]));
+	const float ez = fmaxf(fabsf(mesh->bound_min[2]), fabsf(mesh->bound_max[2]));
+	return sqrtf(ex * ex + ey * ey + ez * ez);
+}
+
 /* Filter a flight object down to "has HD mesh semantics if the cooked
  * glb cache is ready". Camera/frustum visibility is classified later
  * because hidden and off-screen objects may still cast into a visible
@@ -291,15 +300,8 @@ static void TieFlightRenderer_BuildInstance(TieFlightRenderer* g, AeronSceneMesh
 											   : s->mesh->variant_count - 1
 										 : 0;
 
-	/* Retain the projectile material rule used by the scene model path. */
 	if (is_projectile)
-		in->no_local_lights = 1;
-	if (is_projectile) {
 		in->shadow_flags |= AERON_SCENE_INSTANCE_NO_CAST_SHADOW | AERON_SCENE_INSTANCE_NO_RECEIVE_SHADOW;
-		/* Original OPT projectiles use their complete base texture as the glow source. */
-		if (TieFlightAssetSource_UsesRuntimeOpt(g->assets))
-			in->base_color_emissive_strength = g->assets->opt_projectile_emissive_strength;
-	}
 }
 
 /* ===== Main scene submission ======================================== */
@@ -330,7 +332,7 @@ static void TieFlightRenderer_SubmitStatics(TieFlightRenderer* g, const TieSnaps
 		float position_local[3];
 		AeronWorld_LocalI32(curr->camera.world_pos, so->world_pos, position_local);
 		const bool shadow_only = TieFlightRenderer_SphereOutsideFrustum(
-			fr, position_local, s->mesh->bound_radius * AERON_OPT_UNITS_PER_METER);
+			fr, position_local, TieFlightMesh_BoundRadius(s->mesh) * AERON_OPT_UNITS_PER_METER);
 		if (shadow_only && !shadows_active)
 			continue;
 		skeys[skey_count++] =
@@ -396,7 +398,7 @@ void TieFlightRenderer_SceneSubmit(TieFlightRenderer* g, const TieSnapshot* curr
 		float position_local[3];
 		AeronWorld_LocalI32(curr->camera.world_pos, fl->world_pos, position_local);
 		const bool outside_frustum = TieFlightRenderer_SphereOutsideFrustum(
-			&fr, position_local, s->mesh->bound_radius * AERON_OPT_UNITS_PER_METER);
+			&fr, position_local, TieFlightMesh_BoundRadius(s->mesh) * AERON_OPT_UNITS_PER_METER);
 		const bool projectile =
 			fl->genus == TIE_GENUS_PROJECTILE_NPC || fl->genus == TIE_GENUS_PROJECTILE_PLAYER;
 		const bool shadow_only = camera_hidden || outside_frustum;
@@ -423,7 +425,7 @@ void TieFlightRenderer_SceneSubmit(TieFlightRenderer* g, const TieSnapshot* curr
 		if (TieFlightRenderer_CraftNeedsCustomMeshTable(s, fl, curr) &&
 			table_pool_used < TIE_FLIGHT_SCENE_MAX_INSTANCES) {
 			AeronSceneMeshTable* mtu = &g->hd_scene_tables[table_pool_used++];
-			TieFlightMesh_BuildmeshTable(s->mesh->mesh_rot, fl, curr, mtu);
+			TieFlightMesh_BuildmeshTable(s->mesh, fl, curr, mtu);
 			table = mtu;
 		}
 
@@ -459,7 +461,7 @@ bool TieFlightRenderer_SceneAddPipInstance(TieFlightRenderer* g, AeronScene3D* s
 
 	/* PIP draws exactly one craft — always build the per-craft mesh
 	 * table (the identity shortcut only pays off across a walk). */
-	TieFlightMesh_BuildmeshTable(s->mesh->mesh_rot, fl, snap, &g->pip_scene_table);
+	TieFlightMesh_BuildmeshTable(s->mesh, fl, snap, &g->pip_scene_table);
 
 	AeronSceneMeshInstance in;
 	TieFlightRenderer_BuildInstance(g, &in, s, fl, view_proj, cam_pos, fl->world_pos,

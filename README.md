@@ -140,9 +140,11 @@ installation.
 
 ## Building from source
 
-The build requires CMake 3.23 or later, a C/C++ toolchain, SDL3 3.4, zstd,
-FFmpeg, and SDL_shadercross. Release packaging pins its dependencies, including
-SDL3 3.4.14, and provides the reference for reproducible builds.
+The build requires CMake 3.23 or later, a C/C++ toolchain, SDL3, zstd, FFmpeg,
+and SDL_shadercross. The asset tools (`TIE_BUILD_TOOLS`, on by default) also
+need the ISPC compiler. The versions and patches come from Aeron
+(`aeron/packaging/dependencies`): SDL3 is pinned to a commit of its main
+branch, and the release packaging scripts build exactly those versions.
 
 Platform-specific instructions are available for
 [Windows](packaging/windows/README.md),

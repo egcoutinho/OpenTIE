@@ -222,10 +222,10 @@ bool TieFlightBackdrop_Submit(TieFlightBackdrop* b, AeronScene3D* scene, AeronCo
 			const float u0 = fr->x / aw, v0 = fr->y / ah;
 			const float u1 = (fr->x + fr->w) / aw, v1 = (fr->y + fr->h) / ah;
 
-			/* Native classic sprite dims (undo any atlas upscale) → tangent
+			/* Native classic sprite dims (the atlas's per-frame size) → tangent
 			 * half-extents in eye space. See the classic-FoV note above. */
-			const float nw = fr->w / e->scale_factor;
-			const float nh = fr->h / e->scale_factor;
+			const float nw = TieFlightSprite_ClassicSize(e->atlas, frame_index, 0);
+			const float nh = TieFlightSprite_ClassicSize(e->atlas, frame_index, 1);
 			const float hx = nw * tan_h_classic / classic_viewport_w;
 			const float hy = nh * tan_v_classic / classic_viewport_h;
 

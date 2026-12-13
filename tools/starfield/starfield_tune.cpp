@@ -3,6 +3,7 @@
 
 #include "aeron/aeron.h"
 #include "aeron/scene/bloom.h"
+#include "aeron/scene/environment.h"
 #include "aeron/scene/present.h"
 #include "aeron/scene/scene3d.h"
 
@@ -303,13 +304,20 @@ bool TieStarfieldTune_RenderScene(TieStarfieldTuneApp &a, AeronCommandBuffer *cm
     if (!AeronScene_Begin(a.scene, &camera)) return false;
     const float clear[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
     AeronScene_SetClearColor(a.scene, clear);
-    AeronScene_SetSkyCube(a.scene, a.cube, nullptr, a.exposure);
+    /* The preview cube is generated here, not loaded, so it is handed to the
+     * scene as a prepared environment that holds only a sky. */
+    static const float identity[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+    AeronPreparedEnvironment sky{};
+    sky.radiance = a.cube;
+    sky.settings.intensity = a.exposure;
+    memcpy(sky.world_to_cube, identity, sizeof sky.world_to_cube);
+    AeronScene_SetSkyEnvironment(a.scene, &sky);
     if (!AeronScene_Render(a.scene, cmd)) return false;
 
     a.bloom_ready = false;
     if (AeronSceneBloom_Intensity() > 0.0f) {
         if (!AeronSceneBloom_Apply(a.bloom, cmd, AeronScene_ColorTexture(a.scene),
-                                   a.render_w, a.render_h, a.render_h))
+                                   a.render_w, a.render_h, a.render_h, nullptr, nullptr, nullptr))
             return false;
         a.bloom_ready = true;
     }
@@ -328,7 +336,7 @@ void TieStarfieldTune_DrawSceneToSwapchain(AeronCommandBuffer *cmd, AeronRenderP
     AeronScenePresentChain_Draw(a.present_chain, pass, Aeron_RenderTargetGetTexture(scene_rt),
                                 a.sampler, bloom_rt ? Aeron_RenderTargetGetTexture(bloom_rt) : nullptr,
                                 a.bloom_ready ? AeronSceneBloom_Intensity() : 0.0f,
-                                a.render_w, a.render_h, 1.0f, tint, 0);
+                                1.0f, nullptr, a.render_w, a.render_h, 1.0f, tint, 0, nullptr, nullptr);
     (void)cmd;
 }
 

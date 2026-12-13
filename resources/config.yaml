@@ -271,8 +271,6 @@ render:
 
 pbr:
   light_intensity: 1
-  global_specular_multiplier: 3
-  light_wrap: 0
   geometric_specular_adaptation: true
   ambient_default:
     pos_x: [0.054, 0.067, 0.098]
@@ -285,14 +283,11 @@ pbr:
 
 point_lights:
   enabled: true
-  clustered: true
   cluster_depth_slices: 24
   cluster_debug: false
   scale: 1.0
   range_scale: 1.0
   min_distance: 64.0
-  spec_weight: 1.0
-  diffuse_wrap: 1.0
   contrib_cap: 1.0
   training_headlight:
     enabled: true

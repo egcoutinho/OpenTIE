@@ -39,7 +39,7 @@ const struct TieFlightObjectState* TieFlightMesh_ClassicObject(const struct TieS
 															   struct TieFlightObjectState* scratch);
 
 /* Build the retained-scene mesh-table payload for one craft. */
-void TieFlightMesh_BuildmeshTable(const AeronMeshRot* mesh_rot, const struct TieFlightObjectState* fl,
+void TieFlightMesh_BuildmeshTable(const AeronSceneMesh* mesh, const struct TieFlightObjectState* fl,
 								  const struct TieSnapshot* curr, AeronSceneMeshTable* out);
 
 typedef enum TieFlightMeshTablePurpose {
@@ -50,7 +50,7 @@ typedef enum TieFlightMeshTablePurpose {
 void TieFlightMesh_BuildclassicMeshTable(const TieFlightSpeciesMesh* mesh,
 										 const struct TieFlightObjectState* flight,
 										 const struct TieSnapshot* snapshot,
-										 TieFlightMeshTablePurpose purpose, AeronSceneMeshTable* out);
+										 TieFlightMeshTablePurpose purpose, TieClassicMeshTable* out);
 
 /* Build the per-craft TieFlightMeshVertexUniforms for the classic OPT / line paths
  * (view_proj copy, craft_to_world from quaternion plus local position at classic half scale ×

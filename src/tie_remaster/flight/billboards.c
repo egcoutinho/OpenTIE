@@ -166,11 +166,10 @@ bool TieFlightBillboards_Submit(TieFlightBillboards* fb, AeronScene3D* scene, Ae
 		const float u1 = (frame->x + frame->w) / atlas_w;
 		const float v1 = (frame->y + frame->h) / atlas_h;
 
-		/* Recover classic sprite_w/sprite_h from the (possibly
-		 * upscaled) atlas frame dims via the per-species scale factor
-		 * cached at load time. */
-		const float sprite_native_w = (float)frame->w / cache->scale_factor;
-		const float sprite_native_h = (float)frame->h / cache->scale_factor;
+		/* Classic sprite_w/sprite_h: the atlas's per-frame size, which
+		 * stays in classic pixels when the atlas is upscaled. */
+		const float sprite_native_w = TieFlightSprite_ClassicSize(cache->atlas, b->bitmap_idx, 0);
+		const float sprite_native_h = TieFlightSprite_ClassicSize(cache->atlas, b->bitmap_idx, 1);
 
 		/* Engine BAM is a 16-bit binary angle (full circle = 2^16). */
 		const float angle = (float)b->rotation_bam * (2.0f * 3.14159265358979f / 65536.0f);
@@ -180,9 +179,9 @@ bool TieFlightBillboards_Submit(TieFlightBillboards* fb, AeronScene3D* scene, Ae
 		/* Software ROTSCALE rotates around the authored XACT anchor.
 		 * TIE98 D3D ignores XACT and centers its generated quad. */
 		const float cox =
-			d3d_sprite_convention ? -0.5f * sprite_native_w : (float)cache->atlas->origin_x[b->bitmap_idx];
+			d3d_sprite_convention ? -0.5f * sprite_native_w : TieFlightSprite_Anchor(cache->atlas, b->bitmap_idx, 0);
 		const float coy0 =
-			d3d_sprite_convention ? 0.5f * sprite_native_h : (float)cache->atlas->origin_y[b->bitmap_idx];
+			d3d_sprite_convention ? 0.5f * sprite_native_h : TieFlightSprite_Anchor(cache->atlas, b->bitmap_idx, 1);
 
 		/* Image-space corners around the anchor (classic pixels, math
 		 * +Y up): TL, TR, BR, BL — a perimeter loop for the fan. */

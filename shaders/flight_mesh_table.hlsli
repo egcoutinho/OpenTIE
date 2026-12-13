@@ -1,13 +1,13 @@
 #ifndef TIE_FLIGHT_MESH_TABLE_H
 #define TIE_FLIGHT_MESH_TABLE_H
 
-#include "../aeron/shaders/mesh_table_layout.hlsli"
+#include "tie_mesh_table_layout.hlsli"
 
 StructuredBuffer<float4> mesh_tables : register(t0, space0);
 
 uint flight_mesh_table_base(uint table_index)
 {
-    return table_index * AERON_MESH_TABLE_STRIDE_VEC4;
+    return table_index * TIE_MESH_TABLE_STRIDE_VEC4;
 }
 
 float4 flight_mesh_table_row(uint table_index, uint mesh_index, uint row)

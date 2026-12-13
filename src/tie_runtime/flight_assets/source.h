@@ -21,7 +21,6 @@ typedef struct TieFlightAssetSource {
 	TieFlightModelSource model_source;
 	TieAspectRatio presentation_aspect;
 	float smooth_angle_degrees;
-	float opt_projectile_emissive_strength;
 	const struct TieFlightAssetSource* fallback;
 	struct TieFlightAssetStore* store;
 } TieFlightAssetSource;

@@ -379,4 +379,4 @@ AeronGraphicsPipeline* TieFlightRenderer_CreateBoltLinePipeline(AeronShader* vs,
 	return TieFlightPipelines_CreateGraphicsPipeline(vs, ps, &d);
 }
 
-/* The skybox pipeline moved into aeron_scene (AeronScene_SetSkyCube). */
+/* The skybox pipeline moved into aeron_scene (AeronScene_SetSkyEnvironment). */

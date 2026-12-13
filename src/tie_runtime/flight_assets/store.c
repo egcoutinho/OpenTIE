@@ -108,7 +108,6 @@ bool TieFlightAssetStore_Init(TieFlightAssetStore* store, AeronVfs* vfs, const T
 		.model_source = config->profile.model_source,
 		.presentation_aspect = TieFlightAssetStore_PresentationAspect(store),
 		.smooth_angle_degrees = config->smooth_angle_degrees,
-		.opt_projectile_emissive_strength = config->opt_projectile_emissive_strength,
 		.store = store,
 	};
 	return true;

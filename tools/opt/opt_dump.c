@@ -7,15 +7,24 @@
 
 #include "opt.h"
 
+#include "aeron/asset/flight_names.h"
+
 #include <stdio.h>
 #include <string.h>
+
+/* Aeron keeps the OPT mesh and hardpoint type names in its flight-name lists
+ * (same numbering as the OPT enums). */
+static const char* TieOptDump_TypeName(AeronFlightNameList list, int value) {
+	const char* name = value >= 0 ? Aeron_FlightName(list, (uint32_t)value) : NULL;
+	return name ? name : "<unknown>";
+}
 
 static void TieOptDump_PrintVec3(const opt_vec3_t* v) { printf("(%.3f, %.3f, %.3f)", v->x, v->y, v->z); }
 
 static void TieOptDump_PrintVec2(const opt_vec2_t* v) { printf("(%.3f, %.3f)", v->u, v->v); }
 
 static void TieOptDump_VerboseMesh(int index, const opt_mesh_t* m) {
-	const char* type = m->has_descriptor ? opt_mesh_type_name(m->descriptor.mesh_type) : "<no-desc>";
+	const char* type = m->has_descriptor ? TieOptDump_TypeName(AERON_FLIGHT_MESH_TYPES, (int)m->descriptor.mesh_type) : "<no-desc>";
 	printf("  mesh[%d] %s\n", index, type);
 
 	if (m->has_descriptor) {
@@ -76,7 +85,7 @@ static void TieOptDump_VerboseMesh(int index, const opt_mesh_t* m) {
 
 	for (int j = 0; j < m->hardpoint_count; j++) {
 		const opt_hardpoint_t* hp = &m->hardpoints[j];
-		printf("    hardpoint[%d] %s pos=", j, opt_hardpoint_type_name(hp->type));
+		printf("    hardpoint[%d] %s pos=", j, TieOptDump_TypeName(AERON_FLIGHT_HARDPOINT_TYPES, (int)hp->type));
 		TieOptDump_PrintVec3(&hp->pos);
 		printf("\n");
 	}
@@ -176,7 +185,7 @@ static void TieOptDump_Summary(const char* path, int verbose) {
 	printf("  meshes:\n");
 	for (int i = 0; i < opt->mesh_count; i++) {
 		const opt_mesh_t* m = &opt->meshes[i];
-		const char* type = m->has_descriptor ? opt_mesh_type_name(m->descriptor.mesh_type) : "<no-desc>";
+		const char* type = m->has_descriptor ? TieOptDump_TypeName(AERON_FLIGHT_MESH_TYPES, (int)m->descriptor.mesh_type) : "<no-desc>";
 		int faces = 0;
 		for (int j = 0; j < m->lod_count; j++) {
 			for (int k = 0; k < m->lods[j].group_count; k++) {
@@ -206,7 +215,7 @@ static void TieOptDump_Summary(const char* path, int verbose) {
 			int has_rot = m->has_rotation_scale && !opt_rotation_scale_is_identity(&m->rotation_scale);
 			if (!is_rotary && !has_rot)
 				continue;
-			const char* type = m->has_descriptor ? opt_mesh_type_name(m->descriptor.mesh_type) : "<no-desc>";
+			const char* type = m->has_descriptor ? TieOptDump_TypeName(AERON_FLIGHT_MESH_TYPES, (int)m->descriptor.mesh_type) : "<no-desc>";
 			printf("    mesh[%d] type=%s", i, type);
 			if (m->has_rotation_scale) {
 				printf("  pivot=");
@@ -227,7 +236,7 @@ static void TieOptDump_Summary(const char* path, int verbose) {
 			const opt_mesh_t* m = &opt->meshes[i];
 			for (int j = 0; j < m->hardpoint_count; j++) {
 				const opt_hardpoint_t* hp = &m->hardpoints[j];
-				printf("    mesh[%d] %-16s pos=", i, opt_hardpoint_type_name(hp->type));
+				printf("    mesh[%d] %-16s pos=", i, TieOptDump_TypeName(AERON_FLIGHT_HARDPOINT_TYPES, (int)hp->type));
 				TieOptDump_PrintVec3(&hp->pos);
 				printf("\n");
 			}
