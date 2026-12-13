@@ -2111,7 +2111,11 @@ static void TieCockpitRenderer_DrawMainTargetBox(TieCockpitRenderer* cg, AeronCo
 	const float center_x_cl = (ship_px - cockpit_vp.x) * (float)coord_w / cockpit_vp.w;
 	const float center_y_cl = (ship_py - cockpit_vp.y) * (float)coord_h / cockpit_vp.h;
 	if (!look_1998) {
-		if (center_x_cl < 0.0f || center_x_cl > (float)coord_w)
+		/* On a wide output the area beside the cockpit frame is still flight view,
+		 * so only the vertical range is checked there (the NDC test above already
+		 * rejects anything off the output). At 4:3 nothing changes. */
+		const bool side_areas = cockpit_vp.w < (float)rt_w - 0.5f;
+		if (!side_areas && (center_x_cl < 0.0f || center_x_cl > (float)coord_w))
 			return;
 		if (center_y_cl < 0.0f || center_y_cl > (float)coord_h)
 			return;

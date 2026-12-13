@@ -29,7 +29,11 @@ typedef enum TiePresentationChange {
 	TIE_PRESENTATION_CHANGE_RENDER_SIZE = 1 << 1,
 } TiePresentationChange;
 
-int TiePresentation_Init(TieAspectRatio modern_aspect);
+/* fixed_aspect is used while follow_window (the Widescreen setting) is off. With it on,
+ * the modern frame follows the window (4:3 to 32:9) and the window keeps no aspect
+ * constraint. The mode is read once at startup: macOS cannot take the window's aspect
+ * constraint back safely, so changing it needs a restart. */
+int TiePresentation_Init(TieAspectRatio fixed_aspect, int follow_window);
 int TiePresentation_SetModernAspect(TieAspectRatio modern_aspect);
 TiePresentationChange TiePresentation_BeginFrame(const AeronInputSnapshot* input, int32_t delta_us);
 const TiePresentationLayout* TiePresentation_Layout(void);

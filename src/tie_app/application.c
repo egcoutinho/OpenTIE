@@ -421,7 +421,8 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 	const TieFlightAssetSource* flight_source = NULL;
 	if (!Aeron_FatalErrorRequested()) {
 		flight_source = TieFlightAssets_CurrentSource();
-		if (!flight_source || !TiePresentation_Init(flight_source->presentation_aspect))
+		if (!flight_source || !TiePresentation_Init(flight_source->presentation_aspect,
+													app_config.requested.video.widescreen))
 			Aeron_RequestFatalRendererError("presentation initialization");
 	}
 	Aeron_PumpEvents();

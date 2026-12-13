@@ -186,7 +186,7 @@ static bool TieAppConfig_ValidateSchemaKeys(const AeronConfigFile* document, boo
 				  "opt_projectile_emissive_strength");
 	VALIDATE_KEYS(document, "input", warn, "controllers", "gamepad_defaults", "keyboard", "mouse_flight",
 				  "mouse_mode", "mouse_sensitivity", "mouse_invert_y");
-	VALIDATE_KEYS(document, "video", warn, "fullscreen", "hdr", "sdr_content_gamma", "paper_white_nits");
+	VALIDATE_KEYS(document, "video", warn, "fullscreen", "widescreen", "hdr", "sdr_content_gamma", "paper_white_nits");
 	VALIDATE_KEYS(document, "render", warn, "anisotropy", "ssao", "temporal_upscaling", "shadows", "tonemap",
 				  "motion_blur", "msaa_samples", "starfield_style");
 	VALIDATE_KEYS(document, "render.motion_blur", warn, "quality", "shutter");
@@ -236,6 +236,7 @@ static bool TieAppConfig_ParseVideo(const AeronConfigFile* document, TieAppVideo
 	const AeronConfigNode* gamma;
 	const AeronConfigNode* white;
 	if (!TieAppConfig_ReadBool(document, "video.fullscreen", &out->fullscreen, error, capacity) ||
+		!TieAppConfig_ReadBool(document, "video.widescreen", &out->widescreen, error, capacity) ||
 		!TieAppConfig_ReadBool(document, "video.hdr", &out->output.hdr, error, capacity))
 		return false;
 	gamma = AeronConfigFile_GetNode(document, "video.sdr_content_gamma");
@@ -1035,6 +1036,9 @@ static bool TieAppConfig_SetVideoOverrides(AeronConfigFile* document, const TieA
 									  error) ||
 		!TieAppConfig_SetBoolOverride(document, "video.hdr", video->output.hdr, defaults->output.hdr, error))
 		return false;
+	if (!TieAppConfig_SetBoolOverride(document, "video.widescreen", video->widescreen, defaults->widescreen,
+									  error))
+		return false;
 	if (video->output.sdr_content_gamma < TIE_SDR_CONTENT_GAMMA_2_2 ||
 		video->output.sdr_content_gamma > TIE_SDR_CONTENT_GAMMA_SRGB ||
 		defaults->output.sdr_content_gamma < TIE_SDR_CONTENT_GAMMA_2_2 ||
@@ -1101,6 +1105,7 @@ bool TieAppConfig_SetVideo(TieAppConfigState* state, const TieAppVideoConfig* vi
 
 bool TieAppConfig_RestoreVideo(TieAppConfigState* state, char* error, size_t capacity) {
 	static const char* const paths[] = { "video.fullscreen",
+										 "video.widescreen",
 										 "video.hdr",
 										 "video.sdr_content_gamma",
 										 "video.paper_white_nits",

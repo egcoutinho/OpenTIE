@@ -254,6 +254,7 @@ input:
 
 video:
   fullscreen: false
+  widescreen: false
   hdr: true
   sdr_content_gamma: auto
   paper_white_nits: auto

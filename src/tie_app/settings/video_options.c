@@ -28,6 +28,7 @@ static bool TieVideoOptions_VideoOptionsValid(const TieAppVideoConfig* options) 
 
 static void TieVideoOptions_VideoOptionsNormalize(TieAppVideoConfig* options) {
 	options->fullscreen = options->fullscreen != 0;
+	options->widescreen = options->widescreen != 0;
 	options->output.hdr = options->output.hdr != 0;
 	options->output.paper_white_auto = options->output.paper_white_auto != 0;
 	options->output.shadows_enabled = options->output.shadows_enabled != 0;
@@ -63,7 +64,8 @@ static void TieVideoOptions_VideoOptionsNormalize(TieAppVideoConfig* options) {
 }
 
 static bool TieVideoOptions_VideoOptionsEqual(const TieAppVideoConfig* left, const TieAppVideoConfig* right) {
-	return left->fullscreen == right->fullscreen && left->output.hdr == right->output.hdr &&
+	return left->fullscreen == right->fullscreen && left->widescreen == right->widescreen &&
+		   left->output.hdr == right->output.hdr &&
 		   left->output.sdr_content_gamma == right->output.sdr_content_gamma &&
 		   left->output.paper_white_auto == right->output.paper_white_auto &&
 		   left->output.paper_white_nits == right->output.paper_white_nits &&

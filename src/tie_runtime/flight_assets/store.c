@@ -21,16 +21,15 @@ static const char* TieFlightAssetStore_Name(const TieFlightAssetConfig* config) 
 }
 
 static TieAspectRatio TieFlightAssetStore_PresentationAspect(const TieFlightAssetStore* store) {
-	TieAspectRatio aspect = { 4, 3 };
 	if (store && TieFlightAssetConfig_IsRemastered(&store->config)) {
 		int width = 0;
 		int height = 0;
-		if (TieFlightAssets_PresentationAspect(store->catalog, &width, &height)) {
-			aspect.width = width;
-			aspect.height = height;
-		}
+		if (TieFlightAssets_PresentationAspect(store->catalog, &width, &height))
+			Aeron_LogInfo("tie.flight_assets",
+						  "catalog presentation.aspect_ratio %d:%d is ignored; the Widescreen setting decides",
+						  width, height);
 	}
-	return aspect;
+	return (TieAspectRatio) { 4, 3 };
 }
 
 static bool TieFlightAssetStore_Error(const TieFlightAssetStore* store, char* error, size_t capacity,

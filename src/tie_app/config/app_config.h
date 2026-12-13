@@ -38,6 +38,7 @@ typedef struct TieAppUiConfig {
 
 typedef struct TieAppVideoConfig {
 	bool fullscreen;
+	bool widescreen; /* true = follow window */
 	TieVideoOptions output;
 } TieAppVideoConfig;
 

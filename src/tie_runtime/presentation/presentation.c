@@ -4,9 +4,13 @@
 #include <string.h>
 
 #define TIE_PRESENTATION_RESIZE_SETTLE_US 150000u
+/* Follow-window frame width bounds: 4:3 and 32:9. Aeron adds bars outside them. */
+#define TIE_PRESENTATION_MIN_WIDTH (4 * TIE_PRESENTATION_LOGICAL_HEIGHT / 3)
+#define TIE_PRESENTATION_MAX_WIDTH (32 * TIE_PRESENTATION_LOGICAL_HEIGHT / 9)
 
 typedef struct TiePresentationState {
 	int initialized;
+	int follow_window;
 	TieAspectRatio modern_aspect;
 	TiePresentationLayout layout;
 	int observed_pixel_width;
@@ -58,9 +62,18 @@ static int TiePresentation_UpdateLogicalLayout(int window_width, int window_heig
 	if (logical_width64 <= 0 || logical_width64 > INT_MAX)
 		return 0;
 	logical_width = (int)logical_width64;
+	if (g_presentation.follow_window) {
+		if (logical_width < TIE_PRESENTATION_MIN_WIDTH)
+			logical_width = TIE_PRESENTATION_MIN_WIDTH;
+		if (logical_width > TIE_PRESENTATION_MAX_WIDTH)
+			logical_width = TIE_PRESENTATION_MAX_WIDTH;
+		modern = (AeronRectI) { 0, 0, logical_width, TIE_PRESENTATION_LOGICAL_HEIGHT };
+		g_presentation.modern_aspect = (TieAspectRatio) { logical_width, TIE_PRESENTATION_LOGICAL_HEIGHT };
+	} else if (!TiePresentation_ComputeFullHeightRect(logical_width, TIE_PRESENTATION_LOGICAL_HEIGHT,
+													  g_presentation.modern_aspect, &modern)) {
+		return 0;
+	}
 	if (!TiePresentation_ComputeFullHeightRect(logical_width, TIE_PRESENTATION_LOGICAL_HEIGHT,
-											   g_presentation.modern_aspect, &modern) ||
-		!TiePresentation_ComputeFullHeightRect(logical_width, TIE_PRESENTATION_LOGICAL_HEIGHT,
 											   (TieAspectRatio) { 4, 3 }, &classic)) {
 		return 0;
 	}
@@ -83,75 +96,29 @@ static int TiePresentation_UpdateLogicalLayout(int window_width, int window_heig
 	return 1;
 }
 
-int TiePresentation_Init(TieAspectRatio modern_aspect) {
-	int divisor;
-	int window_width;
-	int window_height;
-	int pixel_width;
-	int pixel_height;
-	int render_width;
-
-	if (g_presentation.initialized || modern_aspect.width <= 0 || modern_aspect.height <= 0) {
-		return 0;
+static void TiePresentation_ApplyWindowAspect(TieAspectRatio aspect, const char* resize_message) {
+	if (!Aeron_SetWindowAspectRatio(aspect.width, aspect.height)) {
+		Aeron_LogWarn("tie.presentation", "window aspect constraint %d:%d was not applied", aspect.width,
+					  aspect.height);
 	}
-	divisor = TiePresentation_GreatestCommonDivisor(modern_aspect.width, modern_aspect.height);
-	modern_aspect.width /= divisor;
-	modern_aspect.height /= divisor;
-	memset(&g_presentation, 0, sizeof g_presentation);
-	g_presentation.modern_aspect = modern_aspect;
-
-	if (!Aeron_SetWindowAspectRatio(modern_aspect.width, modern_aspect.height)) {
-		Aeron_LogWarn("tie.presentation", "window aspect constraint %d:%d was not applied",
-					  modern_aspect.width, modern_aspect.height);
+	if (!Aeron_ResizeWindowToAspect(aspect.width, aspect.height)) {
+		Aeron_LogWarn("tie.presentation", "%s to %d:%d was not applied", resize_message, aspect.width,
+					  aspect.height);
 	}
-	if (!Aeron_ResizeWindowToAspect(modern_aspect.width, modern_aspect.height)) {
-		Aeron_LogWarn("tie.presentation", "initial window resize to %d:%d was not applied",
-					  modern_aspect.width, modern_aspect.height);
-	}
-	if (!Aeron_GetWindowSize(&window_width, &window_height) ||
-		!TiePresentation_UpdateLogicalLayout(window_width, window_height, 1) ||
-		!Aeron_GetPresentationPixelSize(&pixel_width, &pixel_height) ||
-		!TiePresentation_CalculateRenderWidth(pixel_height, modern_aspect, &render_width)) {
-		memset(&g_presentation, 0, sizeof g_presentation);
-		return 0;
-	}
-	g_presentation.observed_pixel_width = pixel_width;
-	g_presentation.observed_pixel_height = pixel_height;
-	g_presentation.layout.render_width = render_width;
-	g_presentation.layout.render_height = pixel_height;
-	g_presentation.layout.render_generation = 1;
-	g_presentation.initialized = 1;
-	Aeron_LogInfo("tie.presentation", "aspect %d:%d, logical %dx%d, render %dx%d", modern_aspect.width,
-				  modern_aspect.height, g_presentation.layout.frame.width, g_presentation.layout.frame.height,
-				  render_width, pixel_height);
-	return 1;
 }
 
-int TiePresentation_SetModernAspect(TieAspectRatio modern_aspect) {
+/* Re-reads the window, rebuilds the layout and render size, and flags both as changed. */
+static int TiePresentation_RefreshAfterChange(void) {
 	int window_width;
 	int window_height;
 	int pixel_width;
 	int pixel_height;
 	int render_width;
-	if (!g_presentation.initialized || modern_aspect.width <= 0 || modern_aspect.height <= 0)
-		return 0;
-	const int divisor = TiePresentation_GreatestCommonDivisor(modern_aspect.width, modern_aspect.height);
-	modern_aspect.width /= divisor;
-	modern_aspect.height /= divisor;
-	if (modern_aspect.width == g_presentation.modern_aspect.width &&
-		modern_aspect.height == g_presentation.modern_aspect.height)
-		return 1;
-	g_presentation.modern_aspect = modern_aspect;
-	if (!Aeron_SetWindowAspectRatio(modern_aspect.width, modern_aspect.height))
-		Aeron_LogWarn("tie.presentation", "window aspect constraint %d:%d was not applied",
-					  modern_aspect.width, modern_aspect.height);
-	if (!Aeron_ResizeWindowToAspect(modern_aspect.width, modern_aspect.height))
-		Aeron_LogWarn("tie.presentation", "window resize to %d:%d was not applied", modern_aspect.width,
-					  modern_aspect.height);
+
 	if (!Aeron_GetWindowSize(&window_width, &window_height) ||
 		!TiePresentation_UpdateLogicalLayout(window_width, window_height, 1) ||
 		!Aeron_GetPresentationPixelSize(&pixel_width, &pixel_height) ||
-		!TiePresentation_CalculateRenderWidth(pixel_height, modern_aspect, &render_width))
+		!TiePresentation_CalculateRenderWidth(pixel_height, g_presentation.modern_aspect, &render_width))
 		return 0;
 	g_presentation.observed_pixel_width = pixel_width;
 	g_presentation.observed_pixel_height = pixel_height;
@@ -161,10 +128,68 @@ int TiePresentation_SetModernAspect(TieAspectRatio modern_aspect) {
 	g_presentation.layout.render_generation++;
 	g_presentation.pending_changes =
 		(TiePresentationChange)(TIE_PRESENTATION_CHANGE_LAYOUT | TIE_PRESENTATION_CHANGE_RENDER_SIZE);
-	Aeron_LogInfo("tie.presentation", "aspect %d:%d, logical %dx%d, render %dx%d", modern_aspect.width,
-				  modern_aspect.height, g_presentation.layout.frame.width, g_presentation.layout.frame.height,
-				  render_width, pixel_height);
+	Aeron_LogInfo("tie.presentation", "aspect %d:%d, logical %dx%d, render %dx%d%s",
+				  g_presentation.modern_aspect.width, g_presentation.modern_aspect.height,
+				  g_presentation.layout.frame.width, g_presentation.layout.frame.height, render_width,
+				  pixel_height, g_presentation.follow_window ? " (follows window)" : "");
 	return 1;
+}
+
+int TiePresentation_Init(TieAspectRatio fixed_aspect, int follow_window) {
+	int divisor;
+	int window_width;
+	int window_height;
+	int pixel_width;
+	int pixel_height;
+	int render_width;
+
+	if (g_presentation.initialized || fixed_aspect.width <= 0 || fixed_aspect.height <= 0) {
+		return 0;
+	}
+	divisor = TiePresentation_GreatestCommonDivisor(fixed_aspect.width, fixed_aspect.height);
+	fixed_aspect.width /= divisor;
+	fixed_aspect.height /= divisor;
+	memset(&g_presentation, 0, sizeof g_presentation);
+	g_presentation.modern_aspect = fixed_aspect;
+	g_presentation.follow_window = follow_window != 0;
+
+	if (!g_presentation.follow_window)
+		TiePresentation_ApplyWindowAspect(fixed_aspect, "initial window resize");
+	if (!Aeron_GetWindowSize(&window_width, &window_height) ||
+		!TiePresentation_UpdateLogicalLayout(window_width, window_height, 1) ||
+		!Aeron_GetPresentationPixelSize(&pixel_width, &pixel_height) ||
+		!TiePresentation_CalculateRenderWidth(pixel_height, g_presentation.modern_aspect, &render_width)) {
+		memset(&g_presentation, 0, sizeof g_presentation);
+		return 0;
+	}
+	g_presentation.observed_pixel_width = pixel_width;
+	g_presentation.observed_pixel_height = pixel_height;
+	g_presentation.layout.render_width = render_width;
+	g_presentation.layout.render_height = pixel_height;
+	g_presentation.layout.render_generation = 1;
+	g_presentation.initialized = 1;
+	Aeron_LogInfo("tie.presentation", "aspect %d:%d, logical %dx%d, render %dx%d%s",
+				  g_presentation.modern_aspect.width, g_presentation.modern_aspect.height,
+				  g_presentation.layout.frame.width, g_presentation.layout.frame.height, render_width,
+				  pixel_height, g_presentation.follow_window ? " (follows window)" : "");
+	return 1;
+}
+
+int TiePresentation_SetModernAspect(TieAspectRatio modern_aspect) {
+	if (!g_presentation.initialized || modern_aspect.width <= 0 || modern_aspect.height <= 0)
+		return 0;
+	/* The widescreen setting owns the aspect while the frame follows the window. */
+	if (g_presentation.follow_window)
+		return 1;
+	const int divisor = TiePresentation_GreatestCommonDivisor(modern_aspect.width, modern_aspect.height);
+	modern_aspect.width /= divisor;
+	modern_aspect.height /= divisor;
+	if (modern_aspect.width == g_presentation.modern_aspect.width &&
+		modern_aspect.height == g_presentation.modern_aspect.height)
+		return 1;
+	g_presentation.modern_aspect = modern_aspect;
+	TiePresentation_ApplyWindowAspect(modern_aspect, "window resize");
+	return TiePresentation_RefreshAfterChange();
 }
 
 TiePresentationChange TiePresentation_BeginFrame(const AeronInputSnapshot* input, int32_t delta_us) {

@@ -53,6 +53,7 @@ static struct {
 	bool has_tie95;
 	bool has_tie98;
 	bool has_tftc;
+	bool widescreen_at_launch;
 	bool open;
 	bool captures_controller;
 	bool captures_keyboard;
@@ -115,6 +116,7 @@ static bool TieSettings_PersistVideoOptions(const TieAppVideoConfig* options, vo
 	TieAppConfigState* config = (TieAppConfigState*)user;
 	const TieAppVideoConfig* defaults = &config->defaults.video;
 	const bool use_defaults = options->fullscreen == defaults->fullscreen &&
+							  options->widescreen == defaults->widescreen &&
 							  options->output.hdr == defaults->output.hdr &&
 							  options->output.sdr_content_gamma == defaults->output.sdr_content_gamma &&
 							  options->output.paper_white_auto == defaults->output.paper_white_auto &&
@@ -292,6 +294,7 @@ bool TieSettings_Init(TieUi* ui, TieAppConfigState* config, bool has_tie95, bool
 		g_settings.path_picker = NULL;
 		return false;
 	}
+	g_settings.widescreen_at_launch = config->requested.video.widescreen;
 	g_settings.available = true;
 	return true;
 }
@@ -399,6 +402,13 @@ static void TieSettings_VideoPage(AeronUiContext* ui) {
 		options.fullscreen = fullscreen != 0;
 		changed = true;
 	}
+	int widescreen = options.widescreen ? 1 : 0;
+	if (AeronUi_Toggle(ui, "Widescreen", &widescreen)) {
+		options.widescreen = widescreen != 0;
+		changed = true;
+	}
+	if (options.widescreen != g_settings.widescreen_at_launch)
+		AeronUi_Error(ui, "Widescreen takes effect after restarting the game.");
 	int hdr = options.output.hdr;
 	if (AeronUi_Toggle(ui, "HDR Output", &hdr)) {
 		options.output.hdr = hdr != 0;
