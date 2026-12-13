@@ -49,8 +49,12 @@ typedef struct TieAppLiveFlightOptions {
 	int player_engine_sound_volume_percent;
 } TieAppLiveFlightOptions;
 
+#define TIE_MIDI_LEVEL_DB_MIN (-12)
+#define TIE_MIDI_LEVEL_DB_MAX 6
+
 typedef struct TieAppLiveAudioOptions {
 	int music_ducking_volume_percent;
+	int midi_level_db; /* synthesizer level, TIE_MIDI_LEVEL_DB_MIN..MAX */
 } TieAppLiveAudioOptions;
 
 typedef struct TieAppLaunchOptions {
@@ -81,6 +85,7 @@ typedef struct TieAppConfig {
 	bool prefer_tie95_frontend_voices;
 	TieMusicSource music_source;
 	int music_ducking_volume_percent;
+	int midi_level_db;
 	int player_engine_sound_volume_percent;
 	TieAppUiConfig ui;
 	Tie98OriginalRenderer requested_tie98_original_renderer;

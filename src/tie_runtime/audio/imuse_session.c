@@ -9,6 +9,7 @@
 #include <imuse/lolevel.h>
 #include <imuse/midi_backend.h>
 #include <limits.h>
+#include <math.h>
 #include <stddef.h>
 
 imuse_t* im;
@@ -105,6 +106,7 @@ bool TieImuseSession_Open(ImuseGetSoundPtrFunc get_sound_ptr) {
 		return false;
 	}
 	(void)TieImuseSession_SetMusicDuckingVolumePercent(audio_config->music_ducking_volume_percent);
+	(void)TieImuseSession_SetMidiLevelDb(audio_config->midi_level_db);
 
 	audio_output_started = false;
 	audio_output_started = TieAudioOutput_Start(TIE_IMUSE_AUDIO_RATE, 2, TieImuseSession_Render, im);
@@ -141,6 +143,12 @@ bool TieImuseSession_SetMusicDuckingVolumePercent(int percent) {
 	/* iMUSE uses a /128 fixed-point multiplier. Rounded conversion keeps the
 	 * original 37% default at its exact factor of 47. */
 	return imuse_set_music_ducking_factor(im, (percent * 128 + 50) / 100) == 0;
+}
+
+bool TieImuseSession_SetMidiLevelDb(int level_db) {
+	if (!im)
+		return true;
+	return imuse_set_midi_gain(im, powf(10.0f, (float)level_db / 20.0f)) == 0;
 }
 
 float TieImuseSession_MusicGain(void) {

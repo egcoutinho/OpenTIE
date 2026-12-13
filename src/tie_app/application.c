@@ -410,6 +410,7 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 			.prefer_tie95_frontend_voices = app_config.requested.prefer_tie95_frontend_voices,
 			.music_source = music_source,
 			.music_ducking_volume_percent = app_config.requested.music_ducking_volume_percent,
+			.midi_level_db = app_config.requested.midi_level_db,
 		},
 	};
 	AeronDx5_Configure(&(AeronDx5Config) {

@@ -40,6 +40,8 @@ float TieImuseSession_MusicGain(void);
  * sound effects and speech carry on. No-op before Open. */
 void TieImuseSession_StopMusic(void);
 bool TieImuseSession_SetMusicDuckingVolumePercent(int percent);
+/* Synthesizer output level in dB (MIDI only), applied live. */
+bool TieImuseSession_SetMidiLevelDb(int level_db);
 
 /* Filelist adapters for flight music, whose original load callback returned
  * the fmusic track id as the file handle. */

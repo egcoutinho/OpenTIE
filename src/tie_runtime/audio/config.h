@@ -26,12 +26,14 @@ typedef struct TieAudioConfig {
 	bool prefer_tie95_frontend_voices;
 	TieMusicSource music_source;
 	int music_ducking_volume_percent;
+	int midi_level_db; /* synthesizer output level in dB, 0 = unchanged */
 } TieAudioConfig;
 
 bool TieMidiBackend_Available(TieMidiBackendKind kind);
 void TieAudio_Configure(const TieAudioConfig* config);
 const TieAudioConfig* TieAudio_Config(void);
 bool TieAudio_SetMusicDuckingVolumePercent(int percent);
+void TieAudio_SetMidiLevelDb(int level_db);
 /* A live music source switch (TieMusicPolicy_SwitchSource). */
 void TieAudio_SetMusicSource(TieMusicSource source);
 

@@ -177,6 +177,13 @@ bool TieRuntime_SetMusicDuckingVolumePercent(int percent) {
 	return TieAudio_SetMusicDuckingVolumePercent(percent);
 }
 
+bool TieRuntime_SetMidiLevelDb(int level_db) {
+	if (!TieImuseSession_SetMidiLevelDb(level_db))
+		return false;
+	TieAudio_SetMidiLevelDb(level_db);
+	return true;
+}
+
 /* SDL focus events replace the recovered WM_ACTIVATEAPP delivery. */
 void TieRuntime_SetWindowActive(bool active) {
 	if (!TieProfile_UsesDx5())

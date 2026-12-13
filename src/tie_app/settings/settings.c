@@ -192,12 +192,18 @@ static bool TieSettings_PersistFlightOptions(const TieAppLiveFlightOptions* opti
 static bool TieSettings_ApplyAudioOptions(const TieAppLiveAudioOptions* previous,
 										  const TieAppLiveAudioOptions* requested, void* user, char* error,
 										  size_t error_capacity) {
-	(void)previous;
 	(void)user;
-	if (TieRuntime_SetMusicDuckingVolumePercent(requested->music_ducking_volume_percent))
-		return true;
-	snprintf(error, error_capacity, "could not apply the music ducking volume");
-	return false;
+	if (requested->music_ducking_volume_percent != previous->music_ducking_volume_percent &&
+		!TieRuntime_SetMusicDuckingVolumePercent(requested->music_ducking_volume_percent)) {
+		snprintf(error, error_capacity, "could not apply the music ducking volume");
+		return false;
+	}
+	if (requested->midi_level_db != previous->midi_level_db &&
+		!TieRuntime_SetMidiLevelDb(requested->midi_level_db)) {
+		snprintf(error, error_capacity, "could not apply the synthesizer level");
+		return false;
+	}
+	return true;
 }
 
 static bool TieSettings_ApplyMouseOptions(const TieMouseFlightOptions* previous,
@@ -951,6 +957,15 @@ static void TieSettings_AudioPage(AeronUiContext* ui) {
 			launch_changed |= (result & AERON_UI_INPUT_TEXT_CHANGED) != 0;
 			AeronUi_Help(ui, "Requires SC-55 or SC-55mkII ROM dumps; prefers MKII when both are present.");
 		}
+		int midi_level = audio.midi_level_db;
+		if (AeronUi_SliderInt(ui, "Synthesizer Level", &midi_level, TIE_MIDI_LEVEL_DB_MIN, TIE_MIDI_LEVEL_DB_MAX,
+							  1, "%+d dB")) {
+			char error[512];
+			audio.midi_level_db = midi_level;
+			if (!TieAudioOptions_Set(&audio, error, sizeof error))
+				TieSettings_SettingsReportError(error);
+		}
+		AeronUi_Help(ui, "Raises or lowers the synthesizer's music, e.g. to match a loud SoundFont to the rest of the game. Sound effects, speech and TFTC music keep their level.");
 	} else {
 		AeronUi_Help(ui, "Uses the prerecorded soundtrack from the TIE98 installation.");
 	}

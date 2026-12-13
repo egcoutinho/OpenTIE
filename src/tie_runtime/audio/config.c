@@ -16,3 +16,5 @@ bool TieAudio_SetMusicDuckingVolumePercent(int percent) {
 	s_audio_config.music_ducking_volume_percent = percent;
 	return true;
 }
+
+void TieAudio_SetMidiLevelDb(int level_db) { s_audio_config.midi_level_db = level_db; }

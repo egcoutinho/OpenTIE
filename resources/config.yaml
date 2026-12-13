@@ -12,6 +12,7 @@ audio:
   sb16_filter: true
   prefer_tie95_frontend_voices: true
   music_ducking_volume_percent: 37
+  midi_level_db: 0
   player_engine_sound_volume_percent: 30
   fluidsynth:
     soundfont_file: ""
