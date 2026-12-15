@@ -1690,6 +1690,9 @@ void tie_updatemusic(void);
  * starts the new source's piece; in a running, unpaused mission the
  * message bar names the source. False, doing nothing, in the front end. */
 bool tie_switchflightmusic(bool tftc);
+/* A short message in the flight message bar. Nothing outside a running,
+ * unpaused mission (front end, replay, pause). */
+void tie_flightnotice(const char* text);
 #endif
 void tie_updatemusic_tie98(void);
 

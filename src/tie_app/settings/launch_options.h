@@ -19,6 +19,9 @@ bool TieLaunchOptions_RestartRequired(void);
 /* The music source changed while running (iMUSE <-> TFTC): it is both the
  * running and the requested source, and is saved on the next flush. */
 void TieLaunchOptions_SetLiveMusicSource(TieMusicSource source);
+/* Remastered mode was switched while running: it is both the running and the
+ * requested state, and is saved on the next flush. */
+void TieLaunchOptions_SetLiveRemastered(bool on);
 bool TieLaunchOptions_Flush(char* error, size_t error_capacity);
 
 #endif

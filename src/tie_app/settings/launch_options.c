@@ -33,6 +33,7 @@ static bool TieLaunchOptions_LaunchOptionsValid(const TieAppLaunchOptions* optio
 
 static void TieLaunchOptions_LaunchOptionsNormalize(TieAppLaunchOptions* options) {
 	options->sb16_filter_enabled = options->sb16_filter_enabled != 0;
+	options->remastered = options->remastered != 0;
 }
 
 static bool TieLaunchOptions_LaunchOptionsEqual(const TieAppLaunchOptions* left,
@@ -46,7 +47,7 @@ static bool TieLaunchOptions_LaunchOptionsEqual(const TieAppLaunchOptions* left,
 		   left->flight_version == right->flight_version && left->model_source == right->model_source &&
 		   left->midi_backend == right->midi_backend &&
 		   left->sb16_filter_enabled == right->sb16_filter_enabled &&
-		   left->music_source == right->music_source;
+		   left->music_source == right->music_source && left->remastered == right->remastered;
 }
 
 bool TieLaunchOptions_Configure(const TieAppLaunchOptions* active, TieLaunchOptionsPersistFn persist,
@@ -96,6 +97,15 @@ void TieLaunchOptions_SetLiveMusicSource(TieMusicSource source) {
 		return;
 	g_launch_options.active.music_source = source;
 	g_launch_options.requested.music_source = source;
+	g_launch_options.dirty =
+		!TieLaunchOptions_LaunchOptionsEqual(&g_launch_options.requested, &g_launch_options.persisted);
+}
+
+void TieLaunchOptions_SetLiveRemastered(bool on) {
+	if (!g_launch_options.configured)
+		return;
+	g_launch_options.active.remastered = on;
+	g_launch_options.requested.remastered = on;
 	g_launch_options.dirty =
 		!TieLaunchOptions_LaunchOptionsEqual(&g_launch_options.requested, &g_launch_options.persisted);
 }

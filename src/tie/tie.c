@@ -3188,6 +3188,13 @@ bool tie_switchflightmusic(bool tftc) {
 }
 #endif
 
+#ifdef TIE_MODERN
+void tie_flightnotice(const char* text) {
+	if (frontendflag == 0 && !replayviewmode && !TieFlightPause_IsActive())
+		msg_noticeprintf(text);
+}
+#endif
+
 void tie_updatemusic(void) {
 	uint16_t ships_per_side[6];
 	uint16_t i;

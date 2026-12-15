@@ -4,11 +4,14 @@
 #include "tie_remaster/flight/billboards.h"
 #include "tie_remaster/flight/classic_draw.h"
 #include "tie_remaster/flight/cockpit/renderer.h"
+#include "tie_remaster/flight/cockpit3d.h"
 #include "tie_remaster/flight/hyperstars.h"
 #include "tie_remaster/flight/line_draw.h"
 #include "tie_remaster/flight/mesh_common.h"
 #include "tie_remaster/flight/pbr.h"
 #include "tie_remaster/flight/point_lights.h"
+#include "tie_remaster/flight/remastered_mode.h"
+#include "tie_remaster/flight/remastered_sky.h"
 #include "tie_remaster/flight/render_math.h"
 #include "tie_remaster/flight/renderer_internal.h"
 #include "tie_remaster/flight/sprite_cache.h"
@@ -127,21 +130,32 @@ void TieFlightRenderer_ReleaseSkybox(TieFlightRenderer* g) {
 	g->sky_library = NULL;
 	g->sky_definitions = NULL;
 	g->sky_environment = NULL;
+	g->sky_tftc = false;
 }
 
-static void TieFlightRenderer_SkyboxFatal(const char* full_path, const char* reason) {
-	char error[768];
-	snprintf(error, sizeof error, "cannot load required ASSET/%s: %s", full_path, reason);
-	Aeron_RequestFatalError("Flight Asset Error", error);
+/* The catalog skybox is required by its package, so its failure is fatal. A
+ * Remastered sky is optional: any failure is a warning and the mission keeps
+ * its original sky. */
+static void TieFlightRenderer_SkyboxFail(TieFlightRenderer* g, const char* full_path, const char* reason,
+										 bool fatal) {
+	if (fatal) {
+		char error[768];
+		snprintf(error, sizeof error, "cannot load required ASSET/%s: %s", full_path, reason);
+		Aeron_RequestFatalError("Flight Asset Error", error);
+		return;
+	}
+	Aeron_LogWarn("tie.remastered", "Remastered sky %s: %s; using the original sky", full_path, reason);
+	TieFlightRenderer_ReleaseSkybox(g);
 }
 
-/* The library accepts BC6H or RGBA16F cubes (tools/starfield bakes BC6H). */
-static void TieFlightRenderer_LoadSkybox(TieFlightRenderer* g, AeronCommandBuffer* cmd, const char* root,
-										 const char* rel) {
+/* Loads the cube `prefix` + `rel` from `vfs` as the sky. `rotation` (yaw, pitch,
+ * roll in degrees) and `intensity` apply when given. The library accepts BC6H or
+ * RGBA16F cubes (tools/starfield bakes BC6H). */
+static void TieFlightRenderer_LoadSkybox(TieFlightRenderer* g, AeronCommandBuffer* cmd, AeronVfs* vfs,
+										 const char* prefix, const char* rel, const float* rotation,
+										 float intensity, bool fatal) {
 	char full[1024];
-	char prefix[1024];
-	snprintf(full, sizeof full, "%s/%s", root, rel);
-	snprintf(prefix, sizeof prefix, "%s/", root);
+	snprintf(full, sizeof full, "%s%s", prefix, rel);
 
 	AeronConfigError cfg_error = { 0 };
 	AeronConfigFile* doc = NULL;
@@ -149,36 +163,42 @@ static void TieFlightRenderer_LoadSkybox(TieFlightRenderer* g, AeronCommandBuffe
 		AeronConfigFile_LoadYamlMemory(AERON_VFS_ROOT_ASSET, full, k_tie_sky_environment_yaml,
 									   sizeof k_tie_sky_environment_yaml - 1, &doc, &cfg_error) &&
 		AeronConfigFile_SetString(doc, "environments.tie_skybox.radiance", rel, &cfg_error) &&
+		(intensity == 1.0f ||
+		 AeronConfigFile_SetFloat(doc, "environments.tie_skybox.intensity", intensity, &cfg_error)) &&
 		AeronEnvironment_ParseDefinitions(AeronConfigNode_MapGet(AeronConfigFile_Root(doc), "environments"),
 										  &g->sky_definitions, &cfg_error);
 	AeronConfigFile_Destroy(doc);
 	if (!parsed) {
-		TieFlightRenderer_SkyboxFatal(full, cfg_error.message);
+		TieFlightRenderer_SkyboxFail(g, full, cfg_error.message, fatal);
 		return;
 	}
 
 	AeronEnvironmentLibraryDesc desc = {
 		.definitions = g->sky_definitions,
-		.vfs = g->assets->vfs,
+		.vfs = vfs,
 		.root = AERON_VFS_ROOT_ASSET,
 		.path_prefix = prefix,
 	};
 	memcpy(desc.base_world_to_cube, k_tie_world_to_cube, sizeof desc.base_world_to_cube);
 	g->sky_library = AeronEnvironmentLibrary_Create(&desc);
 	if (!g->sky_library) {
-		TieFlightRenderer_SkyboxFatal(full, "cannot create the environment library");
+		TieFlightRenderer_SkyboxFail(g, full, "cannot create the environment library", fatal);
 		return;
 	}
 
 	AeronEnvironmentReference reference = { 0 };
 	snprintf(reference.environment, sizeof reference.environment, "%s", "tie_skybox");
+	if (rotation) {
+		reference.has_rotation = true;
+		memcpy(reference.rotation_degrees, rotation, sizeof reference.rotation_degrees);
+	}
 	TIE_GPU_PUSH(cmd, "Flight skybox upload");
 	const bool prepared = AeronEnvironmentLibrary_Prepare(g->sky_library, cmd, &reference, 1);
 	TIE_GPU_POP(cmd);
 	g->sky_environment = prepared ? AeronEnvironmentLibrary_Find(g->sky_library, 0) : NULL;
 	if (!g->sky_environment) {
 		const char* reason = prepared ? AeronEnvironmentLibrary_FailureReason(g->sky_library, 0) : NULL;
-		TieFlightRenderer_SkyboxFatal(full, reason ? reason : "cannot prepare the skybox");
+		TieFlightRenderer_SkyboxFail(g, full, reason ? reason : "cannot prepare the skybox", fatal);
 	}
 }
 
@@ -236,19 +256,36 @@ static bool TieFlightRenderer_RefreshMaterialcolors(TieFlightRenderer* g, AeronC
 
 /* Load the configured GLB-mode skybox once for each battle transition. */
 static void TieFlightRenderer_RefreshSkybox(TieFlightRenderer* g, AeronCommandBuffer* cmd,
-											uint8_t battle_id) {
+											const TieSnapshot* snap) {
+	const uint8_t battle_id = snap->battle_id;
 	/* Swap the live world-ambient cube alongside the skybox so PBR
 	 * shading and sky pixels stay in sync. The call is cheap when
 	 * the battle hasn't changed (own same-battle bail). */
 	TieFlightPbr_RefreshForBattle(battle_id);
 
-	if (g->skybox_loaded_battle == (int)battle_id) {
-		/* Already loaded for this battle. */
+	if (g->skybox_loaded_battle == (int)battle_id && strcmp(g->sky_mission, snap->mission_name) == 0) {
+		/* Already loaded for this battle and mission. */
 		return;
 	}
-	/* Battle changed — release any previous cube. */
+	/* Battle or mission changed — release any previous cube. */
 	TieFlightRenderer_ReleaseSkybox(g);
 	g->skybox_loaded_battle = (int)battle_id;
+	snprintf(g->sky_mission, sizeof g->sky_mission, "%s", snap->mission_name);
+
+	/* Remastered mode: the mission's TFTC sky from the cache folder. */
+	TieRemasteredSkyChoice choice;
+	if (TieRemasteredSky_Find(snap->mission_name, &choice)) {
+		TieFlightRenderer_LoadSkybox(g, cmd, TieRemasteredSky_Vfs(), "", choice.path, choice.rotation,
+									 choice.intensity, /*fatal=*/false);
+		if (g->sky_environment) {
+			g->sky_tftc = true;
+			Aeron_LogInfo("tie.remastered", "TFTC sky %s for mission %s (rotation %.1f %.1f %.1f, intensity %g)",
+						  choice.path, snap->mission_name, (double)choice.rotation[0],
+						  (double)choice.rotation[1], (double)choice.rotation[2], (double)choice.intensity);
+			return;
+		}
+		/* It could not be loaded: continue with the original sky. */
+	}
 
 	const TieFlightAssetBundle* catalog =
 		TieFlightAssetSource_IsRemastered(g->assets) ? g->assets->catalog : NULL;
@@ -259,7 +296,9 @@ static void TieFlightRenderer_RefreshSkybox(TieFlightRenderer* g, AeronCommandBu
 	if (!rel)
 		return;
 
-	TieFlightRenderer_LoadSkybox(g, cmd, root, rel);
+	char sky_prefix[1024];
+	snprintf(sky_prefix, sizeof sky_prefix, "%s/", root);
+	TieFlightRenderer_LoadSkybox(g, cmd, g->assets->vfs, sky_prefix, rel, NULL, 1.0f, /*fatal=*/true);
 	if (g->sky_environment)
 		Aeron_LogInfo("tie.flight", "skybox loaded: %s/%s (battle=%u)", root, rel, (unsigned)battle_id);
 }
@@ -700,6 +739,21 @@ static bool TieFlightRenderer_WarmFlightSpecies(TieFlightRenderer* g, AeronComma
 	return !Aeron_FatalErrorRequested();
 }
 
+/* Called every frame; does work only after Remastered mode was switched.
+ * Releases what the mode's features loaded, so each one reloads from the right
+ * source: the sky from TFTC or the original one, the 3D cockpit only while the
+ * mode is active. A new Remastered feature releases its resources here. */
+static void TieFlightRenderer_ApplyRemasteredMode(TieFlightRenderer* g) {
+	const unsigned generation = TieRemasteredMode_Generation();
+	if (g->remastered_generation == generation)
+		return;
+	g->remastered_generation = generation;
+	TieFlightRenderer_ReleaseSkybox(g); /* RefreshSkybox loads it again */
+	g->skybox_loaded_battle = -1;
+	g->sky_mission[0] = '\0';
+	TieFlightCockpit3d_Release(); /* Prepare loads it again while the mode is active */
+}
+
 bool TieFlightRenderer_PrepareMissionAssets(TieFlightRenderer* g, AeronCommandBuffer* cmd,
 											const TieSnapshot* snapshot) {
 	if (!g || !cmd || !snapshot)
@@ -707,7 +761,8 @@ bool TieFlightRenderer_PrepareMissionAssets(TieFlightRenderer* g, AeronCommandBu
 	if (snapshot->scene_kind != TIE_SCENE_FLIGHT_LOADING && snapshot->scene_kind != TIE_SCENE_FLIGHT)
 		return true;
 
-	TieFlightRenderer_RefreshSkybox(g, cmd, snapshot->battle_id);
+	TieFlightRenderer_ApplyRemasteredMode(g);
+	TieFlightRenderer_RefreshSkybox(g, cmd, snapshot);
 	if (Aeron_FatalErrorRequested())
 		return false;
 	return TieFlightRenderer_WarmFlightSpecies(g, cmd, snapshot);
@@ -740,6 +795,8 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 
 	if (!TieFlightRenderer_PrepareMissionAssets(g, cmd, curr))
 		return false;
+	if (g->scene_model_backend)
+		TieFlightCockpit3d_Prepare(cmd, curr);
 
 	/* Build view-projection + viewport rects. The helper preserves the
 	 * captured classic aperture's focal scale while extending the
@@ -823,7 +880,7 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	/* Hyperspace-streak prepare — vertex + index build, copy-pass
 	 * uploads. No-op outside hyperspace phases 3 & 5. */
 	bool hyperstars_ready = g->hyperstars && TieFlightHyperstars_Prepare(g->hyperstars, cmd, curr, &fcam);
-	bool stars_ready = g->stars && !TieFlightAssetSource_IsRemastered(g->assets) &&
+	bool stars_ready = g->stars && !g->sky_tftc && !TieFlightAssetSource_IsRemastered(g->assets) &&
 					   TieFlightStars_Prepare(g->stars, cmd, curr, g->starfield_style);
 
 	/* === Scene frame ===================================================
@@ -938,7 +995,9 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	/* Backdrop planets and billboard sprites are submitted in every render
 	 * style through the scene's SKY and OVERLAY stages. */
 	const TieFlightLegacyRenderConvention legacy_render = curr->legacy_render_convention;
-	if (g->backdrop)
+	/* The Remastered sky already paints the planets, so the original
+	 * backdrop sprites stay hidden while it is in use. */
+	if (g->backdrop && !g->sky_tftc)
 		TieFlightBackdrop_Submit(g->backdrop, g->scene, cmd, curr, &fcam, legacy_render);
 	if (g->billboards)
 		TieFlightBillboards_Submit(g->billboards, g->scene, cmd, curr, &fcam, mb.enabled ? &mb : NULL,
@@ -947,6 +1006,8 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	/* Snapshot → mesh instances (HD only; classic geometry draws via
 	 * the BEFORE_OPAQUE hook instead). */
 	TieFlightRenderer_SceneSubmit(g, curr, view_proj, fcam.camera.pos, &mb);
+	if (g->scene_model_backend)
+		TieFlightCockpit3d_Submit(g->scene, curr);
 	TieFlightPointLights_Submit(g->scene, &point_frame, true);
 	if (!TieFlightPointLights_ConfigureScene(g->scene))
 		return false;

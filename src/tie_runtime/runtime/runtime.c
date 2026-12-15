@@ -184,6 +184,8 @@ bool TieRuntime_SetMidiLevelDb(int level_db) {
 	return true;
 }
 
+void TieRuntime_FlightNotice(const char* text) { tie_flightnotice(text); }
+
 /* SDL focus events replace the recovered WM_ACTIVATEAPP delivery. */
 void TieRuntime_SetWindowActive(bool active) {
 	if (!TieProfile_UsesDx5())

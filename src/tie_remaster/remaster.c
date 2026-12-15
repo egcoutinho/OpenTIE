@@ -6,6 +6,7 @@
 #include "aeron/scene/blend_ramp.h"
 #include "aeron/scene/present.h"
 #include "tie_remaster/flight/cockpit/renderer.h"
+#include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/flight/renderer.h"
 #include "tie_remaster/integration/snapshot_adapter.h"
 #include "tie_remaster/scene2d/cursor.h"
@@ -1278,6 +1279,7 @@ void TieRemaster_Shutdown(void) {
 		return;
 
 	TieRemaster_ShutdownFlight();
+	TieRemasteredMode_Shutdown();
 	TiePresentationCursor* cursor = &g_remaster.cursor;
 	if (cursor->target)
 		Aeron_DestroyRenderTarget(cursor->target);

@@ -70,12 +70,14 @@ typedef struct TieAppLaunchOptions {
 	TieMidiBackendKind midi_backend;
 	bool sb16_filter_enabled;
 	TieMusicSource music_source;
+	bool remastered; /* Remastered game mode (applies after a restart) */
 } TieAppLaunchOptions;
 
 typedef struct TieAppConfig {
 	char tie95_data[TIE_GAME_DATA_PATH_MAX];
 	char tie98_data[TIE_GAME_DATA_PATH_MAX];
 	char tftc_data[TIE_GAME_DATA_PATH_MAX];
+	char tfremastered_cache[TIE_GAME_DATA_PATH_MAX];
 	char fluidsynth_soundfont_file[TIE_GAME_DATA_PATH_MAX];
 	char sc55_rom_directory[TIE_GAME_DATA_PATH_MAX];
 	TieVersionSelection frontend_version;
@@ -85,6 +87,8 @@ typedef struct TieAppConfig {
 	bool sb16_filter_enabled;
 	bool prefer_tie95_frontend_voices;
 	TieMusicSource music_source;
+	bool remastered;
+	bool remastered_cockpit_3d;
 	int music_ducking_volume_percent;
 	int midi_level_db;
 	int player_engine_sound_volume_percent;

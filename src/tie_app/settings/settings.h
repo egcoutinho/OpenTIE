@@ -44,6 +44,10 @@ bool TieSettings_SwitchMusicSource(TieMusicSource source);
 /* The music source hotkey: iMUSE <-> TFTC-C. Does nothing while CD Music
  * is chosen and waits for a restart. */
 void TieSettings_ToggleMusicSource(void);
+/* The Remastered hotkey: switches the whole mode (not the music) on or off
+ * and saves the choice. Needs the TIE98 flight engine in this run; says so in
+ * the flight message bar when it cannot switch. */
+void TieSettings_ToggleRemastered(void);
 
 /* Builds and submits the menu UI for this frame. Call after
  * TieRemaster_Frame so the menu layer composites above the game.

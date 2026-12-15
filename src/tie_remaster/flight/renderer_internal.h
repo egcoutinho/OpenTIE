@@ -336,6 +336,9 @@ struct TieFlightRenderer {
 	AeronEnvironmentLibrary* sky_library;
 	const AeronPreparedEnvironment* sky_environment; /* NULL = no sky */
 	int skybox_loaded_battle; /* -1 = none */
+	char sky_mission[16];     /* mission the sky was loaded for ("" = none) */
+	bool sky_tftc;            /* the sky is a Remastered TFTC cube: hide the original stars and backdrops */
+	unsigned remastered_generation; /* last Remastered mode switch applied (remastered_mode.h) */
 };
 
 /* ----- Uniform layouts (must mirror HLSL cbuffer declarations) ----- */

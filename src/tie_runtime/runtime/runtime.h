@@ -28,6 +28,8 @@ void TieRuntime_RequestSettingsMenu(void);
 bool TieRuntime_ConsumeSettingsMenuRequest(void);
 bool TieRuntime_SetMusicDuckingVolumePercent(int percent);
 bool TieRuntime_SetMidiLevelDb(int level_db);
+/* A short message in the flight message bar; shown only in a running mission. */
+void TieRuntime_FlightNotice(const char* text);
 
 /* Advances one host-visible tick using the supplied synthetic-clock delta. */
 void TieRuntime_Tick(int32_t delta_us);

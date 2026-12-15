@@ -45,7 +45,12 @@ if(TIE_VERSION STREQUAL "0.0.0-dev")
         string(REGEX REPLACE "^v" "" TIE_DISPLAY_VERSION "${TIE_GIT_DESCRIBE}")
     endif()
 endif()
+include(CMakeDependentOption)
 option(TIE_BUILD_TOOLS "Build TIE and Aeron asset tools" ON)
+# The Remastered importer is built from the tool libraries, so it needs the
+# tools, and their BC6H encoder needs the ISPC compiler.
+cmake_dependent_option(TIE_BUILD_IMPORTER "Build the Remastered importer into OpenTIE" ON
+    "TIE_BUILD_TOOLS" OFF)
 
 add_library(tie_libm INTERFACE)
 if(NOT MSVC)

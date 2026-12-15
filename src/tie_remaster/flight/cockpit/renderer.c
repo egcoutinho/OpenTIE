@@ -23,6 +23,7 @@
 #include "tie_remaster/flight/cockpit/common.h"
 #include "tie_remaster/flight/cockpit/layout.h"
 #include "tie_remaster/flight/cockpit/text.h"
+#include "tie_remaster/flight/cockpit3d.h"
 #include "tie_remaster/flight/hud_geometry.h"
 #include "tie_remaster/flight/mesh_draw.h"
 #include "tie_remaster/flight/render_math.h"
@@ -2823,8 +2824,9 @@ bool TieCockpitRenderer_Prepare(TieCockpitRenderer* cg, AeronCommandBuffer* cmd,
 		return false;
 	}
 
-	/* View 18 hides the cockpit panel, not framebuffer-level flight HUD. */
-	if (snap->cockpit.view_idx == 18 || !snap->cockpit.view_name[0]) {
+	/* View 18 hides the cockpit panel, not framebuffer-level flight HUD. The
+	 * Remastered 3D cockpit replaces the 2D art the same way. */
+	if (snap->cockpit.view_idx == 18 || !snap->cockpit.view_name[0] || TieFlightCockpit3d_Active(snap)) {
 		cg->pending_ready = TieCockpitRenderer_FlightHudRecordLists(cg, cmd, rt_w, rt_h, snap);
 		return cg->pending_ready;
 	}

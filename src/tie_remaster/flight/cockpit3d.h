@@ -1,0 +1,49 @@
+#ifndef TIE_REMASTER_FLIGHT_COCKPIT3D_H
+#define TIE_REMASTER_FLIGHT_COCKPIT3D_H
+
+/* Remastered-mode 3D cockpit.
+ *
+ * Draws a cooked .glb cockpit (converted offline from the TFTC-C cockpit
+ * models into the TFRemastered cache folder) as a scene mesh instance fixed
+ * to the player's craft. While it is drawn, the 2D cockpit art is replaced by
+ * the framebuffer-level flight HUD (the same output as the "cockpit off"
+ * view). Any problem loading the model leaves the 2D cockpit in place.
+ *
+ * Needs the HD scene backend (TIE98 flight). Drawn only while Remastered mode
+ * is active (remastered_mode.h); `enabled` below is the debug option. */
+
+#include <stdbool.h>
+
+struct AeronCommandBuffer;
+struct AeronScene3D;
+struct TieSnapshot;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Called once at startup. `cache_dir` is the TFRemastered cache folder. */
+void TieFlightCockpit3d_Configure(bool enabled, const char* cache_dir);
+
+/* True when this frame's cockpit view is drawn in 3D instead of as 2D art. */
+bool TieFlightCockpit3d_Active(const struct TieSnapshot* snap);
+
+/* Loads the model for the current view on first use. Call outside any render
+ * pass, before the scene frame starts. */
+void TieFlightCockpit3d_Prepare(struct AeronCommandBuffer* cmd, const struct TieSnapshot* snap);
+
+/* Adds the cockpit instance to the frame's scene. */
+void TieFlightCockpit3d_Submit(struct AeronScene3D* scene, const struct TieSnapshot* snap);
+
+/* Frees the GPU mesh and the model; they load again on next use. Called when
+ * the flight renderer shuts down, which also happens on a rebuild. */
+void TieFlightCockpit3d_Release(void);
+
+/* Also closes the cache folder. Called once at exit. */
+void TieFlightCockpit3d_Shutdown(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

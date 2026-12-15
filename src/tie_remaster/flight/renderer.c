@@ -20,6 +20,7 @@
 #include "aeron/scene/ktx2_reader.h"
 #include "tie_remaster/flight/backdrops.h"
 #include "tie_remaster/flight/billboards.h"
+#include "tie_remaster/flight/cockpit3d.h"
 #include "tie_remaster/flight/hud_geometry.h"
 #include "tie_remaster/flight/hyperstars.h"
 #include "tie_remaster/flight/pbr.h"
@@ -395,6 +396,7 @@ void TieFlightRenderer_ReleaseMissionAssets(TieFlightRenderer* g) {
 	TieFlightSpriteCache_ReleaseMissionAssets(g->sprites);
 	TieFlightRenderer_ReleaseSkybox(g);
 	g->skybox_loaded_battle = -1;
+	g->sky_mission[0] = '\0';
 	g->last_warmed_mission_gen = UINT32_MAX;
 	g->fsr_reset_pending = true;
 	g->scene_reload_all = false;
@@ -405,6 +407,7 @@ void TieFlightRenderer_Shutdown(TieFlightRenderer* g) {
 	if (!g)
 		return;
 	TieFlightRenderer_ReleaseMissionAssets(g);
+	TieFlightCockpit3d_Release();
 	if (g->opt_sampler)
 		Aeron_DestroySampler(g->opt_sampler);
 	if (g->billboards)

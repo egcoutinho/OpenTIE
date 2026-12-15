@@ -169,9 +169,10 @@ static bool TieAppConfig_ValidateMapKeys(const AeronConfigFile* document, const 
 
 static bool TieAppConfig_ValidateSchemaKeys(const AeronConfigFile* document, bool warn, char* error,
 											size_t capacity) {
-	VALIDATE_KEYS(document, "", warn, "version", "paths", "audio", "ui", "frontend", "flight", "input",
-				  "video", "render", "pbr", "point_lights");
-	VALIDATE_KEYS(document, "paths", warn, "installations");
+	VALIDATE_KEYS(document, "", warn, "version", "paths", "remastered", "audio", "ui", "frontend", "flight",
+				  "input", "video", "render", "pbr", "point_lights");
+	VALIDATE_KEYS(document, "paths", warn, "installations", "tfremastered_cache");
+	VALIDATE_KEYS(document, "remastered", warn, "enabled", "cockpit_3d");
 	VALIDATE_KEYS(document, "paths.installations", warn, "tie95", "tie98", "tftc");
 	VALIDATE_KEYS(document, "audio", warn, "midi_backend", "music", "sb16_filter",
 				  "prefer_tie95_frontend_voices", "music_ducking_volume_percent", "midi_level_db",
@@ -429,6 +430,11 @@ static bool TieAppConfig_ParseComplete(const AeronConfigFile* document,
 								 sizeof out->tie98_data, error, capacity) ||
 		!TieAppConfig_ReadString(document, "paths.installations.tftc", out->tftc_data,
 								 sizeof out->tftc_data, error, capacity) ||
+		!TieAppConfig_ReadString(document, "paths.tfremastered_cache", out->tfremastered_cache,
+								 sizeof out->tfremastered_cache, error, capacity) ||
+		!TieAppConfig_ReadBool(document, "remastered.enabled", &out->remastered, error, capacity) ||
+		!TieAppConfig_ReadBool(document, "remastered.cockpit_3d", &out->remastered_cockpit_3d, error,
+							   capacity) ||
 		!TieAppConfig_ReadString(document, "audio.fluidsynth.soundfont_file", out->fluidsynth_soundfont_file,
 								 sizeof out->fluidsynth_soundfont_file, error, capacity) ||
 		!TieAppConfig_ReadString(document, "audio.sc55.rom_directory", out->sc55_rom_directory,
@@ -813,6 +819,7 @@ void TieAppConfig_GetLaunchOptions(const TieAppConfig* config, TieAppLaunchOptio
 	out->midi_backend = config->midi_backend;
 	out->sb16_filter_enabled = config->sb16_filter_enabled;
 	out->music_source = config->music_source;
+	out->remastered = config->remastered;
 }
 
 bool TieAppConfig_SetLiveFlightOptions(TieAppConfigState* state, const TieAppLiveFlightOptions* options,
@@ -914,6 +921,7 @@ bool TieAppConfig_SetLaunchOptions(TieAppConfigState* state, const TieAppLaunchO
 								   options->model_source == TIE_FLIGHT_MODEL_SOURCE_REMASTERED ? "remastered"
 																							   : "original",
 								   &aeron_error) ||
+		!AeronConfigFile_SetBool(candidate, "remastered.enabled", options->remastered, &aeron_error) ||
 		!AeronConfigFile_SetBool(candidate, "audio.sb16_filter", options->sb16_filter_enabled,
 								 &aeron_error) ||
 		!AeronConfigFile_SetString(candidate, "audio.music",

@@ -476,6 +476,18 @@ TieHyperspaceState* TieSnapshotBuilder_HyperspaceMut(void) { return &s_slots[s_c
 
 void TieSnapshotBuilder_SetBattleId(uint8_t battle_id) { s_slots[s_cur].header.battle_id = battle_id; }
 
+void TieSnapshotBuilder_SetMissionName(const char* mission_path) {
+	char* out = s_slots[s_cur].header.mission_name;
+	const char* name = mission_path ? mission_path : "";
+	for (const char* c = name; *c; ++c)
+		if (*c == '/' || *c == '\\')
+			name = c + 1;
+	size_t n = 0;
+	for (; name[n] && name[n] != '.' && n + 1 < sizeof s_slots[s_cur].header.mission_name; ++n)
+		out[n] = (char)tolower((unsigned char)name[n]);
+	out[n] = '\0';
+}
+
 void TieSnapshotBuilder_SetFlightScreen(TieFlightScreen screen) {
 	s_slots[s_cur].header.flight_screen = (uint8_t)screen;
 }

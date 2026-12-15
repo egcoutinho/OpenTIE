@@ -28,6 +28,7 @@
 #include "tie_app/setup/setup.h"
 #include "tie_app/ui.h"
 #include "tie_remaster/remaster.h"
+#include "tie_remaster/flight/remastered_mode.h"
 #include "tie_runtime/flight_assets/service.h"
 #include "tie_runtime/hooks/axis_input.h"
 #include "tie_runtime/input/actions.h"
@@ -350,6 +351,30 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 			}
 		}
 	}
+
+	/* Remastered mode needs TFTC-C and TIE98. Without them this run is
+	 * classic and the saved choice is left as it is. Remastered always flies
+	 * on the TIE98 engine (the HD scene backend needs it). */
+	const bool remastered = app_config.requested.remastered && installations.has_tftc && tie98_installation;
+	if (app_config.requested.remastered && !remastered)
+		Aeron_LogWarn("tie.remastered", "Remastered needs the TFTC-C and TIE98 installations; running classic");
+	if (remastered) {
+		if (launch_config.flight_profile.version != TIE_GAME_VERSION_TIE98) {
+			TieAppConfig forced = app_config.requested;
+			forced.flight_version = TIE_VERSION_SELECTION_TIE98;
+			if (!TieAppConfig_ResolveFlightProfile(&forced, installations.has_tie95, installations.has_tie98,
+												   &launch_config.flight_profile, config_error,
+												   sizeof config_error))
+				Aeron_RequestFatalError("Installation Selection Error", config_error);
+			TieProfile_SetFlight(&launch_config.flight_profile);
+		}
+		Aeron_LogInfo("tie.remastered", "Remastered mode on: TIE98 flight engine");
+	}
+	/* Every Remastered feature is set up here, also with the mode off, so the
+	 * Remastered hotkey can switch it on while playing. */
+	if (installations.has_tftc && tie98_installation)
+		TieRemasteredMode_Configure(remastered, app_config.requested.tfremastered_cache,
+									app_config.requested.remastered_cockpit_3d);
 
 	/* TFTC music needs a usable TFTC-C installation; without one this run
 	 * uses iMUSE and the saved choice is left as it is. */

@@ -19,6 +19,7 @@
 #include "tie_app/settings/video_options.h"
 #include "tie_app/setup/installation.h"
 #include "tie_app/setup/installation_ui.h"
+#include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/remaster.h"
 #include "tie_runtime/audio/music_policy.h"
 #include "tie_runtime/input/controller_mapping.h"
@@ -54,6 +55,7 @@ static struct {
 	bool has_tie98;
 	bool has_tftc;
 	bool widescreen_at_launch;
+	bool remastered_live; /* Remastered mode is on now (forces TIE98 flight) */
 	bool open;
 	bool captures_controller;
 	bool captures_keyboard;
@@ -71,7 +73,8 @@ static bool TieSettings_RequestSelectedFlightProfile(const TieAppLaunchOptions* 
 													 const TieAppLiveFlightOptions* flight, char* error,
 													 size_t error_capacity) {
 	TieAppConfig candidate = g_settings.config->requested;
-	candidate.flight_version = launch->flight_version;
+	candidate.flight_version =
+		g_settings.remastered_live ? TIE_VERSION_SELECTION_TIE98 : launch->flight_version;
 	candidate.requested_model_source = launch->model_source;
 	candidate.requested_tie98_original_renderer = flight->tie98_original_renderer;
 	candidate.requested_flight_update_rate = flight->update_rate;
@@ -295,6 +298,7 @@ bool TieSettings_Init(TieUi* ui, TieAppConfigState* config, bool has_tie95, bool
 		return false;
 	}
 	g_settings.widescreen_at_launch = config->requested.video.widescreen;
+	g_settings.remastered_live = config->requested.remastered && has_tftc && has_tie98;
 	g_settings.available = true;
 	return true;
 }
@@ -348,6 +352,36 @@ void TieSettings_ToggleMusicSource(void) {
 	if (launch.music_source == TIE_MUSIC_TIE98)
 		return;
 	TieSettings_SwitchMusicSource(TieMusicPolicy_Source() == TIE_MUSIC_TFTC ? TIE_MUSIC_IMUSE : TIE_MUSIC_TFTC);
+}
+
+/* Live switching needs the TIE98 flight engine in this run (the HD scene
+ * renderer), both installations and a usable TFRemastered folder. */
+static bool TieSettings_CanSwitchRemastered(void) {
+	const TieFlightProfile* flight = TieProfile_Flight();
+	return g_settings.has_tftc && g_settings.has_tie98 && TieRemasteredMode_Available() && flight &&
+		   flight->version == TIE_GAME_VERSION_TIE98;
+}
+
+static void TieSettings_ApplyRemastered(bool on) {
+	TieRemasteredMode_SetActive(on);
+	g_settings.remastered_live = on;
+	/* Saved with the other settings, as the music source switch is. */
+	TieLaunchOptions_SetLiveRemastered(on);
+}
+
+void TieSettings_ToggleRemastered(void) {
+	if (!g_settings.available)
+		return;
+	if (!g_settings.has_tftc || !g_settings.has_tie98 || !TieRemasteredMode_Available()) {
+		TieRuntime_FlightNotice("Remastered is not available");
+		return;
+	}
+	if (!TieSettings_CanSwitchRemastered()) {
+		TieRuntime_FlightNotice("Remastered needs the TIE98 flight engine");
+		return;
+	}
+	TieSettings_ApplyRemastered(!g_settings.remastered_live);
+	TieRuntime_FlightNotice(g_settings.remastered_live ? "Remastered: on" : "Remastered: off");
 }
 
 static bool TieSettings_SettingsClose(void) {
@@ -722,6 +756,18 @@ static void TieSettings_GamePage(AeronUiContext* ui) {
 	launch_changed |= (path_result & AERON_UI_INPUT_TEXT_CHANGED) != 0;
 	if (g_settings.tftc_warning[0])
 		AeronUi_Error(ui, g_settings.tftc_warning);
+	if (g_settings.has_tftc && g_settings.has_tie98) {
+		int remastered = launch.remastered;
+		if (AeronUi_Toggle(ui, "Remastered", &remastered)) {
+			if (TieSettings_CanSwitchRemastered())
+				TieSettings_ApplyRemastered(remastered != 0);
+			launch.remastered = remastered != 0;
+			launch_changed = true;
+		}
+		AeronUi_Help(ui, "Uses TFTC-C assets where Remastered has them and TIE98 everywhere else. "
+						 "Forces the TIE98 flight engine. Ctrl+Alt+V switches it while playing with the "
+						 "TIE98 engine; otherwise it takes effect after a restart.");
+	}
 	AeronUi_Spacer(ui, 8.0f);
 	AeronUi_Header(ui, "Version Selection");
 	int frontend = launch.frontend_version;
@@ -737,7 +783,10 @@ static void TieSettings_GamePage(AeronUiContext* ui) {
 			flight_changed = true;
 		}
 	}
-	if (AeronUi_Selector(ui, "Flight Engine", &flight_version, versions, 2)) {
+	if (g_settings.remastered_live) {
+		/* Remastered runs on the TIE98 flight engine; the saved choice is kept. */
+		AeronUi_Label(ui, "Flight Engine: TIE98 (Remastered)");
+	} else if (AeronUi_Selector(ui, "Flight Engine", &flight_version, versions, 2)) {
 		const TieVersionSelection selected = (TieVersionSelection)flight_version;
 		const bool installed =
 			selected == TIE_VERSION_SELECTION_TIE98 ? g_settings.has_tie98 : g_settings.has_tie95;
@@ -750,7 +799,7 @@ static void TieSettings_GamePage(AeronUiContext* ui) {
 												: "The TIE95 installation was not available at startup.");
 		}
 	}
-	if (launch.flight_version != TIE_VERSION_SELECTION_TIE95) {
+	if (launch.flight_version != TIE_VERSION_SELECTION_TIE95 || g_settings.remastered_live) {
 		if (AeronUi_Selector(ui, "Classic Look", &renderer, renderers, 2)) {
 			flight.tie98_original_renderer = (Tie98OriginalRenderer)renderer;
 			flight_changed = true;

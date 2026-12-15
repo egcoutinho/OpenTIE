@@ -973,6 +973,9 @@ typedef struct TieSnapshot {
 	 * by the HD overlay to resolve <remaster_dir>/flight/skyboxes/
 	 * battle<N>.ktx2 (or any other per-battle asset selector). */
 	uint8_t battle_id;
+	/* Mission file name in lower case, without folder and extension (for
+	 * example "b1m3fm"). Remastered mode keys its per-mission sky on it. */
+	char mission_name[16];
 } TieSnapshot;
 
 #ifdef __cplusplus

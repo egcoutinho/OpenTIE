@@ -5,6 +5,14 @@ paths:
     tie95: ""
     tie98: ""
     tftc: ""
+  # Folder with assets converted from TFTC-C for the Remastered mode.
+  tfremastered_cache: ""
+
+remastered:
+  # Remastered game mode. Needs the TFTC-C and TIE98 installations.
+  enabled: false
+  # Debug: draw the TFTC 3D cockpit (cockpit instruments are not wired yet).
+  cockpit_3d: false
 
 audio:
   midi_backend: fm4_opl3
