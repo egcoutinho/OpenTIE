@@ -220,6 +220,46 @@ RUN cmake -S /src/aeron -B /build/aeron-host -G Ninja \
     && cmake --build /build/aeron-host --parallel \
     && cmake --install /build/aeron-host
 
+# The Remastered importer's BC6H encoder is compiled by ISPC. ISPC's Linux release
+# only writes Linux objects, so the Windows release runs under Wine.
+FROM build-base AS ispc
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        wine \
+        wine64 \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG ISPC_VERSION=1.30.0
+ARG ISPC_WINDOWS_SHA256=e126a78fd15f12475bac6204f2536b3986e07973127e4f8e7336c3d304c4a69f
+
+ADD --checksum=sha256:${ISPC_WINDOWS_SHA256} \
+    https://github.com/ispc/ispc/releases/download/v${ISPC_VERSION}/ispc-v${ISPC_VERSION}-windows.zip \
+    /tmp/ispc.zip
+
+ENV WINEDEBUG=-all
+
+# Wine reads the build's absolute paths as paths on its Z: drive, which is
+# the root of the file system. The first run creates the Wine prefix.
+RUN mkdir -p /tmp/ispc /opt/ispc \
+    && unzip -q /tmp/ispc.zip -d /tmp/ispc \
+    && cp -a /tmp/ispc/*/. /opt/ispc/ \
+    && rm -rf /tmp/ispc /tmp/ispc.zip \
+    && printf '#!/bin/sh\nexec wine /opt/ispc/bin/ispc.exe "$@"\n' > /usr/local/bin/ispc \
+    && chmod +x /usr/local/bin/ispc \
+    && ispc --version
+
+# The ISPC texture compressor kernel takes minutes to compile, and it only
+# changes with the two files copied here and the ISPC version. It has a stage
+# of its own, so the build cache keeps it while the rest of the source
+# changes.
+FROM ispc AS ispc-kernel
+
+COPY aeron/tools/imgbake/ispc_kernel.cmake /src/aeron/tools/imgbake/ispc_kernel.cmake
+COPY aeron/third_party/ispc_texcomp/kernel.ispc /src/aeron/third_party/ispc_texcomp/kernel.ispc
+
+RUN cmake -DISPC=/usr/local/bin/ispc -DSYSTEM=Windows -DPROCESSOR=x86_64 -DEXTENSION=.obj \
+        -DOUT=/opt/ispc-kernel -P /src/aeron/tools/imgbake/ispc_kernel.cmake
+
 FROM build-base AS tie-build
 
 ARG TIE_BUILD_TYPE=Release
@@ -238,6 +278,7 @@ COPY --from=midi-windows /opt/vcpkg/installed/x64-mingw-dynamic/share/fluidsynth
 COPY --from=midi-windows /opt/vcpkg/installed/x64-mingw-dynamic/share/speexdsp/copyright \
     /opt/tie-licenses/SpeexDSP-BSD-3-Clause.txt
 COPY --from=winpix-windows /opt/winpix /opt/winpix
+COPY --from=ispc-kernel /opt/ispc-kernel /opt/ispc-kernel
 COPY --from=winpix-windows /deps/winpix/license.txt /opt/tie-licenses/WinPixEventRuntime.txt
 COPY --from=winpix-windows /deps/winpix/ThirdPartyNotices.txt /opt/tie-licenses/WinPixEventRuntime-ThirdPartyNotices.txt
 COPY cmake/toolchains/mingw-w64-x86_64.cmake /opt/tie-toolchain.cmake
@@ -248,6 +289,7 @@ COPY cmake /src/cmake
 COPY resources /src/resources
 COPY shaders /src/shaders
 COPY src /src/src
+COPY tools /src/tools
 
 ENV LD_LIBRARY_PATH=/opt/tie-host/lib
 
@@ -265,7 +307,8 @@ RUN case "${TIE_BUILD_TYPE}" in \
         -DENABLE_ASAN=OFF \
         -DENABLE_FLUIDSYNTH=ON \
         -DENABLE_NUKED_SC55=ON \
-        -DTIE_BUILD_TOOLS=OFF \
+        -DAERON_ISPC_KERNEL_DIR=/opt/ispc-kernel \
+        -DTIE_BUILD_TOOLS=ON \
         -DTIE_ENABLE_DEBUG_UI="${tie_debug_ui}" \
         -DTIE_VERSION="${TIE_VERSION}" \
     && cmake --build /build/tie --target tie --parallel

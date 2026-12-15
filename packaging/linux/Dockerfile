@@ -209,6 +209,32 @@ RUN git clone https://github.com/libsdl-org/SDL_shadercross.git /deps/SDL_shader
         /deps/SDL_shadercross/external/DirectXShaderCompiler-binaries/linux/lib/libdxil.so \
         /opt/tie-tools/lib/
 
+# The Remastered importer's BC6H encoder is compiled by ISPC.
+FROM build-base AS ispc
+
+ARG ISPC_VERSION=1.30.0
+ARG ISPC_LINUX_X64_SHA256=63e7d61037849fa1ed644f0398d21740ee9f880b9bf81f017c65eebe1d42c02b
+
+ADD --checksum=sha256:${ISPC_LINUX_X64_SHA256} \
+    https://github.com/ispc/ispc/releases/download/v${ISPC_VERSION}/ispc-v${ISPC_VERSION}-linux.tar.gz \
+    /tmp/ispc.tar.gz
+
+RUN mkdir -p /opt/ispc \
+    && tar -xzf /tmp/ispc.tar.gz -C /opt/ispc --strip-components=1 \
+    && /opt/ispc/bin/ispc --version
+
+# The ISPC texture compressor kernel takes minutes to compile, and it only
+# changes with the two files copied here and the ISPC version. It has a stage
+# of its own, so the build cache keeps it while the rest of the source
+# changes.
+FROM ispc AS ispc-kernel
+
+COPY aeron/tools/imgbake/ispc_kernel.cmake /src/aeron/tools/imgbake/ispc_kernel.cmake
+COPY aeron/third_party/ispc_texcomp/kernel.ispc /src/aeron/third_party/ispc_texcomp/kernel.ispc
+
+RUN cmake -DISPC=/opt/ispc/bin/ispc -DSYSTEM=Linux -DPROCESSOR=x86_64 -DEXTENSION=.o \
+        -DOUT=/opt/ispc-kernel -P /src/aeron/tools/imgbake/ispc_kernel.cmake
+
 FROM build-base AS tie-build
 
 ARG TIE_BUILD_TYPE=Release
@@ -225,6 +251,7 @@ COPY --from=ffmpeg-build /deps/FFmpeg/COPYING.LGPLv2.1 /opt/tie-licenses/FFmpeg-
 COPY --from=fluidsynth-build /deps/fluidsynth/LICENSE /opt/tie-licenses/FluidSynth-LGPL-2.1.txt
 COPY --from=speexdsp-build /deps/speexdsp/COPYING /opt/tie-licenses/SpeexDSP-BSD-3-Clause.txt
 COPY --from=shader-tools /opt/tie-tools /opt/tie-tools
+COPY --from=ispc-kernel /opt/ispc-kernel /opt/ispc-kernel
 COPY CMakeLists.txt /src/CMakeLists.txt
 COPY README.md /src/README.md
 COPY aeron /src/aeron
@@ -232,6 +259,7 @@ COPY cmake /src/cmake
 COPY resources /src/resources
 COPY shaders /src/shaders
 COPY src /src/src
+COPY tools /src/tools
 
 ENV LD_LIBRARY_PATH=/opt/tie-tools/lib:/opt/tie-linux/lib
 ENV PKG_CONFIG_PATH=/opt/tie-linux/lib/pkgconfig
@@ -249,7 +277,8 @@ RUN case "${TIE_BUILD_TYPE}" in \
         -DENABLE_ASAN=OFF \
         -DENABLE_FLUIDSYNTH=ON \
         -DENABLE_NUKED_SC55=ON \
-        -DTIE_BUILD_TOOLS=OFF \
+        -DAERON_ISPC_KERNEL_DIR=/opt/ispc-kernel \
+        -DTIE_BUILD_TOOLS=ON \
         -DTIE_ENABLE_DEBUG_UI="${tie_debug_ui}" \
         -DTIE_VERSION="${TIE_VERSION}" \
     && cmake --build /build/tie --target tie --parallel

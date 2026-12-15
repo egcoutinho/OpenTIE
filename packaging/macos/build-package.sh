@@ -48,6 +48,7 @@ dmg="${artifact_dir}/opentie-${application_version}-macos-${architecture}-${buil
 dmg_volume_name="OpenTIE"
 dmg_extras="${script_dir}/dmg"
 dsym_bundle=""
+ispc_kernel_dir=""
 
 jobs=""
 
@@ -249,6 +250,29 @@ build_shadercross() {
     cmake --install "${build_root}/shadercross"
 }
 
+# The ISPC texture compressor kernel takes minutes to compile, and it only
+# changes with kernel.ispc, ispc_kernel.cmake and the ISPC version. It is
+# compiled into a folder named after them, which CI keeps between runs, and
+# the folders of other versions are deleted.
+build_ispc_kernel() {
+    local key
+    key="$({ cat "${repo_root}/aeron/third_party/ispc_texcomp/kernel.ispc" \
+        "${repo_root}/aeron/tools/imgbake/ispc_kernel.cmake"; ispc --version; } |
+        shasum -a 256 | cut -c1-16)"
+    ispc_kernel_dir="${work_root}/ispc-kernel/${key}"
+    if [[ ! -d "${ispc_kernel_dir}" ]]; then
+        cmake -E remove_directory "${ispc_kernel_dir}.partial"
+        cmake "-DISPC=$(command -v ispc)" -DSYSTEM=Darwin "-DPROCESSOR=${architecture}" \
+            -DEXTENSION=.o "-DOUT=${ispc_kernel_dir}.partial" \
+            -P "${repo_root}/aeron/tools/imgbake/ispc_kernel.cmake"
+        mv "${ispc_kernel_dir}.partial" "${ispc_kernel_dir}"
+    fi
+    find "${work_root}/ispc-kernel" -mindepth 1 -maxdepth 1 ! -name "${key}" -exec rm -rf {} +
+}
+
+# OpenTIE, with the Remastered importer. The importer is built from the tool
+# libraries, so the tools are on, and their BC6H encoder needs the ISPC
+# kernel.
 build_application() {
     export PKG_CONFIG_PATH="${dependency_prefix}/lib/pkgconfig"
 
@@ -264,7 +288,8 @@ build_application() {
         -DENABLE_ASAN=OFF \
         -DENABLE_FLUIDSYNTH=ON \
         -DENABLE_NUKED_SC55=ON \
-        -DTIE_BUILD_TOOLS=OFF \
+        "-DAERON_ISPC_KERNEL_DIR=${ispc_kernel_dir}" \
+        -DTIE_BUILD_TOOLS=ON \
         "-DTIE_ENABLE_DEBUG_UI=${debug_ui}" \
         "-DTIE_MACOS_BUILD_VERSION=${build_version}" \
         "-DTIE_MACOS_BUNDLE_IDENTIFIER=${bundle_identifier}" \
@@ -311,7 +336,7 @@ stage_licenses() {
 main() {
     local host_architecture
 
-    for command in clang cmake codesign ditto file git hdiutil make ninja \
+    for command in clang cmake codesign ditto file git hdiutil ispc make ninja \
             pkg-config sysctl xcrun; do
         require_command "${command}"
     done
@@ -334,6 +359,7 @@ main() {
 
     build_dependencies
     build_shadercross
+    build_ispc_kernel
     build_application
     stage_licenses
 

@@ -16,6 +16,7 @@ contains only the FFmpeg decoder and demuxer needed by OpenTIE.
 - pkg-config
 - Git and Make
 - Autoconf, Automake, Libtool, and GLib
+- ISPC 1.30 or later, which compiles the BC6H encoder of the Remastered importer
 
 The non-Apple build tools can be installed with Homebrew:
 
