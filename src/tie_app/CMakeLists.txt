@@ -171,6 +171,7 @@ if(WIN32)
     configure_file("${CMAKE_SOURCE_DIR}/cmake/windows/tie.rc.in"
                    "${CMAKE_CURRENT_BINARY_DIR}/tie.rc" @ONLY)
     target_sources(tie PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/tie.rc")
+    aeron_enable_utf8_manifest(tie)
 endif()
 
 # The Remastered importer: converts a TFTC-C installation into OpenTIE's own
