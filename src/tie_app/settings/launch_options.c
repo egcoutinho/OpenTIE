@@ -16,6 +16,7 @@ static bool TieLaunchOptions_LaunchOptionsValid(const TieAppLaunchOptions* optio
 	return options && memchr(options->tie95_data, '\0', sizeof options->tie95_data) &&
 		   memchr(options->tie98_data, '\0', sizeof options->tie98_data) &&
 		   memchr(options->tftc_data, '\0', sizeof options->tftc_data) &&
+		   memchr(options->remastered_folder, '\0', sizeof options->remastered_folder) &&
 		   memchr(options->fluidsynth_soundfont_file, '\0', sizeof options->fluidsynth_soundfont_file) &&
 		   memchr(options->sc55_rom_directory, '\0', sizeof options->sc55_rom_directory) &&
 		   (options->frontend_version == TIE_VERSION_SELECTION_TIE95 ||
@@ -41,6 +42,7 @@ static bool TieLaunchOptions_LaunchOptionsEqual(const TieAppLaunchOptions* left,
 	return strcmp(left->tie95_data, right->tie95_data) == 0 &&
 		   strcmp(left->tie98_data, right->tie98_data) == 0 &&
 		   strcmp(left->tftc_data, right->tftc_data) == 0 &&
+		   strcmp(left->remastered_folder, right->remastered_folder) == 0 &&
 		   strcmp(left->fluidsynth_soundfont_file, right->fluidsynth_soundfont_file) == 0 &&
 		   strcmp(left->sc55_rom_directory, right->sc55_rom_directory) == 0 &&
 		   left->frontend_version == right->frontend_version &&

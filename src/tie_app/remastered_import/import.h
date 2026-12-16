@@ -49,10 +49,17 @@ typedef struct TieRemasterImportProgress {
 	char message[512];   /* why it failed, or a summary when it worked */
 } TieRemasterImportProgress;
 
+/* Free space the destination's drive needs: the import is about 0.6 GB, and
+ * the rest is room for the files made on the way. */
+#define TIE_REMASTER_IMPORT_MIN_FREE_GB 1
+
 typedef struct TieRemasterImportOptions {
 	char source[TIE_REMASTER_PATH_MAX];      /* the TFTC-C folder */
 	char destination[TIE_REMASTER_PATH_MAX]; /* the TFRemastered folder */
-	int jobs;                                /* threads for the sky conversion; 0 = the baker's default */
+	/* The original installations, when known: the destination can't be, or contain, one. */
+	char tie95[TIE_REMASTER_PATH_MAX];
+	char tie98[TIE_REMASTER_PATH_MAX];
+	int jobs; /* threads for the sky conversion; 0 = the baker's default */
 } TieRemasterImportOptions;
 
 /* Whether `source` is a TFTC-C folder the import can read. */

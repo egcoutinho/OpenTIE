@@ -6,6 +6,7 @@
 #include "xwau_cube_faces.h"
 #include "xwau_skyboxes.h"
 
+#include <aeron/paths.h>
 #include <aeron/sync.h>
 
 #include <SDL3/SDL_filesystem.h>
@@ -102,6 +103,21 @@ bool TieRemasterImport_Check(const TieRemasterImportOptions* options, char* mess
 	}
 	if (IsInside(dest, options->source) || IsInside(options->source, dest)) {
 		snprintf(message, cap, "The destination and the TFTC-C folder cannot contain each other.");
+		return false;
+	}
+	const char* const installations[] = { options->tie95, options->tie98 };
+	for (size_t i = 0; i < sizeof installations / sizeof installations[0]; ++i) {
+		if (installations[i][0] && (IsInside(dest, installations[i]) || IsInside(installations[i], dest))) {
+			snprintf(message, cap, "Choose a folder outside the original installations.");
+			return false;
+		}
+	}
+	/* The free space is an estimate, so only a clear shortage stops the import. */
+	uint64_t free_bytes = 0;
+	if (Aeron_FreeDiskSpace(dest, &free_bytes) &&
+		free_bytes < ((uint64_t)TIE_REMASTER_IMPORT_MIN_FREE_GB << 30)) {
+		snprintf(message, cap, "Needs about %d GB free; %llu MB available on this drive.",
+				 TIE_REMASTER_IMPORT_MIN_FREE_GB, (unsigned long long)(free_bytes >> 20));
 		return false;
 	}
 	char note[128];

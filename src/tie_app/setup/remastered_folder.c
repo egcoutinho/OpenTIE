@@ -182,3 +182,17 @@ bool TieRemasterFolder_ApplyStaged(const char* folder) {
 		RemoveTree(old);
 	return true;
 }
+
+bool TieRemasterFolder_HasStaged(const char* folder) {
+	char staging[TIE_REMASTER_PATH_MAX];
+	return folder && folder[0] && !EndsWithSeparator(folder) &&
+		   snprintf(staging, sizeof staging, "%s.staging", folder) < (int)sizeof staging && IsDir(staging);
+}
+
+void TieRemasterFolder_TrimSeparators(char* path) {
+	if (!path)
+		return;
+	size_t n = strlen(path);
+	while (n > 1 && (path[n - 1] == '/' || path[n - 1] == '\\') && !(n == 3 && path[1] == ':'))
+		path[--n] = '\0';
+}

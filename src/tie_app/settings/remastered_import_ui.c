@@ -1,0 +1,302 @@
+#include "tie_app/settings/remastered_import_ui.h"
+
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "aeron/log.h"
+#include "aeron/sync.h"
+#include "aeron/time.h"
+
+#include "tie_app/remastered_import/import.h"
+#include "tie_app/settings/launch_options.h"
+
+/* Where the time goes in an import, for the progress bar: the music is a
+ * copy, the skyboxes are converted one by one. */
+#define IMPORT_MUSIC_SHARE 0.10f
+#define IMPORT_FINISH_SHARE 0.02f
+
+typedef enum ImportView {
+	VIEW_IDLE,
+	VIEW_RUNNING,
+	VIEW_DONE,
+} ImportView;
+
+static struct {
+	ImportView view;
+	int modal_open;   /* the window of a finished import */
+	int confirm_stop; /* asking whether to stop */
+	int stopping;     /* stop asked for, waiting for the thread */
+	bool staged;      /* this import goes next to one that exists */
+	AeronThread* thread;
+	TieRemasterImportOptions options;
+	TieRemasterImportProgress progress;
+	uint64_t started_us;
+	uint64_t duration_us;
+	TieRemasterImportResult result;
+	char summary[512];
+	char start_error[600];
+	unsigned generation;
+	/* What the button last checked, so the folders aren't read every frame. */
+	bool check_valid;
+	bool check_ok;
+	TieRemasterImportOptions checked;
+	char check_message[300];
+} g_import;
+
+/* ---- Small helpers ------------------------------------------------------ */
+
+static void BuildOptions(TieRemasterImportOptions* out, const TieAppLaunchOptions* launch,
+						 const char* destination) {
+	memset(out, 0, sizeof *out);
+	snprintf(out->source, sizeof out->source, "%s", launch->tftc_data);
+	snprintf(out->destination, sizeof out->destination, "%s", destination ? destination : "");
+	TieRemasterFolder_TrimSeparators(out->destination);
+	snprintf(out->tie95, sizeof out->tie95, "%s", launch->tie95_data);
+	snprintf(out->tie98, sizeof out->tie98, "%s", launch->tie98_data);
+}
+
+static bool SameOptions(const TieRemasterImportOptions* a, const TieRemasterImportOptions* b) {
+	return strcmp(a->source, b->source) == 0 && strcmp(a->destination, b->destination) == 0 &&
+		   strcmp(a->tie95, b->tie95) == 0 && strcmp(a->tie98, b->tie98) == 0;
+}
+
+/* Keeps two threads free for the game: the sky conversion would otherwise
+ * use them all and the music and the frame rate would stutter. */
+static int ImportJobs(void) {
+	const int cpus = Aeron_CpuThreadCount();
+	return cpus > 3 ? cpus - 2 : 1;
+}
+
+static void FormatDuration(double seconds, char* out, size_t capacity) {
+	const unsigned total = seconds > 0.0 ? (unsigned)seconds : 0u;
+	snprintf(out, capacity, "%u:%02u", total / 60u, total % 60u);
+}
+
+static void FormatRemaining(double seconds, char* out, size_t capacity) {
+	if (seconds < 90.0) {
+		int rounded = (int)(seconds / 5.0 + 0.5) * 5;
+		if (rounded < 5)
+			rounded = 5;
+		snprintf(out, capacity, "about %d s", rounded);
+	} else {
+		snprintf(out, capacity, "about %d min", (int)(seconds / 60.0 + 0.5));
+	}
+}
+
+/* How much of the whole import is done, 0 to 1. */
+static float Progress(void) {
+	static const float start[TIE_REMASTER_PHASE_COUNT] = { 0.0f, 0.0f, IMPORT_MUSIC_SHARE,
+														   1.0f - IMPORT_FINISH_SHARE };
+	static const float span[TIE_REMASTER_PHASE_COUNT] = { 0.0f, IMPORT_MUSIC_SHARE,
+														  1.0f - IMPORT_MUSIC_SHARE - IMPORT_FINISH_SHARE,
+														  IMPORT_FINISH_SHARE };
+	const int phase = Aeron_AtomicLoad(&g_import.progress.phase);
+	const int done = Aeron_AtomicLoad(&g_import.progress.done);
+	const int total = Aeron_AtomicLoad(&g_import.progress.total);
+	if (phase < 0 || phase >= TIE_REMASTER_PHASE_COUNT)
+		return 0.0f;
+	float inside = total > 0 ? (float)done / (float)total : 0.0f;
+	if (inside > 1.0f)
+		inside = 1.0f;
+	return start[phase] + span[phase] * inside;
+}
+
+/* ---- The thread ------------------------------------------------------------- */
+
+static int ImportThread(void* user) {
+	(void)user;
+	TieRemasterImport_Run(&g_import.options, &g_import.progress);
+	return 0;
+}
+
+/* Takes the result of an import that has ended. */
+static void Poll(void) {
+	if (g_import.view != VIEW_RUNNING || !Aeron_AtomicLoad(&g_import.progress.finished))
+		return;
+	Aeron_ThreadJoin(g_import.thread);
+	g_import.thread = NULL;
+	g_import.result = (TieRemasterImportResult)Aeron_AtomicLoad(&g_import.progress.result);
+	snprintf(g_import.summary, sizeof g_import.summary, "%s", g_import.progress.message);
+	g_import.duration_us = Aeron_NowUs() - g_import.started_us;
+	g_import.view = VIEW_DONE;
+	g_import.modal_open = 1;
+	g_import.confirm_stop = 0;
+	g_import.stopping = 0;
+	g_import.check_valid = false;
+	++g_import.generation;
+	Aeron_LogInfo("tie.remastered", "Import %s: %s",
+				  g_import.result == TIE_REMASTER_IMPORT_OK		  ? "finished"
+				  : g_import.result == TIE_REMASTER_IMPORT_CANCELLED ? "cancelled"
+																	  : "failed",
+				  g_import.summary);
+}
+
+static void Start(TieAppLaunchOptions* launch, const char* destination, TieRemasteredImportPersistFn persist) {
+	char error[512] = "";
+	g_import.start_error[0] = '\0';
+	/* The folder is saved now, so a crash can't lose where the import went. A
+	 * separator at the end is dropped: "<folder>.staging" must sit beside it. */
+	snprintf(launch->remastered_folder, sizeof launch->remastered_folder, "%s", destination);
+	TieRemasterFolder_TrimSeparators(launch->remastered_folder);
+	if (!TieLaunchOptions_Set(launch) || !persist(error, sizeof error)) {
+		snprintf(g_import.start_error, sizeof g_import.start_error, "Could not save the settings: %s",
+				 error[0] ? error : "invalid settings.");
+		return;
+	}
+	BuildOptions(&g_import.options, launch, destination);
+	g_import.options.jobs = ImportJobs();
+	const TieRemasterStatus status = TieRemasterFolder_Status(g_import.options.destination, NULL, 0);
+	g_import.staged = status == TIE_REMASTER_STATUS_READY || status == TIE_REMASTER_STATUS_OLD_FORMAT;
+	TieRemasterImport_ProgressInit(&g_import.progress);
+	g_import.thread = Aeron_ThreadCreate("remastered-import", ImportThread, NULL);
+	if (!g_import.thread) {
+		snprintf(g_import.start_error, sizeof g_import.start_error, "Could not start the import.");
+		return;
+	}
+	g_import.view = VIEW_RUNNING;
+	g_import.confirm_stop = 0;
+	g_import.stopping = 0;
+	g_import.started_us = Aeron_NowUs();
+	Aeron_LogInfo("tie.remastered", "Importing from %s into %s", g_import.options.source,
+				  g_import.options.destination);
+}
+
+/* ---- The button --------------------------------------------------------- */
+
+void TieRemasteredImportUi_Draw(AeronUiContext* ui, TieAppLaunchOptions* launch, const char* destination,
+								TieRemasterStatus status, TieRemasteredImportPersistFn persist) {
+	Poll();
+	TieRemasterImportOptions wanted;
+	BuildOptions(&wanted, launch, destination);
+	if (!g_import.check_valid || !SameOptions(&wanted, &g_import.checked)) {
+		g_import.checked = wanted;
+		g_import.check_ok = TieRemasterImport_Check(&wanted, g_import.check_message, sizeof g_import.check_message);
+		g_import.check_valid = true;
+		g_import.start_error[0] = '\0';
+	}
+	if (g_import.start_error[0])
+		AeronUi_Error(ui, g_import.start_error);
+	if (g_import.check_message[0]) {
+		if (g_import.check_ok)
+			AeronUi_Help(ui, g_import.check_message);
+		else
+			AeronUi_Error(ui, g_import.check_message);
+	}
+	const bool again = status == TIE_REMASTER_STATUS_READY || status == TIE_REMASTER_STATUS_OLD_FORMAT;
+	if (AeronUi_ButtonEnabled(ui, again ? "Import Again" : "Import for Remastered",
+							  g_import.check_ok && g_import.view == VIEW_IDLE))
+		Start(launch, destination, persist);
+}
+
+/* ---- The window --------------------------------------------------------------- */
+
+static void DrawRunning(AeronUiContext* ui) {
+	const int phase = Aeron_AtomicLoad(&g_import.progress.phase);
+	const int done = Aeron_AtomicLoad(&g_import.progress.done);
+	const int total = Aeron_AtomicLoad(&g_import.progress.total);
+	const char* name = TieRemasterImport_PhaseName((TieRemasterImportPhase)phase);
+	char line[200], elapsed[32], remaining[32];
+	if (total > 0)
+		snprintf(line, sizeof line, "%s - %d of %d", name, done, total);
+	else
+		snprintf(line, sizeof line, "%s", name);
+	AeronUi_Label(ui, line);
+
+	const float progress = Progress();
+	AeronUi_PercentageMeter(ui, "Import progress", progress);
+	const double seconds = (double)(Aeron_NowUs() - g_import.started_us) / 1000000.0;
+	FormatDuration(seconds, elapsed, sizeof elapsed);
+	if (progress >= 0.10f)
+		FormatRemaining(seconds * (1.0 - progress) / progress, remaining, sizeof remaining);
+	else
+		snprintf(remaining, sizeof remaining, "estimating...");
+	snprintf(line, sizeof line, "Elapsed: %s     Time left: %s", elapsed, remaining);
+	AeronUi_Help(ui, line);
+	AeronUi_Spacer(ui, 8.0f);
+
+	if (g_import.stopping) {
+		AeronUi_Help(ui, "Stopping...");
+	} else if (g_import.confirm_stop) {
+		AeronUi_Error(ui, g_import.staged ? "Stop the import? The new import is discarded and the current one is kept."
+										  : "Stop the import? The folder keeps the files written so far.");
+		AeronUi_BeginColumns(ui, 2, NULL);
+		if (AeronUi_Button(ui, "Keep Importing"))
+			g_import.confirm_stop = 0;
+		AeronUi_NextColumn(ui);
+		if (AeronUi_Button(ui, "Stop Import")) {
+			Aeron_AtomicStore(&g_import.progress.cancel, 1);
+			g_import.stopping = 1;
+			g_import.confirm_stop = 0;
+		}
+		AeronUi_EndColumns(ui);
+	} else if (AeronUi_Button(ui, "Cancel Import")) {
+		g_import.confirm_stop = 1;
+	}
+}
+
+static void DrawDone(AeronUiContext* ui) {
+	char took[32], line[96];
+	if (g_import.result == TIE_REMASTER_IMPORT_OK) {
+		AeronUi_Header(ui, "Import finished");
+		AeronUi_Help(ui, g_import.summary);
+	} else {
+		AeronUi_Header(ui, g_import.result == TIE_REMASTER_IMPORT_CANCELLED ? "Import stopped" : "Import failed");
+		if (g_import.result == TIE_REMASTER_IMPORT_FAILED)
+			AeronUi_Error(ui, g_import.summary);
+		else
+			AeronUi_Help(ui, g_import.summary);
+		if (!g_import.staged)
+			AeronUi_Help(ui, "The folder keeps the files written so far. Importing again finishes it.");
+	}
+	FormatDuration((double)g_import.duration_us / 1000000.0, took, sizeof took);
+	snprintf(line, sizeof line, "Time taken: %s", took);
+	AeronUi_Help(ui, line);
+	AeronUi_Spacer(ui, 8.0f);
+	if (AeronUi_Button(ui, "OK##import-done"))
+		g_import.modal_open = 0;
+}
+
+void TieRemasteredImportUi_DrawModal(AeronUiContext* ui) {
+	Poll();
+	if (g_import.view == VIEW_IDLE)
+		return;
+	const AeronUiWindowDesc window = { .width_ref = 900.0f, .centered = 1 };
+	if (g_import.view == VIEW_DONE) {
+		if (!AeronUi_BeginModal(ui, "IMPORT FOR REMASTERED - DONE", &g_import.modal_open, &window)) {
+			if (!g_import.modal_open)
+				g_import.view = VIEW_IDLE;
+			return;
+		}
+		DrawDone(ui);
+		AeronUi_EndModal(ui);
+		return;
+	}
+	/* A running import can't be closed: Esc or the back button asks whether
+	 * to stop, and asks again to go back. */
+	int open = 1;
+	if (!AeronUi_BeginModal(ui, "IMPORTING FOR REMASTERED", &open, &window)) {
+		if (!open && !g_import.stopping)
+			g_import.confirm_stop = !g_import.confirm_stop;
+		return;
+	}
+	DrawRunning(ui);
+	AeronUi_EndModal(ui);
+}
+
+bool TieRemasteredImportUi_Busy(void) {
+	Poll();
+	return g_import.view != VIEW_IDLE;
+}
+
+unsigned TieRemasteredImportUi_Generation(void) { return g_import.generation; }
+
+void TieRemasteredImportUi_Refresh(void) { g_import.check_valid = false; }
+
+void TieRemasteredImportUi_Shutdown(void) {
+	if (g_import.thread) {
+		Aeron_AtomicStore(&g_import.progress.cancel, 1);
+		Aeron_ThreadJoin(g_import.thread);
+	}
+	memset(&g_import, 0, sizeof g_import);
+}

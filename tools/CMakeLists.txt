@@ -74,11 +74,3 @@ target_include_directories(skybox_pack PRIVATE
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/aeron/third_party/stb)
 target_link_libraries(skybox_pack PRIVATE imgbake imgbake_bc6h tie_libm)
-
-# Development command line of the Remastered importer.
-if(TIE_BUILD_IMPORTER)
-    add_executable(remastered_import remastered_import/main.c)
-    target_link_libraries(remastered_import PRIVATE tie_remastered_import)
-    set_target_properties(remastered_import PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
-    tie_enable_warnings(remastered_import)
-endif()

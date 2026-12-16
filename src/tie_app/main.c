@@ -10,14 +10,13 @@ static int TieMain_Usage(const char* message, const char* argument) {
 		fprintf(stderr, "[tie-aeron] "), fprintf(stderr, message, argument), fputc('\n', stderr);
 	else if (message)
 		fprintf(stderr, "[tie-aeron] %s\n", message);
-	fprintf(stderr, "Usage: tie [--tie95-data <dir>] [--tie98-data <dir>] [--tftc-data <dir>] [--resource-root <dir>]\n");
+	fprintf(stderr, "Usage: tie [--tie95-data <dir>] [--tie98-data <dir>] [--resource-root <dir>]\n");
 	return 2;
 }
 
 static int TieMain_ParseOptions(int argc, char* argv[], TieLaunchOptions* out) {
-	static const char* const names[] = { "--tie95-data", "--tie98-data", "--tftc-data", "--resource-root" };
-	const char** destinations[] = { &out->tie95_data, &out->tie98_data, &out->tftc_data,
-									&out->resource_root };
+	static const char* const names[] = { "--tie95-data", "--tie98-data", "--resource-root" };
+	const char** destinations[] = { &out->tie95_data, &out->tie98_data, &out->resource_root };
 	memset(out, 0, sizeof *out);
 	for (int index = 1; index < argc; ++index) {
 		const char* argument = argv[index];

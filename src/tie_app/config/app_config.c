@@ -810,6 +810,7 @@ void TieAppConfig_GetLaunchOptions(const TieAppConfig* config, TieAppLaunchOptio
 	snprintf(out->tie95_data, sizeof out->tie95_data, "%s", config->tie95_data);
 	snprintf(out->tie98_data, sizeof out->tie98_data, "%s", config->tie98_data);
 	snprintf(out->tftc_data, sizeof out->tftc_data, "%s", config->tftc_data);
+	snprintf(out->remastered_folder, sizeof out->remastered_folder, "%s", config->remastered_folder);
 	snprintf(out->fluidsynth_soundfont_file, sizeof out->fluidsynth_soundfont_file, "%s",
 			 config->fluidsynth_soundfont_file);
 	snprintf(out->sc55_rom_directory, sizeof out->sc55_rom_directory, "%s", config->sc55_rom_directory);
@@ -892,6 +893,7 @@ bool TieAppConfig_SetLaunchOptions(TieAppConfigState* state, const TieAppLaunchO
 		strlen(options->tie95_data) >= TIE_GAME_DATA_PATH_MAX ||
 		strlen(options->tie98_data) >= TIE_GAME_DATA_PATH_MAX ||
 		strlen(options->tftc_data) >= TIE_GAME_DATA_PATH_MAX ||
+		strlen(options->remastered_folder) >= TIE_GAME_DATA_PATH_MAX ||
 		strlen(options->fluidsynth_soundfont_file) >= TIE_GAME_DATA_PATH_MAX ||
 		strlen(options->sc55_rom_directory) >= TIE_GAME_DATA_PATH_MAX ||
 		(options->model_source != TIE_FLIGHT_MODEL_SOURCE_ORIGINAL &&
@@ -910,6 +912,7 @@ bool TieAppConfig_SetLaunchOptions(TieAppConfigState* state, const TieAppLaunchO
 								   &aeron_error) ||
 		!AeronConfigFile_SetString(candidate, "paths.installations.tftc", options->tftc_data,
 								   &aeron_error) ||
+		!AeronConfigFile_SetString(candidate, "paths.remastered", options->remastered_folder, &aeron_error) ||
 		!AeronConfigFile_SetString(candidate, "audio.midi_backend", backend_name, &aeron_error) ||
 		!AeronConfigFile_SetString(candidate, "audio.fluidsynth.soundfont_file",
 								   options->fluidsynth_soundfont_file, &aeron_error) ||

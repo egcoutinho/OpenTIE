@@ -322,9 +322,15 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 		TieRemasterFolder_Default(installations.has_tie98 ? installations.tie98.root : NULL,
 								  installations.has_tie95 ? installations.tie95.root : NULL, remastered_folder,
 								  sizeof remastered_folder);
+	TieRemasterFolder_TrimSeparators(remastered_folder); /* a hand-edited "folder/" */
 	if (remastered_folder[0]) {
 		if (TieRemasterFolder_ApplyStaged(remastered_folder))
 			Aeron_LogInfo("tie.remastered", "Applied the new import in %s", remastered_folder);
+		else if (TieRemasterFolder_HasStaged(remastered_folder))
+			Aeron_LogWarn("tie.remastered",
+						  "A new import is waiting in %s.staging but could not replace %s. Close any program "
+						  "that uses the folder and start the game again.",
+						  remastered_folder, remastered_folder);
 		char detail[160];
 		const TieRemasterStatus folder_status = TieRemasterFolder_Status(remastered_folder, detail, sizeof detail);
 		if (folder_status == TIE_REMASTER_STATUS_READY) {

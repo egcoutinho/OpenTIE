@@ -43,4 +43,13 @@ TieRemasterStatus TieRemasterFolder_Status(const char* folder, char* detail, siz
  * with it. Returns true when it did. */
 bool TieRemasterFolder_ApplyStaged(const char* folder);
 
+/* Whether "<folder>.staging" exists. After ApplyStaged failed, it means that
+ * a complete import is waiting and could not be moved into place. */
+bool TieRemasterFolder_HasStaged(const char* folder);
+
+/* Removes the separators at the end of `path` ("D:\Games\TFRemastered\"),
+ * but keeps a root ("/" or "C:/"). The staging folder is "<folder>.staging",
+ * which is only beside the folder when the path doesn't end in a separator. */
+void TieRemasterFolder_TrimSeparators(char* path);
+
 #endif

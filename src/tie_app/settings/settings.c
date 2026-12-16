@@ -16,9 +16,11 @@
 #include "tie_app/settings/keyboard_page.h"
 #include "tie_app/settings/launch_options.h"
 #include "tie_app/settings/mouse_options.h"
+#include "tie_app/settings/remastered_import_ui.h"
 #include "tie_app/settings/video_options.h"
 #include "tie_app/setup/installation.h"
 #include "tie_app/setup/installation_ui.h"
+#include "tie_app/setup/remastered_folder.h"
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/remaster.h"
 #include "tie_runtime/audio/music_policy.h"
@@ -31,6 +33,7 @@ typedef enum TiePathPickerTarget {
 	TIE_PATH_PICKER_FLUIDSYNTH_SOUNDFONT,
 	TIE_PATH_PICKER_SC55_ROMS,
 	TIE_PATH_PICKER_TFTC,
+	TIE_PATH_PICKER_REMASTERED,
 } TiePathPickerTarget;
 
 typedef struct TieMidiBackendChoice {
@@ -56,6 +59,11 @@ static struct {
 	bool has_remastered; /* a usable TFRemastered folder was opened at startup */
 	bool widescreen_at_launch;
 	bool remastered_live; /* Remastered mode is on now (forces TIE98 flight) */
+	bool folder_status_valid; /* what the Remastered folder row last read */
+	unsigned folder_status_generation;
+	char folder_status_folder[TIE_REMASTER_PATH_MAX];
+	TieRemasterStatus folder_status;
+	char folder_status_detail[160];
 	bool open;
 	bool captures_controller;
 	bool captures_keyboard;
@@ -302,6 +310,7 @@ bool TieSettings_Init(TieUi* ui, TieAppConfigState* config, bool has_tie95, bool
 }
 
 void TieSettings_Shutdown(void) {
+	TieRemasteredImportUi_Shutdown();
 	if (g_settings.open) {
 		TieControllerSettings_CancelCapture(&g_settings.controller, g_settings.ui);
 		TieKeyboardSettings_CancelCapture(&g_settings.keyboard, g_settings.ui);
@@ -382,12 +391,20 @@ void TieSettings_ToggleRemastered(void) {
 	TieRuntime_FlightNotice(g_settings.remastered_live ? "Remastered: on" : "Remastered: off");
 }
 
+/* Applies the pending changes and writes the config file. */
+static bool TieSettings_SaveNow(char* error, size_t capacity) {
+	return TieSettings_Flush(error, capacity) &&
+		   TieAppConfig_Save(Aeron_GetVfs(), g_settings.config, error, capacity);
+}
+
 static bool TieSettings_SettingsClose(void) {
 	if (!g_settings.open)
 		return true;
+	/* The window of an import stays until the import is over and read. */
+	if (TieRemasteredImportUi_Busy())
+		return false;
 	char error[512];
-	if (!TieSettings_Flush(error, sizeof error) ||
-		!TieAppConfig_Save(Aeron_GetVfs(), g_settings.config, error, sizeof error)) {
+	if (!TieSettings_SaveNow(error, sizeof error)) {
 		TieSettings_SettingsReportError(error);
 		return false;
 	}
@@ -409,6 +426,8 @@ void TieSettings_Show(void) {
 	g_settings.captures_controller = false;
 	g_settings.captures_keyboard = false;
 	g_settings.error[0] = '\0';
+	g_settings.folder_status_valid = false;
+	TieRemasteredImportUi_Refresh();
 	TieControllerSettings_Open(&g_settings.controller, g_settings.config);
 	TieKeyboardSettings_Open(&g_settings.keyboard, g_settings.config);
 	TieInput_BlockKeyboard();
@@ -670,6 +689,23 @@ static void TieSettings_OpenTftcPicker(const char* initial_path) {
 	g_settings.path_picker_target = TIE_PATH_PICKER_TFTC;
 }
 
+static void TieSettings_OpenRemasteredPicker(const char* initial_path) {
+	char error[512];
+	const AeronUiFilePickerDesc desc = {
+		.mode = AERON_UI_FILE_PICKER_SELECT_DIRECTORY,
+		.title = "SELECT REMASTERED FOLDER",
+		.instructions = "Select the folder for the imported Remastered files. It must be empty, or hold an earlier import.",
+		.accept_label = "Use This Folder",
+		.cancel_label = "Cancel",
+		.initial_path = initial_path && initial_path[0] ? initial_path : NULL,
+	};
+	if (!AeronUiFilePicker_Open(g_settings.path_picker, &desc, error, sizeof error)) {
+		TieSettings_SettingsReportError(error);
+		return;
+	}
+	g_settings.path_picker_target = TIE_PATH_PICKER_REMASTERED;
+}
+
 static void TieSettings_DrawPathPicker(AeronUiContext* ui) {
 	char selected_path[TIE_GAME_DATA_PATH_MAX];
 	char error[1280] = { 0 };
@@ -706,14 +742,51 @@ static void TieSettings_DrawPathPicker(AeronUiContext* ui) {
 		destination = launch.fluidsynth_soundfont_file;
 	else if (g_settings.path_picker_target == TIE_PATH_PICKER_SC55_ROMS)
 		destination = launch.sc55_rom_directory;
-	else if (g_settings.path_picker_target == TIE_PATH_PICKER_TFTC) {
+	else if (g_settings.path_picker_target == TIE_PATH_PICKER_TFTC)
 		destination = launch.tftc_data;
-	}
+	else if (g_settings.path_picker_target == TIE_PATH_PICKER_REMASTERED)
+		destination = launch.remastered_folder;
 	snprintf(destination, TIE_GAME_DATA_PATH_MAX, "%s", selected_path);
 	if (!TieLaunchOptions_Set(&launch))
 		TieSettings_SettingsReportError("invalid selected path");
 	else
 		g_settings.error[0] = '\0';
+}
+
+/* Shows what the Remastered folder holds. It is read again only when the folder
+ * changes or an import ends, not every frame. */
+static TieRemasterStatus TieSettings_RemasteredFolderStatus(AeronUiContext* ui, const char* folder) {
+	const unsigned generation = TieRemasteredImportUi_Generation();
+	if (!g_settings.folder_status_valid || g_settings.folder_status_generation != generation ||
+		strcmp(g_settings.folder_status_folder, folder) != 0) {
+		snprintf(g_settings.folder_status_folder, sizeof g_settings.folder_status_folder, "%s", folder);
+		g_settings.folder_status_detail[0] = '\0';
+		g_settings.folder_status =
+			folder[0] ? TieRemasterFolder_Status(folder, g_settings.folder_status_detail,
+												 sizeof g_settings.folder_status_detail)
+					  : TIE_REMASTER_STATUS_NONE;
+		g_settings.folder_status_generation = generation;
+		g_settings.folder_status_valid = true;
+	}
+	char text[220];
+	const char* detail = g_settings.folder_status_detail;
+	switch (g_settings.folder_status) {
+	case TIE_REMASTER_STATUS_NONE:
+		AeronUi_Help(ui, folder[0] ? "No import in this folder yet." : "Choose a folder for the import.");
+		break;
+	case TIE_REMASTER_STATUS_READY:
+		AeronUi_Help(ui, detail);
+		break;
+	case TIE_REMASTER_STATUS_OLD_FORMAT:
+	case TIE_REMASTER_STATUS_INCOMPLETE:
+		snprintf(text, sizeof text, "%s Import again.", detail);
+		AeronUi_Help(ui, text);
+		break;
+	case TIE_REMASTER_STATUS_FOREIGN:
+		AeronUi_Error(ui, "This folder already has other files. Choose an empty folder or a new one.");
+		break;
+	}
+	return g_settings.folder_status;
 }
 
 static void TieSettings_GamePage(AeronUiContext* ui) {
@@ -744,11 +817,29 @@ static void TieSettings_GamePage(AeronUiContext* ui) {
 	launch_changed |= (path_result & AERON_UI_INPUT_TEXT_CHANGED) != 0;
 	AeronUi_Spacer(ui, 8.0f);
 	AeronUi_Header(ui, "Optional Assets");
-	path_result = TieInstallation_PathRow(ui, "TFTC-C", launch.tftc_data, sizeof launch.tftc_data,
+	if (TieRemasteredImportUi_Available()) {
+		path_result = TieInstallation_PathRow(ui, "TFTC-C", launch.tftc_data, sizeof launch.tftc_data,
+											  AERON_UI_INPUT_TEXT_NONE);
+		if (path_result & AERON_UI_INPUT_TEXT_ACTION_ACTIVATED)
+			TieSettings_OpenTftcPicker(launch.tftc_data);
+		launch_changed |= (path_result & AERON_UI_INPUT_TEXT_CHANGED) != 0;
+		AeronUi_Help(ui, "TFTC-C is only read to import. It is not needed afterwards.");
+	}
+	char remastered_folder[TIE_GAME_DATA_PATH_MAX];
+	snprintf(remastered_folder, sizeof remastered_folder, "%s", launch.remastered_folder);
+	if (!remastered_folder[0])
+		(void)TieRemasterFolder_Default(launch.tie98_data, launch.tie95_data, remastered_folder,
+										sizeof remastered_folder);
+	path_result = TieInstallation_PathRow(ui, "Remastered folder", remastered_folder, sizeof remastered_folder,
 										  AERON_UI_INPUT_TEXT_NONE);
 	if (path_result & AERON_UI_INPUT_TEXT_ACTION_ACTIVATED)
-		TieSettings_OpenTftcPicker(launch.tftc_data);
-	launch_changed |= (path_result & AERON_UI_INPUT_TEXT_CHANGED) != 0;
+		TieSettings_OpenRemasteredPicker(remastered_folder);
+	if (path_result & AERON_UI_INPUT_TEXT_CHANGED) {
+		snprintf(launch.remastered_folder, sizeof launch.remastered_folder, "%s", remastered_folder);
+		launch_changed = true;
+	}
+	const TieRemasterStatus folder_status = TieSettings_RemasteredFolderStatus(ui, remastered_folder);
+	TieRemasteredImportUi_Draw(ui, &launch, remastered_folder, folder_status, TieSettings_SaveNow);
 	if (g_settings.has_remastered && g_settings.has_tie98) {
 		int remastered = launch.remastered;
 		if (AeronUi_Toggle(ui, "Remastered", &remastered)) {
@@ -1132,6 +1223,8 @@ void TieSettings_Frame(const AeronInputSnapshot* input, float dt_seconds) {
 			TieKeyboardSettings_DrawModals(&g_settings.keyboard, g_settings.ui, g_settings.config);
 			AeronUi_PopId(g_settings.ui);
 		}
+		if (g_settings.open)
+			TieRemasteredImportUi_DrawModal(g_settings.ui);
 		if (g_settings.open && g_settings.exit_confirmation_open)
 			TieSettings_DrawExitConfirmation(g_settings.ui);
 		AeronUi_EndWindow(g_settings.ui);
