@@ -1,9 +1,12 @@
 #include "tie_app/remastered_import/import.h"
 
 #include "env_bake.h"
+#include "flat_flipbook.h"
+#include "tool_threads.h"
 #include "util.h"
 #include "xwau_config.h"
 #include "xwau_cube_faces.h"
+#include "xwau_dat.h"
 #include "xwau_skyboxes.h"
 
 #include <aeron/paths.h>
@@ -25,6 +28,11 @@
 #define TIE_REMASTER_SKY_INTENSITY 2.0f
 #define TIE_REMASTER_SKY_MAX_FACE 2048
 #define TIE_REMASTER_MAX_MISSIONS 256
+/* Raise it when a change makes the same TFTC-C files give different explosion output. */
+#define TIE_REMASTER_EXPLOSIONS_VERSION 1
+/* TFTC-C's explosion pictures are 512 x 512, one every 64 ms, as OpenXWA's importer bakes them. */
+#define TIE_REMASTER_EXPLOSION_SIDE 512
+#define TIE_REMASTER_EXPLOSION_FPS 15.625
 
 /* ---- Small helpers ------------------------------------------------------ */
 
@@ -368,7 +376,127 @@ static bool ImportSkyboxes(const char* source, const char* target, int jobs, Tie
 
 /* ---- Manifest and run ------------------------------------------------------------ */
 
-static bool WriteManifest(const char* target, const char* source, int music, int cubes, int missions,
+
+/* ---- Explosions --------------------------------------------------------------- */
+
+/* The explosion sprites of the original game, and the TFTC-C image group that replaces each one.
+ * 128 is the starship explosion, so it gets a big one; 129 is also every warhead impact. The mission files
+ * of TFTC-C don't say which group suits which species: change a line to try another. */
+static const struct {
+	int species, group;
+} kExplosionPicks[] = { { 127, 2000 }, { 128, 2001 }, { 129, 2005 }, { 130, 2002 } };
+#define TIE_REMASTER_EXPLOSION_COUNT ((int)(sizeof kExplosionPicks / sizeof kExplosionPicks[0]))
+
+static void BakeReport(void* context, int error, const char* line) {
+	if (error)
+		Report((const char*)context, "%s", line);
+}
+
+/* Bakes the images of one TFTC-C explosion group into a flat flipbook, the way OpenXWA's importer does: the
+ * pictures placed on a canvas, premultiplied in linear light, with a flow from each frame to the next, so the
+ * clip can play at any speed. Writes <dir>/<name>.yaml, <name>_colour.ktx2 and <name>_flow.ktx2. */
+static bool BakeExplosionGroup(const XwauDat* dat, int group, const int* ids, size_t count, const char* dir,
+							   const char* name, int jobs) {
+	const int side = TIE_REMASTER_EXPLOSION_SIDE;
+	const int canvas_side = flat_canvas_side(side);
+	float** pictures = (float**)calloc(count, sizeof *pictures);
+	double* times = (double*)malloc(count * sizeof *times);
+	int* numbers = (int*)malloc(count * sizeof *numbers);
+	bool ok = pictures && times && numbers;
+	for (size_t k = 0; ok && k < count; ++k) {
+		XwauDatImage image;
+		char error[256];
+		if (!XwauDat_LoadImageFrom(dat, group, ids[k], &image, error, sizeof error)) {
+			Report(name, "%s", error);
+			ok = false;
+			break;
+		}
+		const size_t pixels = (size_t)image.width * image.height;
+		float* linear = (float*)malloc(pixels * 4 * sizeof *linear);
+		pictures[k] = (float*)calloc((size_t)canvas_side * canvas_side * 4, sizeof *pictures[k]);
+		ok = linear && pictures[k] && (int)image.width == side && (int)image.height == side;
+		if (ok) {
+			flat_linear_from_srgb8(image.rgba, pixels, linear);
+			flat_place_picture(linear, side, side, pictures[k], canvas_side, 0, 0, side, side);
+		} else if (linear && pictures[k]) {
+			Report(name, "image %d is %ux%u, not %dx%d", ids[k], image.width, image.height, side, side);
+		}
+		free(linear);
+		XwauDat_FreeImage(&image);
+		times[k] = (double)k / TIE_REMASTER_EXPLOSION_FPS;
+		numbers[k] = ids[k];
+	}
+	if (ok) {
+		g_threads = jobs > 0 ? jobs : 1;
+		StepTimes steps = { 0 };
+		steps.mark = now_s();
+		const FlatBake bake = { .out_dir = dir,
+								.base = name,
+								.comment = "TFTC-C explosion, written by the OpenTIE Remastered importer",
+								.width = side,
+								.height = side,
+								.count = (int)count,
+								.pictures = pictures,
+								.times = times,
+								.numbers = numbers,
+								.duration = (double)count / TIE_REMASTER_EXPLOSION_FPS,
+								.max_error = DEFAULT_MAX_ERROR,
+								.report = BakeReport,
+								.report_context = (void*)name };
+		ok = flat_flipbook_write(&bake, &steps) != 0;
+	}
+	for (size_t k = 0; pictures && k < count; ++k)
+		free(pictures[k]);
+	free(pictures);
+	free(times);
+	free(numbers);
+	return ok;
+}
+
+/* Converts the explosions of TFTC-C into flat flipbooks and writes explosions.tsv, one line for each:
+ *   <species> <flipbook name> <size scale>
+ * It is optional: a TFTC-C without EXPLOSIONS.DAT, or a group that does not convert, leaves those explosions
+ * as the original game's. *clips is the number of flipbooks written. */
+static bool ImportExplosions(const char* source, const char* target, int jobs, TieRemasterImportProgress* progress,
+							 int* clips) {
+	char dat_path[TIE_REMASTER_PATH_MAX], dir[TIE_REMASTER_PATH_MAX], tsv[TIE_REMASTER_PATH_MAX], error[256];
+	SetPhase(progress, TIE_REMASTER_PHASE_EXPLOSIONS, TIE_REMASTER_EXPLOSION_COUNT);
+	if (!Xwau_FindFile(source, "Resdata/EXPLOSIONS.DAT", dat_path, sizeof dat_path)) {
+		Report("explosions", "TFTC-C has no EXPLOSIONS.DAT; the explosions keep the original art.");
+		return true;
+	}
+	if (!PathFormat(dir, sizeof dir, "%s/explosions", target) || !MakeDirs(dir) ||
+		!PathFormat(tsv, sizeof tsv, "%s/explosions.tsv", dir))
+		return Fail(progress, "Could not create %s. Check that the destination can be written to.", dir);
+	XwauDat* dat = XwauDat_Open(dat_path, error, sizeof error);
+	if (!dat) {
+		Report("explosions", "%s; the explosions keep the original art.", error);
+		return true;
+	}
+	char text[TIE_REMASTER_EXPLOSION_COUNT * 96 + 128];
+	size_t used = (size_t)snprintf(text, sizeof text, "# species flipbook size_scale (written by the importer)\n");
+	for (int i = 0; i < TIE_REMASTER_EXPLOSION_COUNT && !Cancelled(progress); ++i) {
+		const int* ids = NULL;
+		const size_t count = XwauDat_ListGroup(dat, kExplosionPicks[i].group, &ids);
+		char name[32];
+		snprintf(name, sizeof name, "group_%d", kExplosionPicks[i].group);
+		if (count > 0 && BakeExplosionGroup(dat, kExplosionPicks[i].group, ids, count, dir, name, jobs)) {
+			used += (size_t)snprintf(text + used, sizeof text - used, "%d %s 1.0\n", kExplosionPicks[i].species, name);
+			++*clips;
+		} else {
+			Report(name, "not converted; species %d keeps the original art.", kExplosionPicks[i].species);
+		}
+		Step(progress);
+	}
+	XwauDat_Close(dat);
+	if (Cancelled(progress))
+		return true;
+	if (!WriteWholeFile(tsv, text, used))
+		return Fail(progress, "Could not write %s.", tsv);
+	return true;
+}
+
+static bool WriteManifest(const char* target, const char* source, int music, int cubes, int missions, int clips,
 						  TieRemasterImportProgress* progress) {
 	char path[TIE_REMASTER_PATH_MAX], text[2 * TIE_REMASTER_PATH_MAX + 512], quoted[2 * TIE_REMASTER_PATH_MAX];
 	char date[32];
@@ -386,8 +514,10 @@ static bool WriteManifest(const char* target, const char* source, int music, int
 	const int length = snprintf(text, sizeof text,
 								"# Written by the OpenTIE Remastered importer. Do not edit.\n"
 								"format: %d\nimported: %s\nsource: \"%s\"\nsky_version: %d\n"
-								"music_files: %d\nsky_cubes: %d\nsky_missions: %d\n",
-								TIE_REMASTER_FORMAT, date, quoted, TIE_REMASTER_SKY_VERSION, music, cubes, missions);
+								"music_files: %d\nsky_cubes: %d\nsky_missions: %d\n"
+								"explosions_version: %d\nexplosion_clips: %d\n",
+								TIE_REMASTER_FORMAT, date, quoted, TIE_REMASTER_SKY_VERSION, music, cubes, missions,
+								TIE_REMASTER_EXPLOSIONS_VERSION, clips);
 	if (!PathFormat(path, sizeof path, "%s/%s", target, TIE_REMASTER_MANIFEST) || length <= 0 ||
 		(size_t)length >= sizeof text || !WriteWholeFile(path, text, (size_t)length))
 		return Fail(progress, "Could not write %s.", path);
@@ -400,7 +530,7 @@ void TieRemasterImport_ProgressInit(TieRemasterImportProgress* progress) {
 
 const char* TieRemasterImport_PhaseName(TieRemasterImportPhase phase) {
 	static const char* const names[TIE_REMASTER_PHASE_COUNT] = { "Checking the folders", "Importing music",
-																  "Converting skyboxes", "Finishing" };
+																  "Converting skyboxes", "Converting explosions", "Finishing" };
 	return (unsigned)phase < TIE_REMASTER_PHASE_COUNT ? names[phase] : "";
 }
 
@@ -409,7 +539,7 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	TieRemasterImportResult result = TIE_REMASTER_IMPORT_FAILED;
 	char target[TIE_REMASTER_PATH_MAX], note[256];
 	bool staged = false, ok = true;
-	int music = 0, cubes = 0, listed = 0, skipped = 0;
+	int music = 0, cubes = 0, listed = 0, skipped = 0, clips = 0;
 	progress->message[0] = '\0';
 	SetPhase(progress, TIE_REMASTER_PHASE_CHECK, 0);
 
@@ -433,9 +563,11 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	ok = ImportMusic(options->source, target, progress, &music);
 	if (ok && !Cancelled(progress))
 		ok = ImportSkyboxes(options->source, target, options->jobs, progress, &cubes, &listed, &skipped);
+	if (ok && !Cancelled(progress))
+		ok = ImportExplosions(options->source, target, options->jobs, progress, &clips);
 	if (ok && !Cancelled(progress)) {
 		SetPhase(progress, TIE_REMASTER_PHASE_FINISH, 1);
-		ok = WriteManifest(target, options->source, music, cubes, listed, progress);
+		ok = WriteManifest(target, options->source, music, cubes, listed, clips, progress);
 		Step(progress);
 	}
 	if (!ok) {
@@ -452,10 +584,8 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	}
 	result = TIE_REMASTER_IMPORT_OK;
 	snprintf(progress->message, sizeof progress->message,
-			 "Imported %d music files and %d skyboxes for %d missions%s. %s", music, cubes, listed,
-			 skipped ? " (the rest keep the original sky)" : "",
-			 staged ? "The new import replaces the old one the next time the game starts."
-					: "Restart the game to use it.");
+			 "Imported %d music files, %d skyboxes for %d missions%s and %d explosions.", music, cubes, listed,
+			 skipped ? " (the rest keep the original sky)" : "", clips);
 
 done:
 	Aeron_AtomicStore(&progress->result, (int)result);

@@ -10,6 +10,8 @@
  *     remastered.yaml   written last; its presence marks a complete import
  *     Music/            the TFTC-C soundtrack, copied as it is
  *     skyboxes/         one KTX2 cube for each sky, and missions.tsv
+ *     explosions/       one flat flipbook for each big explosion (group_<n>.yaml and its two KTX2
+ *                       files), and explosions.tsv
  *
  * An import into a folder that already holds a complete import goes to
  * "<folder>.staging", and TieRemasterFolder_ApplyStaged swaps it in at the
@@ -26,6 +28,7 @@ typedef enum TieRemasterImportPhase {
 	TIE_REMASTER_PHASE_CHECK,
 	TIE_REMASTER_PHASE_MUSIC,
 	TIE_REMASTER_PHASE_SKYBOXES,
+	TIE_REMASTER_PHASE_EXPLOSIONS,
 	TIE_REMASTER_PHASE_FINISH,
 	TIE_REMASTER_PHASE_COUNT,
 } TieRemasterImportPhase;

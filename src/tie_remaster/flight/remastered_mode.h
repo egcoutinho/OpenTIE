@@ -26,6 +26,12 @@ void TieRemasteredMode_Configure(bool active, const char* cache_dir, bool cockpi
 bool TieRemasteredMode_Available(void);
 bool TieRemasteredMode_Active(void);
 
+/* After an import replaced the files of the folder in use: makes the mode read
+ * them again (the sky manifest, the explosions). Returns false and changes
+ * nothing when the mode is unavailable or `cache_dir` is not the folder it was
+ * configured with; the new files are then used at the next start. */
+bool TieRemasteredMode_Reload(const char* cache_dir);
+
 /* Does nothing when the mode is unavailable or already in that state. */
 void TieRemasteredMode_SetActive(bool on);
 

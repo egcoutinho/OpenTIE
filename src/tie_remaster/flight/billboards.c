@@ -25,17 +25,59 @@
 #include "aeron/log.h"
 #include "aeron/render.h"
 #include "aeron/scene/billboard.h"
+#include "aeron/scene/flipbook_pool.h"
+#include "aeron/scene/sprites.h"
 #include "aeron/scene/world.h"
 
+#include "tie_remaster/flight/remastered_explosions.h"
 #include "tie_remaster/flight/render_math.h"
 #include "tie_remaster/flight/renderer_internal.h"
 #include "tie_remaster/flight/sprite_cache.h"
 #include "tie_remaster/scene2d/types.h"
 #include "tie_runtime/snapshot/snapshot.h"
 
+
+/* ---- Remastered explosions --------------------------------------------------
+ *
+ * With Remastered mode on and a flipbook for the species (remastered_explosions.h), a big explosion is drawn as
+ * a flat sprite of an Aeron flipbook, in place of the original sprite. The engine's explosion is short (about
+ * ten animation steps) while TFTC's clips last several seconds, so the clip plays on its own clock, from the
+ * moment the explosion is first seen, and keeps playing after the engine ends the explosion: the state below is
+ * its "ghost" until the clip is over. This is only a picture. The engine's timing, its lifetime and its point
+ * light are not touched. */
+
+#define TIE_EXPLOSION_STATES 128
+#define TIE_EXPLOSION_EMISSIVE 2.0f
+
+typedef struct TieExplosionState {
+	bool active;
+	bool seen;                /* the engine drew it in this Submit */
+	uint8_t species, parent_kind, last_idx;
+	uint16_t parent_slot;
+	int flipbook;             /* in the explosion pool */
+	uint64_t start_us;        /* render clock when it was first seen */
+	uint64_t seen_us;         /* render clock when it was last seen */
+	uint64_t pos_us;          /* render clock when its position last changed */
+	int32_t pos[3];           /* absolute native world position at the last sighting */
+	float vel[3];             /* scene units per second, from the last two positions */
+	float kx, ky;             /* scene units per classic pixel across and down the view plane */
+	float quad_w, quad_h;     /* the picture's size in classic pixels */
+	float bias_world;         /* the flat-object depth bias of the original sprite */
+	int16_t rotation_bam;
+} TieExplosionState;
+
+/* An explosion queued for this frame. */
+typedef struct TieExplosionDraw {
+	TieExplosionState* s;
+	float z, t, pos[3];
+} TieExplosionDraw;
+
 struct TieFlightBillboards {
 	/* Borrowed from TieFlightRenderer and shared with the backdrop pass. */
 	TieFlightSpriteCache* sprites;
+	/* The render clock of the last Submit, and the Remastered explosions that are playing. */
+	uint64_t clock_us;
+	TieExplosionState explosions[TIE_EXPLOSION_STATES];
 };
 
 /* Per-quad HDR emissive multiplier for billboards. Lightning is
@@ -67,13 +109,161 @@ void TieFlightBillboards_Destroy(TieFlightBillboards* fb) {
 	free(fb);
 }
 
+
+static float TieExplosion_MaxFrameSize(const AeronSpriteAtlas* atlas, int axis) {
+	float largest = 1.0f;
+	for (int f = 0; f < atlas->frame_count; ++f) {
+		const float size = TieFlightSprite_ClassicSize(atlas, f, axis);
+		if (size > largest)
+			largest = size;
+	}
+	return largest;
+}
+
+/* Called for each big-explosion billboard of the snapshot that has a flipbook, in place of queueing it. */
+static void TieExplosion_Touch(TieFlightBillboards* fb, const TieBillboardState* b, int flipbook, float scale,
+							   const TieFlightSpriteEntry* entry, float kx, float ky, float bias_world) {
+	TieExplosionState* s = &fb->explosions[b->parent_slot % TIE_EXPLOSION_STATES];
+	const bool same = s->active && s->species == b->species_idx && s->parent_kind == b->parent_kind &&
+					  s->parent_slot == b->parent_slot && b->bitmap_idx >= s->last_idx;
+	if (!same) { /* a new explosion in this slot */
+		memset(s, 0, sizeof *s);
+		s->active = true;
+		s->species = b->species_idx;
+		s->parent_kind = b->parent_kind;
+		s->parent_slot = b->parent_slot;
+		s->start_us = fb->clock_us;
+		s->pos_us = fb->clock_us;
+		memcpy(s->pos, b->world_pos, sizeof s->pos);
+	} else if (memcmp(s->pos, b->world_pos, sizeof s->pos) != 0) {
+		/* The position changes once for each engine tick, while this runs every frame. */
+		const float dt = (float)(fb->clock_us - s->pos_us) * 1e-6f;
+		if (dt > 1e-4f) {
+			float d[3];
+			AeronWorld_DeltaI32(b->world_pos, s->pos, d);
+			for (int j = 0; j < 3; ++j)
+				s->vel[j] = d[j] / dt;
+		}
+		memcpy(s->pos, b->world_pos, sizeof s->pos);
+		s->pos_us = fb->clock_us;
+	}
+	s->seen = true;
+	s->seen_us = fb->clock_us;
+	s->flipbook = flipbook;
+	s->last_idx = b->bitmap_idx;
+	s->rotation_bam = b->rotation_bam;
+	s->kx = kx;
+	s->ky = ky;
+	s->bias_world = bias_world;
+	s->quad_w = TieExplosion_MaxFrameSize(entry->atlas, 0) * scale;
+	s->quad_h = TieExplosion_MaxFrameSize(entry->atlas, 1) * scale;
+}
+
+static bool TieExplosion_AnyActive(const TieFlightBillboards* fb) {
+	for (int i = 0; i < TIE_EXPLOSION_STATES; ++i)
+		if (fb->explosions[i].active)
+			return true;
+	return false;
+}
+
+void TieFlightBillboards_ResetExplosions(TieFlightBillboards* fb) {
+	if (fb)
+		memset(fb->explosions, 0, sizeof fb->explosions);
+}
+
+/* The picture's corners (top left, top right, bottom right, bottom left) in the scene, facing the camera, upright
+ * and turned by the engine's roll. They are moved toward the camera by the original sprite's depth bias and
+ * kept the same size on screen. `pw` is the centre. */
+static void TieExplosion_Corners(const TieExplosionState* s, const float pw[3], float z_eye, const float cam_rows[9],
+								 float out[4][3]) {
+	float bias = s->bias_world;
+	if (bias > 0.5f * z_eye)
+		bias = 0.5f * z_eye;
+	const float shrink = (z_eye - bias) / z_eye;
+	const float angle = (float)s->rotation_bam * (2.0f * 3.14159265358979f / 65536.0f);
+	const float ca = cosf(angle), sa = sinf(angle);
+	const float hw = 0.5f * s->quad_w, hh = 0.5f * s->quad_h;
+	static const float cx[4] = { -1.0f, 1.0f, 1.0f, -1.0f }, cy[4] = { 1.0f, 1.0f, -1.0f, -1.0f };
+	for (int c = 0; c < 4; ++c) {
+		const float x = cx[c] * hw, y = cy[c] * hh; /* screen up is +y */
+		const float rx = ca * x - sa * y;
+		const float ry = sa * x + ca * y;
+		const float ex = rx * s->kx * shrink;
+		const float ey = -ry * s->ky * shrink; /* the camera's second row points down */
+		for (int j = 0; j < 3; ++j)
+			out[c][j] = pw[j] - cam_rows[6 + j] * bias + cam_rows[j] * ex + cam_rows[3 + j] * ey;
+	}
+}
+
+/* Queues every active explosion: those the engine drew this frame at their position, the others (ghosts) at
+ * their last position moved on at their last velocity. Flat sprites draw in the order they are added, so they
+ * go farthest first. Returns how many were queued. */
+static int TieExplosion_SubmitAll(TieFlightBillboards* fb, AeronScene3D* scene, const float cam_rows[9],
+								  const float* campos, const int32_t origin[3]) {
+	const AeronFlipbookPool* pool = TieRemasteredExplosions_Pool();
+	TieExplosionDraw q[TIE_EXPLOSION_STATES];
+	int n = 0;
+	for (int i = 0; pool && i < TIE_EXPLOSION_STATES; ++i) {
+		TieExplosionState* s = &fb->explosions[i];
+		if (!s->active)
+			continue;
+		const bool live = s->seen;
+		s->seen = false;
+		const float t = (float)(fb->clock_us - s->start_us) * 1e-6f;
+		if (t >= AeronFlipbookPool_Duration(pool, s->flipbook)) { /* the clip is over */
+			s->active = false;
+			continue;
+		}
+		float pw[3];
+		AeronWorld_LocalI32(origin, s->pos, pw);
+		if (!live) {
+			const float age = (float)(fb->clock_us - s->seen_us) * 1e-6f;
+			for (int j = 0; j < 3; ++j)
+				pw[j] += s->vel[j] * age;
+		}
+		const float dp[3] = { pw[0] - campos[0], pw[1] - campos[1], pw[2] - campos[2] };
+		const float z = cam_rows[6] * dp[0] + cam_rows[7] * dp[1] + cam_rows[8] * dp[2];
+		if (z <= 1e-4f)
+			continue; /* behind the camera */
+		q[n].s = s;
+		q[n].z = z;
+		q[n].t = t;
+		memcpy(q[n].pos, pw, sizeof pw);
+		++n;
+	}
+	for (int a = 1; a < n; ++a) { /* insertion sort, farthest first */
+		const TieExplosionDraw key = q[a];
+		int b = a - 1;
+		while (b >= 0 && q[b].z < key.z) {
+			q[b + 1] = q[b];
+			--b;
+		}
+		q[b + 1] = key;
+	}
+	int added = 0;
+	for (int i = 0; i < n; ++i) {
+		AeronSceneFlatSpriteDesc d;
+		memset(&d, 0, sizeof d);
+		d.pool = pool;
+		d.flipbook = q[i].s->flipbook;
+		d.time = q[i].t;
+		d.view_mask = 0; /* every view */
+		d.color[0] = d.color[1] = d.color[2] = TIE_EXPLOSION_EMISSIVE;
+		d.color[3] = 1.0f;
+		TieExplosion_Corners(q[i].s, q[i].pos, q[i].z, cam_rows, d.corners);
+		added += AeronScene_AddFlatSprite(scene, &d) ? 1 : 0;
+	}
+	return added;
+}
+
 bool TieFlightBillboards_Submit(TieFlightBillboards* fb, AeronScene3D* scene, AeronCommandBuffer* cmd,
 								const TieSnapshot* snap, const TieFlightCamera* fcam,
 								const TieFlightMotionBlurPrevious* mb,
-								TieFlightLegacyRenderConvention convention) {
+								TieFlightLegacyRenderConvention convention, uint64_t clock_us) {
 	if (!fb || !scene || !cmd || !snap || !fcam)
 		return false;
-	if (!snap->billboard_count)
+	fb->clock_us = clock_us;
+	if (!snap->billboard_count && !TieExplosion_AnyActive(fb))
 		return false;
 
 	/* Convert engine-pixel sizes from the captured classic aperture to
@@ -214,6 +404,17 @@ bool TieFlightBillboards_Submit(TieFlightBillboards* fb, AeronScene3D* scene, Ae
 		 * the classic half scale converts it to native view units. */
 		const float bias_world = (float)b->bound_hwidth * TIE_CLASSIC_VERTEX_TO_WORLD_UNITS;
 
+		/* Remastered explosions are drawn from their state after this loop (TieExplosion_SubmitAll). */
+		if (b->species_idx >= TIE_SPECIES_BIG_EXPLOSION_1 && b->species_idx <= TIE_SPECIES_BIG_EXPLOSION_4) {
+			float explosion_scale = 1.0f;
+			const int flipbook = TieRemasteredExplosions_Flipbook(b->species_idx, &explosion_scale);
+			if (flipbook >= 0) {
+				TieExplosion_Touch(fb, b, flipbook, explosion_scale, cache, pix2ndc_x * tan_h_hd * z_eye,
+								   pix2ndc_y * tan_v_hd * z_eye, bias_world);
+				continue;
+			}
+		}
+
 		/* Previous-frame displacement from the parent object. */
 		float prev_delta[3] = { 0.0f, 0.0f, 0.0f };
 		if (vel_on) {
@@ -265,5 +466,6 @@ bool TieFlightBillboards_Submit(TieFlightBillboards* fb, AeronScene3D* scene, Ae
 		++submitted;
 	}
 
+	submitted += TieExplosion_SubmitAll(fb, scene, cam_rows, campos, fcam->origin_world);
 	return submitted > 0;
 }

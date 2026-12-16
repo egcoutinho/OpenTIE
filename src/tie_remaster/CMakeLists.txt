@@ -8,6 +8,7 @@ add_library(tie_remaster STATIC
     flight/billboards.c
     flight/classic_lighting.c
     flight/cockpit3d.c
+    flight/remastered_explosions.c
     flight/remastered_mode.c
     flight/remastered_sky.c
     flight/renderer.c

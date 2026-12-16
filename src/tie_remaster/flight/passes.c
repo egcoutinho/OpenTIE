@@ -10,6 +10,7 @@
 #include "tie_remaster/flight/mesh_common.h"
 #include "tie_remaster/flight/pbr.h"
 #include "tie_remaster/flight/point_lights.h"
+#include "tie_remaster/flight/remastered_explosions.h"
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/flight/remastered_sky.h"
 #include "tie_remaster/flight/render_math.h"
@@ -21,6 +22,7 @@
 
 #include "aeron/aeron.h"
 #include "aeron/log.h"
+#include "aeron/scene/sprites.h"
 #include "aeron/scene/world.h"
 
 #include <math.h>
@@ -706,6 +708,13 @@ static bool TieFlightRenderer_PrepareSceneGeneration(TieFlightRenderer* g, Aeron
 	return true;
 }
 
+/* Remastered explosions: loads their flipbooks (only while the mode is active) and makes the sprites' shaders now,
+ * outside a render pass, so the first explosion does not wait for them. Without flipbooks it does nothing. */
+static void TieFlightRenderer_WarmExplosions(TieFlightRenderer* g) {
+	if (g->scene && TieRemasteredExplosions_Prepare())
+		(void)AeronScene_PrepareSprites(g->scene);
+}
+
 static bool TieFlightRenderer_WarmFlightSpecies(TieFlightRenderer* g, AeronCommandBuffer* cmd,
 												const TieSnapshot* snapshot) {
 	(void)TieFlightRenderer_SceneConsumeReload(g);
@@ -720,11 +729,13 @@ static bool TieFlightRenderer_WarmFlightSpecies(TieFlightRenderer* g, AeronComma
 		}
 		char error[768];
 		TieFlightSpriteCache_Reset(g->sprites);
+		TieFlightBillboards_ResetExplosions(g->billboards);
 		if (!TieFlightSpriteCache_Prepare(g->sprites, cmd, snapshot->required_sprite_species,
 										  snapshot->required_sprite_species_count, error, sizeof error)) {
 			Aeron_RequestFatalError("Flight Asset Error", error);
 			return false;
 		}
+		TieFlightRenderer_WarmExplosions(g);
 		const bool prepared = TieFlightAssetSource_IsTie95(g->assets)
 								  ? TieFlightRenderer_PrepareDosGeneration(g, cmd, snapshot)
 								  : TieFlightRenderer_PrepareSceneGeneration(g, cmd, snapshot);
@@ -752,6 +763,9 @@ static void TieFlightRenderer_ApplyRemasteredMode(TieFlightRenderer* g) {
 	g->skybox_loaded_battle = -1;
 	g->sky_mission[0] = '\0';
 	TieFlightCockpit3d_Release(); /* Prepare loads it again while the mode is active */
+	TieRemasteredExplosions_Release();
+	TieFlightBillboards_ResetExplosions(g->billboards);
+	TieFlightRenderer_WarmExplosions(g); /* loads the explosions again while the mode is active */
 }
 
 bool TieFlightRenderer_PrepareMissionAssets(TieFlightRenderer* g, AeronCommandBuffer* cmd,
@@ -777,6 +791,8 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 		/* Outside flight: no work, no pass. */
 		return true;
 	}
+	if (!paused && delta_us > 0) /* the Remastered explosion clips' clock: real time, but not while paused */
+		g->explosion_clock_us += (uint64_t)(delta_us <= 250000 ? delta_us : 250000);
 
 	/* --- Per-tick uploads (must precede the render pass: copy passes
 	 * cannot run inside an active render pass). --- */
@@ -1001,7 +1017,7 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 		TieFlightBackdrop_Submit(g->backdrop, g->scene, cmd, curr, &fcam, legacy_render);
 	if (g->billboards)
 		TieFlightBillboards_Submit(g->billboards, g->scene, cmd, curr, &fcam, mb.enabled ? &mb : NULL,
-								   legacy_render);
+								   legacy_render, g->explosion_clock_us);
 
 	/* Snapshot → mesh instances (HD only; classic geometry draws via
 	 * the BEFORE_OPAQUE hook instead). */

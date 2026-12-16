@@ -41,7 +41,10 @@ void TieFlightBillboards_Destroy(TieFlightBillboards*);
 bool TieFlightBillboards_Submit(TieFlightBillboards*, AeronScene3D* scene, AeronCommandBuffer* cmd,
 								const TieSnapshot* snap, const struct TieFlightCamera* fcam,
 								const struct TieFlightMotionBlurPrevious* mb,
-								TieFlightLegacyRenderConvention convention);
+								TieFlightLegacyRenderConvention convention, uint64_t clock_us);
+
+/* Forgets the Remastered explosions that are playing. Called when a mission or Remastered mode changes. */
+void TieFlightBillboards_ResetExplosions(TieFlightBillboards*);
 
 #ifdef __cplusplus
 }

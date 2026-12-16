@@ -339,6 +339,7 @@ struct TieFlightRenderer {
 	char sky_mission[16];     /* mission the sky was loaded for ("" = none) */
 	bool sky_tftc;            /* the sky is a Remastered TFTC cube: hide the original stars and backdrops */
 	unsigned remastered_generation; /* last Remastered mode switch applied (remastered_mode.h) */
+	uint64_t explosion_clock_us;    /* Remastered explosion clips play on this clock; it stops while paused */
 };
 
 /* ----- Uniform layouts (must mirror HLSL cbuffer declarations) ----- */

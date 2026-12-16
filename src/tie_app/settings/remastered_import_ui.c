@@ -10,10 +10,13 @@
 
 #include "tie_app/remastered_import/import.h"
 #include "tie_app/settings/launch_options.h"
+#include "tie_remaster/flight/remastered_mode.h"
 
 /* Where the time goes in an import, for the progress bar: the music is a
  * copy, the skyboxes are converted one by one. */
 #define IMPORT_MUSIC_SHARE 0.10f
+/* The explosions' flow baking is slow; a guess until it is measured. The skyboxes get what is left. */
+#define IMPORT_EXPLOSION_SHARE 0.30f
 #define IMPORT_FINISH_SHARE 0.02f
 
 typedef enum ImportView {
@@ -22,12 +25,20 @@ typedef enum ImportView {
 	VIEW_DONE,
 } ImportView;
 
+typedef enum ImportUse {
+	USE_NONE,
+	USE_NOW,        /* in the running game */
+	USE_NEXT_START, /* waits in "<folder>.staging" */
+	USE_RESTART,    /* the folder is in place, the running game can't read it */
+} ImportUse;
+
 static struct {
 	ImportView view;
 	int modal_open;   /* the window of a finished import */
 	int confirm_stop; /* asking whether to stop */
 	int stopping;     /* stop asked for, waiting for the thread */
 	bool staged;      /* this import goes next to one that exists */
+	ImportUse use;    /* what became of a finished import */
 	AeronThread* thread;
 	TieRemasterImportOptions options;
 	TieRemasterImportProgress progress;
@@ -87,10 +98,12 @@ static void FormatRemaining(double seconds, char* out, size_t capacity) {
 /* How much of the whole import is done, 0 to 1. */
 static float Progress(void) {
 	static const float start[TIE_REMASTER_PHASE_COUNT] = { 0.0f, 0.0f, IMPORT_MUSIC_SHARE,
+														   1.0f - IMPORT_FINISH_SHARE - IMPORT_EXPLOSION_SHARE,
 														   1.0f - IMPORT_FINISH_SHARE };
-	static const float span[TIE_REMASTER_PHASE_COUNT] = { 0.0f, IMPORT_MUSIC_SHARE,
-														  1.0f - IMPORT_MUSIC_SHARE - IMPORT_FINISH_SHARE,
-														  IMPORT_FINISH_SHARE };
+	static const float span[TIE_REMASTER_PHASE_COUNT] = {
+		0.0f, IMPORT_MUSIC_SHARE, 1.0f - IMPORT_MUSIC_SHARE - IMPORT_EXPLOSION_SHARE - IMPORT_FINISH_SHARE,
+		IMPORT_EXPLOSION_SHARE, IMPORT_FINISH_SHARE
+	};
 	const int phase = Aeron_AtomicLoad(&g_import.progress.phase);
 	const int done = Aeron_AtomicLoad(&g_import.progress.done);
 	const int total = Aeron_AtomicLoad(&g_import.progress.total);
@@ -110,6 +123,22 @@ static int ImportThread(void* user) {
 	return 0;
 }
 
+/* A finished import goes into use at once: a staged one replaces the folder
+ * now, and the mode reads it again. What can't be done stays for later. */
+static ImportUse UseImport(void) {
+	const char* folder = g_import.options.destination;
+	if (g_import.staged && !TieRemasterFolder_ApplyStaged(folder)) {
+		Aeron_LogWarn("tie.remastered", "The new import could not replace %s now; it is applied at the next start",
+					  folder);
+		return USE_NEXT_START;
+	}
+	if (!TieRemasteredMode_Reload(folder)) {
+		Aeron_LogInfo("tie.remastered", "The new import in %s is used at the next start", folder);
+		return USE_RESTART;
+	}
+	return USE_NOW;
+}
+
 /* Takes the result of an import that has ended. */
 static void Poll(void) {
 	if (g_import.view != VIEW_RUNNING || !Aeron_AtomicLoad(&g_import.progress.finished))
@@ -117,6 +146,7 @@ static void Poll(void) {
 	Aeron_ThreadJoin(g_import.thread);
 	g_import.thread = NULL;
 	g_import.result = (TieRemasterImportResult)Aeron_AtomicLoad(&g_import.progress.result);
+	g_import.use = g_import.result == TIE_REMASTER_IMPORT_OK ? UseImport() : USE_NONE;
 	snprintf(g_import.summary, sizeof g_import.summary, "%s", g_import.progress.message);
 	g_import.duration_us = Aeron_NowUs() - g_import.started_us;
 	g_import.view = VIEW_DONE;
@@ -135,6 +165,7 @@ static void Poll(void) {
 static void Start(TieAppLaunchOptions* launch, const char* destination, TieRemasteredImportPersistFn persist) {
 	char error[512] = "";
 	g_import.start_error[0] = '\0';
+	g_import.use = USE_NONE;
 	/* The folder is saved now, so a crash can't lose where the import went. A
 	 * separator at the end is dropped: "<folder>.staging" must sit beside it. */
 	snprintf(launch->remastered_folder, sizeof launch->remastered_folder, "%s", destination);
@@ -240,6 +271,13 @@ static void DrawDone(AeronUiContext* ui) {
 	if (g_import.result == TIE_REMASTER_IMPORT_OK) {
 		AeronUi_Header(ui, "Import finished");
 		AeronUi_Help(ui, g_import.summary);
+		static const char* const use_text[] = {
+			"",
+			"The new import is in use now.",
+			"The new import replaces the old one the next time the game starts.",
+			"Restart the game to use it.",
+		};
+		AeronUi_Help(ui, use_text[g_import.use]);
 	} else {
 		AeronUi_Header(ui, g_import.result == TIE_REMASTER_IMPORT_CANCELLED ? "Import stopped" : "Import failed");
 		if (g_import.result == TIE_REMASTER_IMPORT_FAILED)

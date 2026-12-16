@@ -9,6 +9,7 @@
  *     remastered.yaml   written last; its presence marks a complete import
  *     Music/            the TFTC-C soundtrack, copied as it is
  *     skyboxes/         one KTX2 cube for each sky, and missions.tsv
+ *     explosions/       one flat flipbook for each big explosion, and explosions.tsv
  *
  * Only the game's own needs are here (where the folder is, whether it is
  * usable, applying a staged re-import at start); the import itself is in

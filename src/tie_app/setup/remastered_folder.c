@@ -124,8 +124,8 @@ TieRemasterStatus TieRemasterFolder_Status(const char* folder, char* detail, siz
 		if (name[0] == '.')
 			continue; /* files that the OS adds */
 		any = true;
-		if (!strcmp(name, "Music") || !strcmp(name, "skyboxes") || !strcmp(name, "cockpits") ||
-			!strcmp(name, "ships") || !strcmp(name, TIE_REMASTER_MANIFEST))
+		if (!strcmp(name, "Music") || !strcmp(name, "skyboxes") || !strcmp(name, "explosions") ||
+			!strcmp(name, "cockpits") || !strcmp(name, "ships") || !strcmp(name, TIE_REMASTER_MANIFEST))
 			ours = true;
 		else
 			foreign = true;
