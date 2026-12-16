@@ -42,7 +42,7 @@ static uint32_t TieTftcImc_Be32(const uint8_t* p) {
 }
 
 static uint8_t* TieTftcImc_ReadFile(const char* path, size_t* size) {
-	TieFile* file = TieStorage_Open(TIE_FILE_ROOT_TFTC, path, "rb");
+	TieFile* file = TieStorage_Open(TIE_FILE_ROOT_REMASTERED, path, "rb");
 	if (!file)
 		return NULL;
 	const int32_t length = TieStorage_FileLength(file);

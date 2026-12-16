@@ -1,0 +1,184 @@
+#include "tie_app/setup/remastered_folder.h"
+
+#include <SDL3/SDL_filesystem.h>
+#include <SDL3/SDL_iostream.h>
+#include <SDL3/SDL_stdinc.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static bool IsDir(const char* path) {
+	SDL_PathInfo info;
+	return SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY;
+}
+
+static bool EndsWithSeparator(const char* path) {
+	const size_t n = strlen(path);
+	return n && (path[n - 1] == '/' || path[n - 1] == '\\');
+}
+
+/* ---- Listing and removing ------------------------------------------------------ */
+
+typedef struct NameList {
+	char** items;
+	size_t count;
+} NameList;
+
+static SDL_EnumerationResult CollectName(void* user, const char* dirname, const char* name) {
+	(void)dirname;
+	NameList* list = user;
+	char** grown = realloc(list->items, (list->count + 1) * sizeof *grown);
+	if (!grown)
+		return SDL_ENUM_FAILURE;
+	list->items = grown;
+	list->items[list->count] = SDL_strdup(name);
+	if (!list->items[list->count])
+		return SDL_ENUM_FAILURE;
+	++list->count;
+	return SDL_ENUM_CONTINUE;
+}
+
+static void FreeNames(NameList* list) {
+	for (size_t i = 0; i < list->count; ++i)
+		SDL_free(list->items[i]);
+	free(list->items);
+	memset(list, 0, sizeof *list);
+}
+
+/* Children first, then the folder. Only used on folders the importer made
+ * itself ("<folder>.staging" and "<folder>.old"). */
+static void RemoveTree(const char* path) {
+	SDL_PathInfo info;
+	if (!SDL_GetPathInfo(path, &info))
+		return;
+	if (info.type == SDL_PATHTYPE_DIRECTORY) {
+		NameList names = { 0 };
+		SDL_EnumerateDirectory(path, CollectName, &names);
+		for (size_t i = 0; i < names.count; ++i) {
+			char child[TIE_REMASTER_PATH_MAX];
+			if (snprintf(child, sizeof child, "%s/%s", path, names.items[i]) < (int)sizeof child)
+				RemoveTree(child);
+		}
+		FreeNames(&names);
+	}
+	SDL_RemovePath(path);
+}
+
+/* ---- Default folder -------------------------------------------------------------- */
+
+bool TieRemasterFolder_Default(const char* tie98, const char* tie95, char* out, size_t cap) {
+	const char* games = tie98 && tie98[0] ? tie98 : tie95;
+	if (!games || !games[0])
+		return false;
+	char parent[TIE_REMASTER_PATH_MAX];
+	if (snprintf(parent, sizeof parent, "%s", games) >= (int)sizeof parent)
+		return false;
+	size_t n = strlen(parent);
+	while (n > 1 && (parent[n - 1] == '/' || parent[n - 1] == '\\'))
+		parent[--n] = '\0';
+	while (n > 0 && parent[n - 1] != '/' && parent[n - 1] != '\\')
+		--n;
+	if (n == 0)
+		return false;
+	parent[n] = '\0'; /* keeps the separator */
+	return snprintf(out, cap, "%sTFRemastered", parent) < (int)cap;
+}
+
+/* ---- Status -------------------------------------------------------------------------- */
+
+static char* ReadManifest(const char* folder) {
+	char path[TIE_REMASTER_PATH_MAX];
+	if (snprintf(path, sizeof path, "%s/%s", folder, TIE_REMASTER_MANIFEST) >= (int)sizeof path)
+		return NULL;
+	size_t size = 0;
+	void* data = SDL_LoadFile(path, &size);
+	if (!data)
+		return NULL;
+	/* SDL_LoadFile ends the data with a zero byte. */
+	return data;
+}
+
+static bool ReadFormat(const char* text, int* format) {
+	for (const char* line = text; line && *line;) {
+		if (strncmp(line, "format:", 7) == 0) {
+			*format = atoi(line + 7);
+			return true;
+		}
+		line = strchr(line, '\n');
+		if (line)
+			++line;
+	}
+	return false;
+}
+
+TieRemasterStatus TieRemasterFolder_Status(const char* folder, char* detail, size_t cap) {
+	char note[128] = "";
+	TieRemasterStatus status = TIE_REMASTER_STATUS_NONE;
+	NameList names = { 0 };
+	if (folder && folder[0] && IsDir(folder))
+		SDL_EnumerateDirectory(folder, CollectName, &names);
+	bool ours = false, foreign = false, any = false;
+	for (size_t i = 0; i < names.count; ++i) {
+		const char* name = names.items[i];
+		if (name[0] == '.')
+			continue; /* files that the OS adds */
+		any = true;
+		if (!strcmp(name, "Music") || !strcmp(name, "skyboxes") || !strcmp(name, "cockpits") ||
+			!strcmp(name, "ships") || !strcmp(name, TIE_REMASTER_MANIFEST))
+			ours = true;
+		else
+			foreign = true;
+	}
+	FreeNames(&names);
+	if (any) {
+		char* text = foreign || !ours ? NULL : ReadManifest(folder);
+		int format = 0;
+		if (foreign) {
+			status = TIE_REMASTER_STATUS_FOREIGN;
+		} else if (text && ReadFormat(text, &format)) {
+			char date[32] = "";
+			const char* line = strstr(text, "imported:");
+			if (line)
+				sscanf(line + 9, " %31[0-9-]", date);
+			status = format == TIE_REMASTER_FORMAT ? TIE_REMASTER_STATUS_READY : TIE_REMASTER_STATUS_OLD_FORMAT;
+			snprintf(note, sizeof note,
+					 status == TIE_REMASTER_STATUS_READY ? "Imported %s." : "Imported %s, in an older format.",
+					 date[0] ? date : "earlier");
+		} else {
+			status = TIE_REMASTER_STATUS_INCOMPLETE;
+			snprintf(note, sizeof note, "An earlier import did not finish.");
+		}
+		SDL_free(text);
+	}
+	if (detail && cap)
+		snprintf(detail, cap, "%s", note);
+	return status;
+}
+
+/* ---- Applying a staged import at start ------------------------------------------- */
+
+bool TieRemasterFolder_ApplyStaged(const char* folder) {
+	char staging[TIE_REMASTER_PATH_MAX], old[TIE_REMASTER_PATH_MAX];
+	if (!folder || !folder[0] || EndsWithSeparator(folder) ||
+		snprintf(staging, sizeof staging, "%s.staging", folder) >= (int)sizeof staging ||
+		snprintf(old, sizeof old, "%s.old", folder) >= (int)sizeof old || !IsDir(staging))
+		return false;
+	if (TieRemasterFolder_Status(staging, NULL, 0) != TIE_REMASTER_STATUS_READY) {
+		RemoveTree(staging); /* an import that did not finish */
+		return false;
+	}
+	if (IsDir(old))
+		RemoveTree(old);
+	const bool had_folder = IsDir(folder);
+	if (had_folder && !SDL_RenamePath(folder, old))
+		return false;
+	if (!SDL_RenamePath(staging, folder)) {
+		if (had_folder)
+			SDL_RenamePath(old, folder);
+		return false;
+	}
+	if (had_folder)
+		RemoveTree(old);
+	return true;
+}

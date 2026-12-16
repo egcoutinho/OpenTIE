@@ -42,11 +42,20 @@ if(TIE_ENABLE_DEBUG_UI)
         debug/directional_shadow_inspector.cpp)
 endif()
 
+# The TFRemastered folder: where it is, whether it is usable, a staged import. SDL
+# only, so it is built with or without the importer.
+add_library(tie_remastered_folder STATIC setup/remastered_folder.c)
+target_include_directories(tie_remastered_folder PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tie_remastered_folder PUBLIC aeron)
+set_target_properties(tie_remastered_folder PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+tie_enable_warnings(tie_remastered_folder)
+
 target_include_directories(tie PRIVATE
     ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(tie PRIVATE
     tie_core
-    tie_remaster)
+    tie_remaster
+    tie_remastered_folder)
 target_compile_definitions(tie PRIVATE
     TIE_SHADER_RELATIVE_DIR="${TIE_SHADER_RELATIVE_DIR}"
     TIE_VERSION_STRING="${TIE_DISPLAY_VERSION}")
@@ -170,7 +179,7 @@ if(TIE_BUILD_IMPORTER)
     add_library(tie_remastered_import STATIC remastered_import/import.c)
     target_include_directories(tie_remastered_import PUBLIC ${CMAKE_SOURCE_DIR}/src)
     target_link_libraries(tie_remastered_import
-        PUBLIC aeron
+        PUBLIC aeron tie_remastered_folder
         PRIVATE xwau_files xwau_import_lib aeron_environment_bake_lib)
     set_target_properties(tie_remastered_import PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
     tie_enable_warnings(tie_remastered_import)

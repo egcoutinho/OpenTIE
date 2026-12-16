@@ -47,11 +47,6 @@ static void SetPhase(TieRemasterImportProgress* progress, TieRemasterImportPhase
 
 static void Step(TieRemasterImportProgress* progress) { Aeron_AtomicAdd(&progress->done, 1); }
 
-static bool EndsWithSeparator(const char* path) {
-	const size_t n = strlen(path);
-	return n && (path[n - 1] == '/' || path[n - 1] == '\\');
-}
-
 /* Whether `inner` is `outer` or inside it (both are given as typed). */
 static bool IsInside(const char* inner, const char* outer) {
 	char a[TIE_REMASTER_PATH_MAX], b[TIE_REMASTER_PATH_MAX];
@@ -72,23 +67,6 @@ static bool IsInside(const char* inner, const char* outer) {
 }
 
 /* ---- Destination, source and status --------------------------------------- */
-
-bool TieRemasterImport_DefaultDestination(const char* tie98, const char* tie95, char* out, size_t cap) {
-	const char* games = tie98 && tie98[0] ? tie98 : tie95;
-	if (!games || !games[0])
-		return false;
-	char parent[TIE_REMASTER_PATH_MAX];
-	snprintf(parent, sizeof parent, "%s", games);
-	size_t n = strlen(parent);
-	while (n > 1 && (parent[n - 1] == '/' || parent[n - 1] == '\\'))
-		parent[--n] = '\0';
-	while (n > 0 && parent[n - 1] != '/' && parent[n - 1] != '\\')
-		--n;
-	if (n == 0)
-		return false;
-	parent[n] = '\0'; /* keeps the separator */
-	return PathFormat(out, cap, "%sTFRemastered", parent);
-}
 
 bool TieRemasterImport_CheckSource(const char* source, char* message, size_t cap) {
 	static const char* const required[] = { "Music", "Effects", "Missions" };
@@ -112,82 +90,6 @@ bool TieRemasterImport_CheckSource(const char* source, char* message, size_t cap
 	return true;
 }
 
-static bool ReadFormat(const char* folder, int* format) {
-	char path[TIE_REMASTER_PATH_MAX];
-	if (!PathFormat(path, sizeof path, "%s/%s", folder, TIE_REMASTER_MANIFEST))
-		return false;
-	size_t size = 0;
-	char* text = ReadWholeFile(path, &size);
-	if (!text)
-		return false;
-	bool found = false;
-	for (const char* line = text; line && *line;) {
-		if (strncmp(line, "format:", 7) == 0) {
-			*format = atoi(line + 7);
-			found = true;
-			break;
-		}
-		line = strchr(line, '\n');
-		if (line)
-			++line;
-	}
-	free(text);
-	return found;
-}
-
-static void ReadImportedDate(const char* folder, char* out, size_t cap) {
-	char path[TIE_REMASTER_PATH_MAX];
-	out[0] = '\0';
-	if (!PathFormat(path, sizeof path, "%s/%s", folder, TIE_REMASTER_MANIFEST))
-		return;
-	size_t size = 0;
-	char* text = ReadWholeFile(path, &size);
-	if (!text)
-		return;
-	const char* line = strstr(text, "imported:");
-	if (line)
-		sscanf(line + 9, " %31[0-9-]", out);
-	free(text);
-	(void)cap;
-}
-
-TieRemasterStatus TieRemasterImport_Status(const char* folder, char* detail, size_t cap) {
-	char note[128] = "";
-	TieRemasterStatus status = TIE_REMASTER_STATUS_NONE;
-	size_t count = 0;
-	char** names = folder && folder[0] && IsDir(folder) ? ListDir(folder, false, &count) : NULL;
-	bool ours = false, foreign = false, any = false;
-	for (size_t i = 0; i < count; ++i) {
-		if (names[i][0] == '.')
-			continue; /* files that the OS adds */
-		any = true;
-		if (!strcmp(names[i], "Music") || !strcmp(names[i], "skyboxes") || !strcmp(names[i], "cockpits") ||
-			!strcmp(names[i], "ships") || !strcmp(names[i], TIE_REMASTER_MANIFEST))
-			ours = true;
-		else
-			foreign = true;
-	}
-	FreeList(names, count);
-	if (any) {
-		int format = 0;
-		if (foreign)
-			status = TIE_REMASTER_STATUS_FOREIGN;
-		else if (ours && ReadFormat(folder, &format)) {
-			char date[32];
-			ReadImportedDate(folder, date, sizeof date);
-			status = format == TIE_REMASTER_FORMAT ? TIE_REMASTER_STATUS_READY : TIE_REMASTER_STATUS_OLD_FORMAT;
-			snprintf(note, sizeof note, status == TIE_REMASTER_STATUS_READY ? "Imported %s." : "Imported %s, in an older format.",
-					 date[0] ? date : "earlier");
-		} else
-			status = TIE_REMASTER_STATUS_INCOMPLETE;
-	}
-	if (status == TIE_REMASTER_STATUS_INCOMPLETE)
-		snprintf(note, sizeof note, "An earlier import did not finish.");
-	if (detail && cap)
-		snprintf(detail, cap, "%s", note);
-	return status;
-}
-
 bool TieRemasterImport_Check(const TieRemasterImportOptions* options, char* message, size_t cap) {
 	if (message && cap)
 		message[0] = '\0';
@@ -203,7 +105,7 @@ bool TieRemasterImport_Check(const TieRemasterImportOptions* options, char* mess
 		return false;
 	}
 	char note[128];
-	switch (TieRemasterImport_Status(dest, note, sizeof note)) {
+	switch (TieRemasterFolder_Status(dest, note, sizeof note)) {
 	case TIE_REMASTER_STATUS_FOREIGN:
 		snprintf(message, cap, "This folder already has other files. Choose an empty folder or a new one.");
 		return false;
@@ -499,7 +401,7 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 		Fail(progress, "%s", note);
 		goto done;
 	}
-	const TieRemasterStatus status = TieRemasterImport_Status(options->destination, NULL, 0);
+	const TieRemasterStatus status = TieRemasterFolder_Status(options->destination, NULL, 0);
 	staged = status == TIE_REMASTER_STATUS_READY || status == TIE_REMASTER_STATUS_OLD_FORMAT;
 	if (!PathFormat(target, sizeof target, staged ? "%s.staging" : "%s", options->destination)) {
 		Fail(progress, "The destination path is too long.");
@@ -543,31 +445,4 @@ done:
 	Aeron_AtomicStore(&progress->result, (int)result);
 	Aeron_AtomicStore(&progress->finished, 1);
 	return result;
-}
-
-/* ---- Applying a staged import at start --------------------------------------------- */
-
-bool TieRemasterImport_ApplyStaged(const char* folder) {
-	char staging[TIE_REMASTER_PATH_MAX], old[TIE_REMASTER_PATH_MAX];
-	if (!folder || !folder[0] || EndsWithSeparator(folder) ||
-		!PathFormat(staging, sizeof staging, "%s.staging", folder) ||
-		!PathFormat(old, sizeof old, "%s.old", folder) || !IsDir(staging))
-		return false;
-	if (TieRemasterImport_Status(staging, NULL, 0) != TIE_REMASTER_STATUS_READY) {
-		RemoveTree(staging); /* an import that did not finish */
-		return false;
-	}
-	if (IsDir(old))
-		RemoveTree(old);
-	const bool had_folder = IsDir(folder);
-	if (had_folder && !SDL_RenamePath(folder, old))
-		return false;
-	if (!SDL_RenamePath(staging, folder)) {
-		if (had_folder)
-			SDL_RenamePath(old, folder);
-		return false;
-	}
-	if (had_folder)
-		RemoveTree(old);
-	return true;
 }

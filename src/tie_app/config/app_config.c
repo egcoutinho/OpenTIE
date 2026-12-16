@@ -171,7 +171,7 @@ static bool TieAppConfig_ValidateSchemaKeys(const AeronConfigFile* document, boo
 											size_t capacity) {
 	VALIDATE_KEYS(document, "", warn, "version", "paths", "remastered", "audio", "ui", "frontend", "flight",
 				  "input", "video", "render", "pbr", "point_lights");
-	VALIDATE_KEYS(document, "paths", warn, "installations", "tfremastered_cache");
+	VALIDATE_KEYS(document, "paths", warn, "installations", "remastered");
 	VALIDATE_KEYS(document, "remastered", warn, "enabled", "cockpit_3d");
 	VALIDATE_KEYS(document, "paths.installations", warn, "tie95", "tie98", "tftc");
 	VALIDATE_KEYS(document, "audio", warn, "midi_backend", "music", "sb16_filter",
@@ -430,8 +430,8 @@ static bool TieAppConfig_ParseComplete(const AeronConfigFile* document,
 								 sizeof out->tie98_data, error, capacity) ||
 		!TieAppConfig_ReadString(document, "paths.installations.tftc", out->tftc_data,
 								 sizeof out->tftc_data, error, capacity) ||
-		!TieAppConfig_ReadString(document, "paths.tfremastered_cache", out->tfremastered_cache,
-								 sizeof out->tfremastered_cache, error, capacity) ||
+		!TieAppConfig_ReadString(document, "paths.remastered", out->remastered_folder,
+								 sizeof out->remastered_folder, error, capacity) ||
 		!TieAppConfig_ReadBool(document, "remastered.enabled", &out->remastered, error, capacity) ||
 		!TieAppConfig_ReadBool(document, "remastered.cockpit_3d", &out->remastered_cockpit_3d, error,
 							   capacity) ||

@@ -16,7 +16,8 @@ extern "C" {
  * past the jump into its ending. Pieces without a loop jump repeat whole. */
 typedef struct TieTftcImc TieTftcImc;
 
-/* Opens `path` under the TFTC-C installation (TIE_FILE_ROOT_TFTC); NULL when
+/* Opens `path` under the TFRemastered folder (TIE_FILE_ROOT_REMASTERED), where
+ * the importer copied TFTC-C's music; NULL when
  * it is missing or not a 16-bit IMC sound. */
 TieTftcImc* TieTftcImc_Open(const char* path);
 int TieTftcImc_Rate(const TieTftcImc* imc);

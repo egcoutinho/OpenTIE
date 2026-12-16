@@ -82,12 +82,12 @@ void TieFlightCockpit3d_Configure(bool enabled, const char* cache_dir) {
 	if (!enabled)
 		return;
 	if (!cache_dir || !cache_dir[0]) {
-		Aeron_LogWarn("tie.cockpit3d", "3D cockpit requested but paths.tfremastered_cache is empty; using the 2D cockpit");
+		Aeron_LogWarn("tie.cockpit3d", "3D cockpit requested but there is no Remastered folder; using the 2D cockpit");
 		return;
 	}
 	g_cockpit3d.vfs = AeronVfs_Create(&(AeronVfsConfig) { .asset_root = cache_dir });
 	if (!g_cockpit3d.vfs) {
-		Aeron_LogWarn("tie.cockpit3d", "could not open the TFRemastered cache folder %s; using the 2D cockpit",
+		Aeron_LogWarn("tie.cockpit3d", "could not open the Remastered folder %s; using the 2D cockpit",
 					  cache_dir);
 		return;
 	}
@@ -138,7 +138,7 @@ void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap
 	uint8_t* bytes = NULL;
 	size_t size = 0;
 	if (!AeronVfs_ReadAll(g_cockpit3d.vfs, AERON_VFS_ROOT_ASSET, path, COCKPIT3D_MAX_BYTES, &bytes, &size)) {
-		Aeron_LogWarn("tie.cockpit3d", "cannot read %s from the TFRemastered cache; using the 2D cockpit", path);
+		Aeron_LogWarn("tie.cockpit3d", "cannot read %s from the Remastered folder; using the 2D cockpit", path);
 		return;
 	}
 	const bool built = Aeron_FlightModelBuildMemory(bytes, size, path, &s->model);

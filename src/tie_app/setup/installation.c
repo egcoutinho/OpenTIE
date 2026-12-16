@@ -245,6 +245,24 @@ bool TieInstallation_ValidateTftc(const char* path, char* error, size_t capacity
 	return valid;
 }
 
+bool TieInstallation_OpenRemastered(TieInstallation* installation, const char* path, char* error,
+									size_t capacity) {
+	if (installation)
+		memset(installation, 0, sizeof *installation);
+	if (!installation || !path || !path[0] || strlen(path) >= sizeof installation->root)
+		return TieInstallation_InstallationError(error, capacity, "The Remastered folder path is invalid: %s.",
+												 path ? path : "");
+	AeronVfs* vfs = AeronVfs_Create(&(AeronVfsConfig) { .asset_root = path });
+	if (!vfs || !AeronVfs_SetRootOptions(vfs, AERON_VFS_ROOT_ASSET, AERON_VFS_ROOT_OPTION_CASE_INSENSITIVE_LOOKUP)) {
+		AeronVfs_Destroy(vfs);
+		return TieInstallation_InstallationError(error, capacity, "Could not open the Remastered folder: %s.",
+												 path);
+	}
+	installation->vfs = vfs;
+	snprintf(installation->root, sizeof installation->root, "%s", path);
+	return true;
+}
+
 void TieInstallation_Close(TieInstallation* installation) {
 	if (!installation)
 		return;
@@ -257,7 +275,7 @@ void TieInstallation_SetClose(TieInstallationSet* installations) {
 		return;
 	TieInstallation_Close(&installations->tie95);
 	TieInstallation_Close(&installations->tie98);
-	TieInstallation_Close(&installations->tftc);
+	TieInstallation_Close(&installations->remastered);
 	memset(installations, 0, sizeof *installations);
 }
 

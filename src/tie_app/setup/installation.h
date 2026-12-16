@@ -26,10 +26,10 @@ typedef struct TieInstallation {
 typedef struct TieInstallationSet {
 	TieInstallation tie95;
 	TieInstallation tie98;
-	TieInstallation tftc; /* optional; version field unused */
+	TieInstallation remastered; /* the TFRemastered folder; version field unused */
 	bool has_tie95;
 	bool has_tie98;
-	bool has_tftc;
+	bool has_remastered;
 } TieInstallationSet;
 
 bool TieInstallation_Classify(const char* path, TieGameVersion* out_version, char* error,
@@ -40,6 +40,9 @@ void TieInstallation_Close(TieInstallation* installation);
 bool TieInstallation_OpenTftc(TieInstallation* installation, const char* path, char* error,
 							  size_t error_capacity);
 bool TieInstallation_ValidateTftc(const char* path, char* error, size_t error_capacity);
+/* Opens the TFRemastered folder (a complete import; see remastered_folder.h). */
+bool TieInstallation_OpenRemastered(TieInstallation* installation, const char* path, char* error,
+									size_t error_capacity);
 void TieInstallation_SetClose(TieInstallationSet* installations);
 const TieInstallation* TieInstallation_Get(const TieInstallationSet* installations, TieGameVersion version);
 

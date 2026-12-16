@@ -25,6 +25,7 @@
 #include "tie_app/settings/settings.h"
 #include "tie_app/settings/video_options.h"
 #include "tie_app/setup/installation.h"
+#include "tie_app/setup/remastered_folder.h"
 #include "tie_app/setup/setup.h"
 #include "tie_app/ui.h"
 #include "tie_remaster/remaster.h"
@@ -74,29 +75,6 @@ static void TieApplication_WarnMidiFallback(const char* reason) {
 	};
 	if (!Aeron_ShowMessageBox(&options, NULL))
 		Aeron_LogError("tie.audio", "could not display the MIDI fallback warning");
-	else
-		Aeron_RaiseWindow();
-}
-
-static void TieApplication_WarnTftcDisabled(const char* reason) {
-	static const AeronMessageBoxButton button = {
-		.id = 0,
-		.label = "OK",
-		.is_default = 1,
-		.is_cancel = 1,
-	};
-	char message[1400];
-	snprintf(message, sizeof message, "%s\n\nThe game will run without TFTC-C assets this session.", reason);
-	Aeron_LogWarn("tie.tftc", "%s", message);
-	const AeronMessageBoxOptions options = {
-		.kind = AERON_MESSAGE_BOX_WARNING,
-		.title = "TFTC-C Assets Disabled",
-		.message = message,
-		.buttons = &button,
-		.button_count = 1,
-	};
-	if (!Aeron_ShowMessageBox(&options, NULL))
-		Aeron_LogError("tie.tftc", "could not display the TFTC-C warning");
 	else
 		Aeron_RaiseWindow();
 }
@@ -334,30 +312,40 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 	Aeron_LogInfo("tie.audio", "SB16 digital PCM filter %s",
 				  app_config.requested.sb16_filter_enabled ? "enabled" : "disabled");
 	Aeron_PumpEvents();
-	char tftc_warning[1280] = { 0 };
-	const char* tftc_settings_warning = "";
-	{
-		const bool from_cli = launch->tftc_data && launch->tftc_data[0];
-		const char* tftc_path = from_cli ? launch->tftc_data : app_config.requested.tftc_data;
-		if (tftc_path[0]) {
-			installations.has_tftc = TieInstallation_OpenTftc(&installations.tftc, tftc_path, tftc_warning,
-															   sizeof tftc_warning);
-			if (installations.has_tftc) {
-				Aeron_LogInfo("tie.tftc", "TFTC-C assets available from %s", installations.tftc.root);
-			} else {
-				TieApplication_WarnTftcDisabled(tftc_warning);
-				if (!from_cli)
-					tftc_settings_warning = tftc_warning;
-			}
+	/* The Remastered folder: where the user chose, or "TFRemastered" beside the
+	 * games. TFTC-C itself is only the source of the import, so it is not opened
+	 * here. */
+	char remastered_folder[TIE_REMASTER_PATH_MAX] = "";
+	if (app_config.requested.remastered_folder[0])
+		snprintf(remastered_folder, sizeof remastered_folder, "%s", app_config.requested.remastered_folder);
+	else
+		TieRemasterFolder_Default(installations.has_tie98 ? installations.tie98.root : NULL,
+								  installations.has_tie95 ? installations.tie95.root : NULL, remastered_folder,
+								  sizeof remastered_folder);
+	if (remastered_folder[0]) {
+		if (TieRemasterFolder_ApplyStaged(remastered_folder))
+			Aeron_LogInfo("tie.remastered", "Applied the new import in %s", remastered_folder);
+		char detail[160];
+		const TieRemasterStatus folder_status = TieRemasterFolder_Status(remastered_folder, detail, sizeof detail);
+		if (folder_status == TIE_REMASTER_STATUS_READY) {
+			installations.has_remastered = TieInstallation_OpenRemastered(
+				&installations.remastered, remastered_folder, config_error, sizeof config_error);
+			if (installations.has_remastered)
+				Aeron_LogInfo("tie.remastered", "Remastered folder %s. %s", remastered_folder, detail);
+			else
+				Aeron_LogWarn("tie.remastered", "%s", config_error);
+		} else if (folder_status != TIE_REMASTER_STATUS_NONE) {
+			Aeron_LogWarn("tie.remastered", "Remastered folder %s is not usable: %s Import again from Settings.",
+						  remastered_folder, detail);
 		}
 	}
 
-	/* Remastered mode needs TFTC-C and TIE98. Without them this run is
-	 * classic and the saved choice is left as it is. Remastered always flies
+	/* Remastered mode needs an imported Remastered folder and TIE98. Without
+	 * them this run is classic and the saved choice is left as it is. Remastered always flies
 	 * on the TIE98 engine (the HD scene backend needs it). */
-	const bool remastered = app_config.requested.remastered && installations.has_tftc && tie98_installation;
+	const bool remastered = app_config.requested.remastered && installations.has_remastered && tie98_installation;
 	if (app_config.requested.remastered && !remastered)
-		Aeron_LogWarn("tie.remastered", "Remastered needs the TFTC-C and TIE98 installations; running classic");
+		Aeron_LogWarn("tie.remastered", "Remastered needs the TIE98 installation and an imported Remastered folder; running classic");
 	if (remastered) {
 		if (launch_config.flight_profile.version != TIE_GAME_VERSION_TIE98) {
 			TieAppConfig forced = app_config.requested;
@@ -372,15 +360,15 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 	}
 	/* Every Remastered feature is set up here, also with the mode off, so the
 	 * Remastered hotkey can switch it on while playing. */
-	if (installations.has_tftc && tie98_installation)
-		TieRemasteredMode_Configure(remastered, app_config.requested.tfremastered_cache,
-									app_config.requested.remastered_cockpit_3d);
+	TieRemasteredMode_Configure(remastered,
+								installations.has_remastered && tie98_installation ? installations.remastered.root : "",
+								app_config.requested.remastered_cockpit_3d);
 
-	/* TFTC music needs a usable TFTC-C installation; without one this run
-	 * uses iMUSE and the saved choice is left as it is. */
+	/* TFTC music plays from the Remastered folder; without one this run uses
+	 * iMUSE and the saved choice is left as it is. */
 	TieMusicSource music_source = app_config.requested.music_source;
-	if (music_source == TIE_MUSIC_TFTC && !installations.has_tftc) {
-		Aeron_LogWarn("tie.audio", "TFTC music needs a valid TFTC-C installation; using iMUSE");
+	if (music_source == TIE_MUSIC_TFTC && !installations.has_remastered) {
+		Aeron_LogWarn("tie.audio", "TFTC music needs an imported Remastered folder; using iMUSE");
 		music_source = TIE_MUSIC_IMUSE;
 	}
 
@@ -393,7 +381,7 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 		.application_vfs = vfs,
 		.tie95_vfs = installations.has_tie95 ? installations.tie95.vfs : NULL,
 		.tie98_vfs = tie98_installation ? tie98_installation->vfs : NULL,
-		.tftc_vfs = installations.has_tftc ? installations.tftc.vfs : NULL,
+		.remastered_vfs = installations.has_remastered ? installations.remastered.vfs : NULL,
 		.frontend_version = launch_config.frontend_version,
 		.flight_version = launch_config.flight_profile.version,
 	};
@@ -489,8 +477,7 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 	if (!Aeron_FatalErrorRequested()) {
 		char settings_error[768];
 		if (!TieSettings_Init(&app_ui, &app_config, installations.has_tie95, installations.has_tie98,
-							  installations.has_tftc, tftc_settings_warning, settings_error,
-							  sizeof settings_error))
+							  installations.has_remastered, settings_error, sizeof settings_error))
 			Aeron_RequestFatalError("Settings Menu Error", settings_error);
 	}
 	if (startup_cmd) {

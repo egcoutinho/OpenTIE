@@ -53,7 +53,7 @@ static struct {
 	bool available;
 	bool has_tie95;
 	bool has_tie98;
-	bool has_tftc;
+	bool has_remastered; /* a usable TFRemastered folder was opened at startup */
 	bool widescreen_at_launch;
 	bool remastered_live; /* Remastered mode is on now (forces TIE98 flight) */
 	bool open;
@@ -62,7 +62,6 @@ static struct {
 	int exit_confirmation_open;
 	int page;
 	char error[1280];
-	char tftc_warning[1280];
 	AeronUiFilePicker* path_picker;
 	TiePathPickerTarget path_picker_target;
 	TieControllerSettings controller;
@@ -250,8 +249,8 @@ static void TieSettings_LaunchRestartNotice(AeronUiContext* ui) {
 		AeronUi_Error(ui, "Some changes will take effect after restarting the game.");
 }
 
-bool TieSettings_Init(TieUi* ui, TieAppConfigState* config, bool has_tie95, bool has_tie98, bool has_tftc,
-					  const char* tftc_warning, char* error, size_t error_capacity) {
+bool TieSettings_Init(TieUi* ui, TieAppConfigState* config, bool has_tie95, bool has_tie98,
+					  bool has_remastered, char* error, size_t error_capacity) {
 	TieAppLiveFlightOptions flight;
 	TieAppLiveAudioOptions audio;
 	TieInflightOptions inflight;
@@ -261,8 +260,7 @@ bool TieSettings_Init(TieUi* ui, TieAppConfigState* config, bool has_tie95, bool
 	g_settings.ui = TieUi_Context(ui);
 	g_settings.has_tie95 = has_tie95;
 	g_settings.has_tie98 = has_tie98;
-	g_settings.has_tftc = has_tftc;
-	snprintf(g_settings.tftc_warning, sizeof g_settings.tftc_warning, "%s", tftc_warning ? tftc_warning : "");
+	g_settings.has_remastered = has_remastered;
 	if (!g_settings.ui || !config) {
 		snprintf(error, error_capacity, "invalid settings menu initialization arguments");
 		return false;
@@ -298,7 +296,7 @@ bool TieSettings_Init(TieUi* ui, TieAppConfigState* config, bool has_tie95, bool
 		return false;
 	}
 	g_settings.widescreen_at_launch = config->requested.video.widescreen;
-	g_settings.remastered_live = config->requested.remastered && has_tftc && has_tie98;
+	g_settings.remastered_live = config->requested.remastered && has_remastered && has_tie98;
 	g_settings.available = true;
 	return true;
 }
@@ -336,7 +334,7 @@ bool TieSettings_Flush(char* error, size_t error_capacity) {
 
 bool TieSettings_SwitchMusicSource(TieMusicSource source) {
 	const TieMusicSource running = TieMusicPolicy_Source();
-	if (!g_settings.has_tftc || source == running || (running != TIE_MUSIC_IMUSE && running != TIE_MUSIC_TFTC) ||
+	if (!g_settings.has_remastered || source == running || (running != TIE_MUSIC_IMUSE && running != TIE_MUSIC_TFTC) ||
 		(source != TIE_MUSIC_IMUSE && source != TIE_MUSIC_TFTC))
 		return false;
 	TieMusicPolicy_SwitchSource(source);
@@ -358,7 +356,7 @@ void TieSettings_ToggleMusicSource(void) {
  * renderer), both installations and a usable TFRemastered folder. */
 static bool TieSettings_CanSwitchRemastered(void) {
 	const TieFlightProfile* flight = TieProfile_Flight();
-	return g_settings.has_tftc && g_settings.has_tie98 && TieRemasteredMode_Available() && flight &&
+	return g_settings.has_remastered && g_settings.has_tie98 && TieRemasteredMode_Available() && flight &&
 		   flight->version == TIE_GAME_VERSION_TIE98;
 }
 
@@ -372,7 +370,7 @@ static void TieSettings_ApplyRemastered(bool on) {
 void TieSettings_ToggleRemastered(void) {
 	if (!g_settings.available)
 		return;
-	if (!g_settings.has_tftc || !g_settings.has_tie98 || !TieRemasteredMode_Available()) {
+	if (!g_settings.has_remastered || !g_settings.has_tie98 || !TieRemasteredMode_Available()) {
 		TieRuntime_FlightNotice("Remastered is not available");
 		return;
 	}
@@ -710,7 +708,6 @@ static void TieSettings_DrawPathPicker(AeronUiContext* ui) {
 		destination = launch.sc55_rom_directory;
 	else if (g_settings.path_picker_target == TIE_PATH_PICKER_TFTC) {
 		destination = launch.tftc_data;
-		g_settings.tftc_warning[0] = '\0';
 	}
 	snprintf(destination, TIE_GAME_DATA_PATH_MAX, "%s", selected_path);
 	if (!TieLaunchOptions_Set(&launch))
@@ -751,12 +748,8 @@ static void TieSettings_GamePage(AeronUiContext* ui) {
 										  AERON_UI_INPUT_TEXT_NONE);
 	if (path_result & AERON_UI_INPUT_TEXT_ACTION_ACTIVATED)
 		TieSettings_OpenTftcPicker(launch.tftc_data);
-	if (path_result & AERON_UI_INPUT_TEXT_CHANGED)
-		g_settings.tftc_warning[0] = '\0';
 	launch_changed |= (path_result & AERON_UI_INPUT_TEXT_CHANGED) != 0;
-	if (g_settings.tftc_warning[0])
-		AeronUi_Error(ui, g_settings.tftc_warning);
-	if (g_settings.has_tftc && g_settings.has_tie98) {
+	if (g_settings.has_remastered && g_settings.has_tie98) {
 		int remastered = launch.remastered;
 		if (AeronUi_Toggle(ui, "Remastered", &remastered)) {
 			if (TieSettings_CanSwitchRemastered())
@@ -764,7 +757,7 @@ static void TieSettings_GamePage(AeronUiContext* ui) {
 			launch.remastered = remastered != 0;
 			launch_changed = true;
 		}
-		AeronUi_Help(ui, "Uses TFTC-C assets where Remastered has them and TIE98 everywhere else. "
+		AeronUi_Help(ui, "Uses the imported TFTC-C assets where Remastered has them and TIE98 everywhere else. "
 						 "Forces the TIE98 flight engine. Ctrl+Alt+V switches it while playing with the "
 						 "TIE98 engine; otherwise it takes effect after a restart.");
 	}
@@ -948,8 +941,8 @@ static void TieSettings_AudioPage(AeronUiContext* ui) {
 	}
 	AeronUi_Spacer(ui, 8.0f);
 	AeronUi_Header(ui, "Music");
-	/* The sources this installation can play: CD Music needs TIE98, TFTC a
-	 * valid TFTC-C installation. */
+	/* The sources this installation can play: CD Music needs TIE98, TFTC an
+	 * imported Remastered folder. */
 	const char* music_source_labels[3];
 	TieMusicSource music_source_kinds[3];
 	int music_source_count = 0;
@@ -959,7 +952,7 @@ static void TieSettings_AudioPage(AeronUiContext* ui) {
 		music_source_labels[music_source_count] = "CD Music";
 		music_source_kinds[music_source_count++] = TIE_MUSIC_TIE98;
 	}
-	if (g_settings.has_tftc) {
+	if (g_settings.has_remastered) {
 		music_source_labels[music_source_count] = "TFTC";
 		music_source_kinds[music_source_count++] = TIE_MUSIC_TFTC;
 	}
@@ -981,7 +974,7 @@ static void TieSettings_AudioPage(AeronUiContext* ui) {
 	}
 	if (launch.music_source != TIE_MUSIC_TIE98) {
 		if (launch.music_source == TIE_MUSIC_TFTC)
-			AeronUi_Help(ui, "Plays TFTC-C's digital soundtrack. This synthesizer plays TIE's iMUSE music where TFTC-C has none (most cutscenes, some screens, objective cues), and all of it when the TFTC-C folder is unavailable. Ctrl+Alt+S switches between iMUSE and TFTC while playing.");
+			AeronUi_Help(ui, "Plays TFTC-C's digital soundtrack, imported into the Remastered folder. This synthesizer plays TIE's iMUSE music where TFTC-C has none (most cutscenes, some screens, objective cues), and all of it when the Remastered folder is unavailable. Ctrl+Alt+S switches between iMUSE and TFTC while playing.");
 		const char* midi_backend_labels[3];
 		TieMidiBackendKind midi_backend_kinds[3];
 		int midi_backend_count = 0;

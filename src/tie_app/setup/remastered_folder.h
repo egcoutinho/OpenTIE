@@ -1,0 +1,46 @@
+#ifndef TIE_APP_SETUP_REMASTERED_FOLDER_H
+#define TIE_APP_SETUP_REMASTERED_FOLDER_H
+
+/*
+ * The TFRemastered folder: what the Remastered importer writes and the game
+ * reads.
+ *
+ *   TFRemastered/
+ *     remastered.yaml   written last; its presence marks a complete import
+ *     Music/            the TFTC-C soundtrack, copied as it is
+ *     skyboxes/         one KTX2 cube for each sky, and missions.tsv
+ *
+ * Only the game's own needs are here (where the folder is, whether it is
+ * usable, applying a staged re-import at start); the import itself is in
+ * remastered_import/import.h. Written with SDL only, so it is always built.
+ */
+
+#include <stdbool.h>
+#include <stddef.h>
+
+#define TIE_REMASTER_PATH_MAX 1100
+#define TIE_REMASTER_FORMAT 1
+#define TIE_REMASTER_MANIFEST "remastered.yaml"
+
+/* What a folder holds. */
+typedef enum TieRemasterStatus {
+	TIE_REMASTER_STATUS_NONE,       /* missing or empty */
+	TIE_REMASTER_STATUS_READY,      /* a complete import in the current format */
+	TIE_REMASTER_STATUS_OLD_FORMAT, /* a complete import in another format: import again */
+	TIE_REMASTER_STATUS_INCOMPLETE, /* an import that didn't finish */
+	TIE_REMASTER_STATUS_FOREIGN,    /* files that aren't an import: never written to */
+} TieRemasterStatus;
+
+/* The default folder: "TFRemastered" in the folder that holds the TIE98
+ * installation, or else the TIE95 one. Returns false when neither is set. */
+bool TieRemasterFolder_Default(const char* tie98, const char* tie95, char* out, size_t cap);
+
+/* What `folder` holds, with a one-line description in `detail` ("Imported
+ * 2026-12-15.", ...). Either output can be NULL. */
+TieRemasterStatus TieRemasterFolder_Status(const char* folder, char* detail, size_t cap);
+
+/* At start: if "<folder>.staging" holds a complete import, replaces `folder`
+ * with it. Returns true when it did. */
+bool TieRemasterFolder_ApplyStaged(const char* folder);
+
+#endif
