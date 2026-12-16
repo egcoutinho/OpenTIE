@@ -29,9 +29,8 @@
 #define TIE_REMASTER_SKY_MAX_FACE 2048
 #define TIE_REMASTER_MAX_MISSIONS 256
 /* Raise it when a change makes the same TFTC-C files give different explosion output. */
-#define TIE_REMASTER_EXPLOSIONS_VERSION 1
-/* TFTC-C's explosion pictures are 512 x 512, one every 64 ms, as OpenXWA's importer bakes them. */
-#define TIE_REMASTER_EXPLOSION_SIDE 512
+#define TIE_REMASTER_EXPLOSIONS_VERSION 2
+/* TFTC-C's explosion pictures play one every 64 ms, as OpenXWA's importer bakes them. */
 #define TIE_REMASTER_EXPLOSION_FPS 15.625
 
 /* ---- Small helpers ------------------------------------------------------ */
@@ -381,10 +380,16 @@ static bool ImportSkyboxes(const char* source, const char* target, int jobs, Tie
 
 /* The explosion sprites of the original game, and the TFTC-C image group that replaces each one.
  * 128 is the starship explosion, so it gets a big one; 129 is also every warhead impact. The mission files
- * of TFTC-C don't say which group suits which species: change a line to try another. */
+ * of TFTC-C don't say which group suits which species: change a line to try another.
+ * 131 and 132 are the sparks of a laser hit and of an ion hit, which OpenXWA plays with the groups 3000 and 3001. */
 static const struct {
 	int species, group;
-} kExplosionPicks[] = { { 127, 2000 }, { 128, 2001 }, { 129, 2005 }, { 130, 2002 } };
+	const char* file; /* under the TFTC-C folder */
+} kExplosionPicks[] = {
+	{ 127, 2000, "Resdata/EXPLOSIONS.DAT" }, { 128, 2001, "Resdata/EXPLOSIONS.DAT" },
+	{ 129, 2005, "Resdata/EXPLOSIONS.DAT" }, { 130, 2002, "Resdata/EXPLOSIONS.DAT" },
+	{ 131, 3000, "Resdata/SPARKS.DAT" },     { 132, 3001, "Resdata/SPARKS.DAT" },
+};
 #define TIE_REMASTER_EXPLOSION_COUNT ((int)(sizeof kExplosionPicks / sizeof kExplosionPicks[0]))
 
 static void BakeReport(void* context, int error, const char* line) {
@@ -397,7 +402,12 @@ static void BakeReport(void* context, int error, const char* line) {
  * clip can play at any speed. Writes <dir>/<name>.yaml, <name>_colour.ktx2 and <name>_flow.ktx2. */
 static bool BakeExplosionGroup(const XwauDat* dat, int group, const int* ids, size_t count, const char* dir,
 							   const char* name, int jobs) {
-	const int side = TIE_REMASTER_EXPLOSION_SIDE;
+	XwauDatImageInfo first;
+	if (!XwauDat_GetImageInfo(dat, group, ids[0], &first) || first.width == 0 || first.width != first.height) {
+		Report(name, "the pictures are not square");
+		return false;
+	}
+	const int side = (int)first.width;
 	const int canvas_side = flat_canvas_side(side);
 	float** pictures = (float**)calloc(count, sizeof *pictures);
 	double* times = (double*)malloc(count * sizeof *times);
@@ -455,29 +465,33 @@ static bool BakeExplosionGroup(const XwauDat* dat, int group, const int* ids, si
 
 /* Converts the explosions of TFTC-C into flat flipbooks and writes explosions.tsv, one line for each:
  *   <species> <flipbook name> <size scale>
- * It is optional: a TFTC-C without EXPLOSIONS.DAT, or a group that does not convert, leaves those explosions
+ * It is optional: a TFTC-C without a DAT file, or a group that does not convert, leaves those sprites
  * as the original game's. *clips is the number of flipbooks written. */
 static bool ImportExplosions(const char* source, const char* target, int jobs, TieRemasterImportProgress* progress,
 							 int* clips) {
-	char dat_path[TIE_REMASTER_PATH_MAX], dir[TIE_REMASTER_PATH_MAX], tsv[TIE_REMASTER_PATH_MAX], error[256];
+	char dir[TIE_REMASTER_PATH_MAX], tsv[TIE_REMASTER_PATH_MAX];
 	SetPhase(progress, TIE_REMASTER_PHASE_EXPLOSIONS, TIE_REMASTER_EXPLOSION_COUNT);
-	if (!Xwau_FindFile(source, "Resdata/EXPLOSIONS.DAT", dat_path, sizeof dat_path)) {
-		Report("explosions", "TFTC-C has no EXPLOSIONS.DAT; the explosions keep the original art.");
-		return true;
-	}
 	if (!PathFormat(dir, sizeof dir, "%s/explosions", target) || !MakeDirs(dir) ||
 		!PathFormat(tsv, sizeof tsv, "%s/explosions.tsv", dir))
 		return Fail(progress, "Could not create %s. Check that the destination can be written to.", dir);
-	XwauDat* dat = XwauDat_Open(dat_path, error, sizeof error);
-	if (!dat) {
-		Report("explosions", "%s; the explosions keep the original art.", error);
-		return true;
-	}
 	char text[TIE_REMASTER_EXPLOSION_COUNT * 96 + 128];
 	size_t used = (size_t)snprintf(text, sizeof text, "# species flipbook size_scale (written by the importer)\n");
+	XwauDat* dat = NULL;
+	const char* open_file = NULL;
 	for (int i = 0; i < TIE_REMASTER_EXPLOSION_COUNT && !Cancelled(progress); ++i) {
+		const char* file = kExplosionPicks[i].file;
+		if (!open_file || strcmp(file, open_file) != 0) { /* the picks are listed file by file */
+			XwauDat_Close(dat);
+			dat = NULL;
+			open_file = file;
+			char dat_path[TIE_REMASTER_PATH_MAX], error[256];
+			if (!Xwau_FindFile(source, file, dat_path, sizeof dat_path))
+				Report(file, "TFTC-C has no %s; those sprites keep the original art.", file);
+			else if (!(dat = XwauDat_Open(dat_path, error, sizeof error)))
+				Report(file, "%s; those sprites keep the original art.", error);
+		}
 		const int* ids = NULL;
-		const size_t count = XwauDat_ListGroup(dat, kExplosionPicks[i].group, &ids);
+		const size_t count = dat ? XwauDat_ListGroup(dat, kExplosionPicks[i].group, &ids) : 0;
 		char name[32];
 		snprintf(name, sizeof name, "group_%d", kExplosionPicks[i].group);
 		if (count > 0 && BakeExplosionGroup(dat, kExplosionPicks[i].group, ids, count, dir, name, jobs)) {

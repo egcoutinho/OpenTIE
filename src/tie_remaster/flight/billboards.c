@@ -40,18 +40,19 @@
 /* ---- Remastered explosions --------------------------------------------------
  *
  * With Remastered mode on and a flipbook for the species (remastered_explosions.h), a big explosion is drawn as
- * a flat sprite of an Aeron flipbook, in place of the original sprite. The engine's explosion is short (about
+ * a flat sprite of an Aeron flipbook, in place of the original sprite; so are a hit's sparks (species 131 and 132). The engine's explosion is short (about
  * ten animation steps) while TFTC's clips last several seconds, so the clip plays on its own clock, from the
  * moment the explosion is first seen, and keeps playing after the engine ends the explosion: the state below is
  * its "ghost" until the clip is over. This is only a picture. The engine's timing, its lifetime and its point
  * light are not touched. */
 
-#define TIE_EXPLOSION_STATES 128
+#define TIE_EXPLOSION_STATES 256
 #define TIE_EXPLOSION_EMISSIVE 2.0f
 
 typedef struct TieExplosionState {
 	bool active;
 	bool seen;                /* the engine drew it in this Submit */
+	bool attached;            /* the engine still draws it; a ghost is not */
 	uint8_t species, parent_kind, last_idx;
 	uint16_t parent_slot;
 	int flipbook;             /* in the explosion pool */
@@ -120,13 +121,37 @@ static float TieExplosion_MaxFrameSize(const AeronSpriteAtlas* atlas, int axis) 
 	return largest;
 }
 
-/* Called for each big-explosion billboard of the snapshot that has a flipbook, in place of queueing it. */
+/* The state of a billboard's explosion: the one the engine has been drawing in its slot, or a new one. A
+ * state that the engine no longer draws is a ghost and is never taken over, so the next explosion in the same
+ * slot, such as the next laser hit, doesn't cut its clip short. When the pool is full the oldest is replaced. */
+static TieExplosionState* TieExplosion_StateFor(TieFlightBillboards* fb, const TieBillboardState* b, bool* is_new) {
+	TieExplosionState* free_state = NULL;
+	TieExplosionState* oldest = NULL;
+	for (int i = 0; i < TIE_EXPLOSION_STATES; ++i) {
+		TieExplosionState* s = &fb->explosions[i];
+		if (!s->active) {
+			if (!free_state)
+				free_state = s;
+			continue;
+		}
+		if (s->attached && s->species == b->species_idx && s->parent_kind == b->parent_kind &&
+			s->parent_slot == b->parent_slot && b->bitmap_idx >= s->last_idx) {
+			*is_new = false;
+			return s;
+		}
+		if (!oldest || s->start_us < oldest->start_us)
+			oldest = s;
+	}
+	*is_new = true;
+	return free_state ? free_state : oldest;
+}
+
+/* Called for each big-explosion or sparks billboard of the snapshot that has a flipbook, in place of queueing it. */
 static void TieExplosion_Touch(TieFlightBillboards* fb, const TieBillboardState* b, int flipbook, float scale,
 							   const TieFlightSpriteEntry* entry, float kx, float ky, float bias_world) {
-	TieExplosionState* s = &fb->explosions[b->parent_slot % TIE_EXPLOSION_STATES];
-	const bool same = s->active && s->species == b->species_idx && s->parent_kind == b->parent_kind &&
-					  s->parent_slot == b->parent_slot && b->bitmap_idx >= s->last_idx;
-	if (!same) { /* a new explosion in this slot */
+	bool is_new;
+	TieExplosionState* s = TieExplosion_StateFor(fb, b, &is_new);
+	if (is_new) { /* a new explosion */
 		memset(s, 0, sizeof *s);
 		s->active = true;
 		s->species = b->species_idx;
@@ -147,6 +172,7 @@ static void TieExplosion_Touch(TieFlightBillboards* fb, const TieBillboardState*
 		memcpy(s->pos, b->world_pos, sizeof s->pos);
 		s->pos_us = fb->clock_us;
 	}
+	s->attached = true;
 	s->seen = true;
 	s->seen_us = fb->clock_us;
 	s->flipbook = flipbook;
@@ -209,6 +235,7 @@ static int TieExplosion_SubmitAll(TieFlightBillboards* fb, AeronScene3D* scene, 
 			continue;
 		const bool live = s->seen;
 		s->seen = false;
+		s->attached = live; /* not drawn by the engine any more: a ghost, until its clip is over */
 		const float t = (float)(fb->clock_us - s->start_us) * 1e-6f;
 		if (t >= AeronFlipbookPool_Duration(pool, s->flipbook)) { /* the clip is over */
 			s->active = false;
@@ -405,7 +432,7 @@ bool TieFlightBillboards_Submit(TieFlightBillboards* fb, AeronScene3D* scene, Ae
 		const float bias_world = (float)b->bound_hwidth * TIE_CLASSIC_VERTEX_TO_WORLD_UNITS;
 
 		/* Remastered explosions are drawn from their state after this loop (TieExplosion_SubmitAll). */
-		if (b->species_idx >= TIE_SPECIES_BIG_EXPLOSION_1 && b->species_idx <= TIE_SPECIES_BIG_EXPLOSION_4) {
+		if (b->species_idx >= TIE_SPECIES_BIG_EXPLOSION_1 && b->species_idx <= TIE_SPECIES_ION_SPARKLE) {
 			float explosion_scale = 1.0f;
 			const int flipbook = TieRemasteredExplosions_Flipbook(b->species_idx, &explosion_scale);
 			if (flipbook >= 0) {
