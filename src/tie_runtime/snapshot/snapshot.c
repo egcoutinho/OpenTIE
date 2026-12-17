@@ -161,6 +161,7 @@ void TieSnapshotBuilder_BeginTick(void) {
 	slot->header.redraw_model = (uint8_t)s_redraw_model;
 	slot->header.flight_screen = TIE_FLIGHT_SCREEN_NORMAL;
 	slot->header.replay_mode = 0;
+	memset(&slot->header.replay_pod, 0, sizeof slot->header.replay_pod);
 	slot->header.flight_count = 0;
 	slot->header.static_count = 0;
 	slot->header.actor_2D_count = 0;
@@ -469,6 +470,8 @@ TieCursorState* TieSnapshotBuilder_CursorMut(void) { return &s_slots[s_cur].head
 TieFadeState* TieSnapshotBuilder_FadeMut(void) { return &s_slots[s_cur].header.fade; }
 
 TieCockpitState* TieSnapshotBuilder_CockpitMut(void) { return &s_slots[s_cur].header.cockpit; }
+
+TieReplayPodState* TieSnapshotBuilder_ReplayPodMut(void) { return &s_slots[s_cur].header.replay_pod; }
 
 TieBackdropSet* TieSnapshotBuilder_BackdropsMut(void) { return &s_slots[s_cur].header.backdrops; }
 

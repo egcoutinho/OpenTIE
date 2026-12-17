@@ -47,6 +47,7 @@
 #include "tie_runtime/runtime/profile.h"
 
 #include <imuse/hilevel.h>
+#include "tie_runtime/snapshot/snapshot_replay.h" /* SNAPSHOT-ONLY replay pod capture */
 #include <imuse/lolevel.h>
 #include <landru/error.h>
 #ifdef TIE_MODERN
@@ -569,6 +570,7 @@ void replayio_replayscreen(void) {
 		}
 		recordingreplay = 0;
 		replayviewmode = 1;
+		TieReplayPod_Begin(); /* SNAPSHOT-ONLY: the rewind below draws the first pod button */
 		if (TIE_DISPLAY_DX5)
 			FlightSurface_Lock();
 		{

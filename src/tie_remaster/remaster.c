@@ -111,6 +111,9 @@ typedef struct TieRemasterFlight {
 	uint8_t last_training_bonus_active;
 	uint8_t last_training_timer_min;
 	uint8_t last_training_timer_sec;
+	uint8_t last_flight_screen;
+	uint8_t last_replay_mode;
+	uint64_t last_replay_pod_hash;
 	bool rendered;
 	bool force_render;
 	bool render_suspended;
@@ -492,6 +495,7 @@ static bool TieRemaster_PreparePendingFlightRenderer(const TieSnapshot* snapshot
 static bool TieRemaster_FlightScreenImplemented(TieFlightScreen screen) {
 	switch (screen) {
 		case TIE_FLIGHT_SCREEN_NORMAL:
+		case TIE_FLIGHT_SCREEN_REPLAY_VIEWER: /* in-game replay: HD world + replay pod, see replay_pod */
 			return true;
 		default:
 			return false;
@@ -499,7 +503,12 @@ static bool TieRemaster_FlightScreenImplemented(TieFlightScreen screen) {
 }
 
 static bool TieRemaster_FlightRequiresClassicScreen(const TieSnapshot* snapshot) {
-	return snapshot && !TieRemaster_FlightScreenImplemented((TieFlightScreen)snapshot->flight_screen);
+	if (!snapshot)
+		return false;
+	/* The stand-alone film viewer (FILM panel) has no HD pod: it stays a classic screen. */
+	if (snapshot->flight_screen == TIE_FLIGHT_SCREEN_REPLAY_VIEWER && !snapshot->replay_pod.active)
+		return true;
+	return !TieRemaster_FlightScreenImplemented((TieFlightScreen)snapshot->flight_screen);
 }
 
 typedef struct TieRemasterMapQuadContext {
@@ -794,6 +803,20 @@ static bool TieRemaster_FlightCameraValid(const TieSnapshot* snapshot) {
 	return snapshot && snapshot->camera.fov_h_half_rad > 0.0f && snapshot->camera.fov_v_half_rad > 0.0f;
 }
 
+/* The paused replay screen changes (buttons, text) without the flight frame
+ * counter moving, so the pod contents count as a reason to redraw. */
+static uint64_t TieRemaster_ReplayPodHash(const TieSnapshot* snapshot) {
+	if (!snapshot->replay_pod.active)
+		return 0;
+	uint64_t hash = 1469598103934665603ull;
+	const uint8_t* bytes = (const uint8_t*)&snapshot->replay_pod;
+	for (size_t i = 0; i < sizeof snapshot->replay_pod; ++i) {
+		hash ^= bytes[i];
+		hash *= 1099511628211ull;
+	}
+	return hash;
+}
+
 static bool TieRemaster_FlightRenderDue(const TieSnapshot* snapshot) {
 	TieRemasterFlight* flight = &g_remaster.flight;
 	const TiePresentationLayout* presentation = TiePresentation_Layout();
@@ -811,7 +834,10 @@ static bool TieRemaster_FlightRenderDue(const TieSnapshot* snapshot) {
 		   flight->render_generation != presentation->render_generation ||
 		   flight->last_flight_frame != snapshot->flight_frame ||
 		   flight->last_mission_generation != snapshot->mission_load_generation ||
-		   flight->last_camera_valid != (uint8_t)camera_valid || training_bonus_changed;
+		   flight->last_camera_valid != (uint8_t)camera_valid || training_bonus_changed ||
+		   flight->last_flight_screen != snapshot->flight_screen ||
+		   flight->last_replay_mode != snapshot->replay_mode ||
+		   flight->last_replay_pod_hash != TieRemaster_ReplayPodHash(snapshot);
 }
 
 static void TieRemaster_FlightRenderCommitted(const TieSnapshot* snapshot) {
@@ -826,6 +852,9 @@ static void TieRemaster_FlightRenderCommitted(const TieSnapshot* snapshot) {
 	flight->last_training_timer_sec = snapshot->hud.training.timer_sec;
 	flight->last_training_score = snapshot->hud.training.score;
 	flight->last_training_bonus = snapshot->hud.training.bonus;
+	flight->last_flight_screen = snapshot->flight_screen;
+	flight->last_replay_mode = snapshot->replay_mode;
+	flight->last_replay_pod_hash = TieRemaster_ReplayPodHash(snapshot);
 }
 
 static void TieRemaster_SubmitFlightLayer(float alpha) {

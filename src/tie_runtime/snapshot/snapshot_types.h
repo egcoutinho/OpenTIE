@@ -786,6 +786,46 @@ typedef struct TieCockpitState {
 	uint16_t parts_shape_count;
 } TieCockpitState;
 
+/* ===== Replay pod =====
+ *
+ * The in-game replay viewer paints its control pod (CAMERA.LFD frame, the
+ * camerap.PNL button sprites and a few text windows) straight into the
+ * classic framebuffer. HD cannot read those pixels back, so the replay UI
+ * code records what it drew here. Only filled while an in-game replay is
+ * being viewed (`active`). */
+#define TIE_REPLAY_POD_BUTTONS 19 /* pairs of sprites: idx >> 1 */
+#define TIE_REPLAY_POD_TEXT_CLIP 0
+#define TIE_REPLAY_POD_TEXT_PERCENT 1
+#define TIE_REPLAY_POD_TEXT_TRACK_NAME 2
+#define TIE_REPLAY_POD_TEXT_TRACK_STATUS 3
+#define TIE_REPLAY_POD_TEXT_CHASE_NAME 4
+#define TIE_REPLAY_POD_TEXT_CHASE_STATUS 5
+#define TIE_REPLAY_POD_TEXT_MESSAGE 6
+#define TIE_REPLAY_POD_TEXTS 7
+
+typedef struct TieReplayPodButton {
+	uint8_t shown;  /* drawn at least once since the replay started */
+	uint8_t sprite; /* camerap.PNL shape index (the last one drawn here) */
+	int16_t x, y;   /* classic pixels */
+} TieReplayPodButton;
+
+typedef struct TieReplayPodText {
+	uint8_t active;   /* the window has been painted at least once */
+	uint8_t centered; /* festring_outstringcenter inside the bound */
+	uint8_t font;     /* festring_setfontsize: 1 = TINY64, 2 = MICRO64 */
+	uint8_t color;    /* logical text colour */
+	uint8_t bg;       /* logical clearwindow colour */
+	int16_t x, y;     /* cursor */
+	int16_t left, top, right, bottom; /* festring bound */
+	char text[TIE_UI_TEXT_MAX_CHARS];
+} TieReplayPodText;
+
+typedef struct TieReplayPodState {
+	uint8_t active;
+	TieReplayPodButton button[TIE_REPLAY_POD_BUTTONS];
+	TieReplayPodText text[TIE_REPLAY_POD_TEXTS];
+} TieReplayPodState;
+
 /* ===== Backdrop / skybox set =====
  *
  * `backdrp2_backdrop` draws a skybox of up to 3 visible cube faces
@@ -899,6 +939,8 @@ typedef struct TieSnapshot {
 	 * progress (panel still shown), 2 = viewing a recorded replay
 	 * (panel suppressed). */
 	uint8_t replay_mode;
+	/* In-game replay pod UI, drawn by the HD cockpit renderer. */
+	TieReplayPodState replay_pod;
 
 	TieCameraState camera;
 	/* VGA palette packed as ARGB uint32:

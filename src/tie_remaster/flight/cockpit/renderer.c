@@ -906,9 +906,10 @@ static bool TieCockpitRenderer_PrepareOriginalBase(TieCockpitRenderer* cg, Aeron
 		goto failed;
 	(void)complete_rows;
 	static const int threat_digit_fields[] = { TIE_HUDI_THREAT_SHIELD_PCT, TIE_HUDI_THREAT_HULL_PCT };
-	TieCockpitRenderer_ClearOriginalDigitFields(cg, &base, snap, palette, 20, COCKPIT_BG_THREAT,
-												threat_digit_fields,
-												sizeof threat_digit_fields / sizeof threat_digit_fields[0]);
+	if (!snap->replay_pod.active)
+		TieCockpitRenderer_ClearOriginalDigitFields(cg, &base, snap, palette, 20, COCKPIT_BG_THREAT,
+													threat_digit_fields,
+													sizeof threat_digit_fields / sizeof threat_digit_fields[0]);
 	if (!TieCockpitCoverage_Build(base.rgba, base.width, base.height, &coverage, &codec_error))
 		goto failed;
 	entry->base_tex = Aeron_ImageUploadRgba8(cmd, base.rgba, base.width, base.height, (size_t)base.width * 4,
@@ -973,9 +974,14 @@ static bool TieCockpitRenderer_PrepareOriginalParts(TieCockpitRenderer* cg, Aero
 			.param2 = source->param2,
 		};
 	}
-	if (!TieCockpitPartTransparency_Build(instruments, TIE_MAX_HUD_INSTRUMENTS, shapes.count, skips,
-										  &codec_error) ||
-		!TieCockpitShapeFrames_Build(&shapes, palette, skips, 253, &decoded, &codec_error))
+	if (snap->replay_pod.active) {
+		/* Replay pod buttons are blitted with skip colour 0 (replay_drawreplaybutton). */
+		memset(skips, 0, (size_t)shapes.count * sizeof *skips);
+	} else if (!TieCockpitPartTransparency_Build(instruments, TIE_MAX_HUD_INSTRUMENTS, shapes.count, skips,
+												 &codec_error)) {
+		goto failed;
+	}
+	if (!TieCockpitShapeFrames_Build(&shapes, palette, skips, 253, &decoded, &codec_error))
 		goto failed;
 	for (uint32_t index = 0; index < shapes.count; ++index) {
 		TieRgbaFrame* frame = &decoded.frames[index];
@@ -2789,6 +2795,125 @@ static bool TieCockpitRenderer_CockpitRecordLists(TieCockpitRenderer* cg, AeronC
 static bool TieCockpitRenderer_FlightHudRecordLists(TieCockpitRenderer* cg, AeronCommandBuffer* cmd, int rt_w,
 													int rt_h, const TieSnapshot* snap);
 
+static bool TieCockpitRenderer_ReplayPodRecordLists(TieCockpitRenderer* cg, AeronCommandBuffer* cmd, int rt_w,
+													int rt_h, const TieSnapshot* snap);
+
+/* In-game replay: loads CAMERA.LFD / camerap.PNL like a cockpit view (the
+ * snapshot describes them as one) and records the pod. */
+static bool TieCockpitRenderer_PrepareReplayPod(TieCockpitRenderer* cg, AeronCommandBuffer* cmd, int rt_w,
+												int rt_h, const TieSnapshot* snap) {
+	TieCockpitRendererEntry* entry = TieCockpitRenderer_FindOrAllocEntry(cg, &snap->cockpit);
+	if (!entry || !TieCockpitRenderer_EnsureCockpitAssets(cg, cmd, entry, snap))
+		return false;
+	int coord_w, coord_h;
+	TieCockpitRenderer_ResolveCoordFrame(entry, snap, &coord_w, &coord_h);
+	cg->pending_entry = entry;
+	cg->pending_space = TieCockpitRenderer_CockpitDrawSpace(coord_w, coord_h, rt_w, rt_h);
+	cg->pending_ready = TieCockpitRenderer_ReplayPodRecordLists(cg, cmd, rt_w, rt_h, snap);
+	return cg->pending_ready;
+}
+
+/* Copies a pod text with its 0xFE colour escapes remapped (the engine strings
+ * carry logical colours; the festring renderer wants palette indices). */
+static void TieCockpitRenderer_ReplayPodEncodeText(const char* source, char* out, size_t capacity) {
+	size_t o = 0;
+	for (size_t i = 0; source[i] && o + 1 < capacity; ++i) {
+		const uint8_t c = (uint8_t)source[i];
+		if (c == 0xFEu && source[i + 1] && o + 2 < capacity) {
+			out[o++] = (char)0xFE;
+			out[o++] = (char)TieCockpitText_RemapColor((uint8_t)source[++i]);
+		} else {
+			out[o++] = (char)c;
+		}
+	}
+	out[o] = '\0';
+}
+
+static bool TieCockpitRenderer_ReplayPodRecordLists(TieCockpitRenderer* cg, AeronCommandBuffer* cmd, int rt_w,
+													int rt_h, const TieSnapshot* snap) {
+	if (!cg || !cmd || !snap || !cg->pending_entry)
+		return false;
+	const TieCockpitRendererEntry* entry = cg->pending_entry;
+	const TieReplayPodState* pod = &snap->replay_pod;
+	const TieCockpitRendererDrawSpace* space = &cg->pending_space;
+	const int coord_w = space->coord_w, coord_h = space->coord_h;
+
+	TIE_GPU_PUSH(cmd, "Replay pod");
+	AeronDrawList_Begin(cg->before_pip_list, NULL, rt_w, rt_h, AERON_DRAWLIST2D_LOAD, NULL);
+	AeronDrawList_Begin(cg->after_pip_list, NULL, rt_w, rt_h, AERON_DRAWLIST2D_LOAD, NULL);
+	cg->record_list = cg->before_pip_list;
+
+	/* CAMERA.LFD frame, then the button sprites where the replay code last drew them. */
+	TieCockpitRenderer_DrawCockpitBase(cg, cmd, NULL, entry, coord_w, coord_h, (coord_h * 19) / 20, false);
+	for (int i = 0; i < TIE_REPLAY_POD_BUTTONS; ++i) {
+		const TieReplayPodButton* button = &pod->button[i];
+		if (button->shown)
+			TieCockpitRenderer_BlitInstrumentCel(cg, cmd, NULL, entry, coord_w, coord_h, (float)button->x,
+												 (float)button->y, button->sprite, 1.0f);
+	}
+
+	/* Text windows: clearwindow fill, then the string (clip = festring bound). */
+	if (cg->text_renderer) {
+		const float atlas_scale = TieCockpitRenderer_CockpitAtlasScaleFor(entry, coord_h);
+		const TieScene2dTextSpace text_space = {
+			.classic_w = coord_w,
+			.classic_h = coord_h,
+			.atlas_scale_x = atlas_scale,
+			.atlas_scale_y = atlas_scale,
+			.space_between_classic = 0.0f,
+			.fit = TIE_SCENE2D_TEXT_FIT_FILL,
+		};
+		for (int i = 0; i < TIE_REPLAY_POD_TEXTS; ++i) {
+			const TieReplayPodText* t = &pod->text[i];
+			if (!t->active || t->right <= t->left || t->bottom <= t->top)
+				continue;
+			float r, g, b;
+			TieCockpitRenderer_MsgColorToTint(snap, t->bg, &r, &g, &b);
+			const float fill[4] = { r, g, b, 1.0f };
+			AeronDrawList_AddFill(cg->record_list, space->fit_x + (float)t->left * space->scale_x,
+								  space->fit_y + (float)t->top * space->scale_y,
+								  (float)(t->right - t->left) * space->scale_x,
+								  (float)(t->bottom - t->top) * space->scale_y, fill, AERON_BLIT2D_BLEND_PMA,
+								  NULL);
+			if (!t->text[0])
+				continue;
+			char encoded[TIE_UI_TEXT_MAX_CHARS];
+			TieCockpitRenderer_ReplayPodEncodeText(t->text, encoded, sizeof encoded);
+			const uint8_t font_id = t->font == 1 ? FONT_TINY64 : FONT_MICRO64;
+			int x = t->x;
+			if (t->centered) {
+				const float width = TieScene2dTextRenderer_MeasureFestringClassic(
+					cg->text_renderer, TIE_FONT_DOMAIN_COCKPIT, font_id, &text_space, encoded);
+				x = t->left + (int)(((float)(t->right - t->left) - width) * 0.5f);
+				if (x < t->left)
+					x = t->left;
+			}
+			TieUIText record[1];
+			int count = 0;
+			if (!TieCockpitText_Push(record, &count, 1, (int16_t)x, t->y, encoded,
+									 TieCockpitText_RemapColor(t->color)))
+				continue;
+			record[0].font_id = font_id;
+			record[0].clip_left = t->left;
+			record[0].clip_top = t->top;
+			record[0].clip_right = (int16_t)(t->right + 1);
+			record[0].clip_bottom = (int16_t)(t->bottom + 1);
+			TieScene2dTextRenderer_RecordFestringScaled(cg->text_renderer, cg->record_list, coord_w, coord_h,
+														&text_space, record, count, snap->palette, space->fit_x,
+														space->fit_y, space->scale_x, space->scale_y,
+														space->target_w, space->target_h);
+		}
+	}
+
+	cg->record_list = NULL;
+	bool ok = AeronDrawList_Prepare(cg->before_pip_list, cmd) != 0;
+	ok = AeronDrawList_Prepare(cg->after_pip_list, cmd) != 0 && ok;
+	TIE_GPU_POP(cmd);
+	if (!ok)
+		Aeron_RequestFatalRendererError("replay pod draw-list preparation");
+	return ok;
+}
+
 bool TieCockpitRenderer_Prepare(TieCockpitRenderer* cg, AeronCommandBuffer* cmd, const TieSnapshot* snap) {
 	if (!cg)
 		return false;
@@ -2806,7 +2931,7 @@ bool TieCockpitRenderer_Prepare(TieCockpitRenderer* cg, AeronCommandBuffer* cmd,
 		return false;
 	if (snap->scene_kind != TIE_SCENE_FLIGHT)
 		return true;
-	if (snap->replay_mode == 2)
+	if (snap->replay_mode == 2 && !snap->replay_pod.active)
 		return true;
 
 	/* Original-installation fonts used by global flight HUD text must be
@@ -2823,6 +2948,10 @@ bool TieCockpitRenderer_Prepare(TieCockpitRenderer* cg, AeronCommandBuffer* cmd,
 		Aeron_RequestFatalRendererError("flight HUD render-target dimensions");
 		return false;
 	}
+
+	/* The in-game replay pod replaces the ship cockpit and its HUD. */
+	if (snap->replay_pod.active)
+		return TieCockpitRenderer_PrepareReplayPod(cg, cmd, rt_w, rt_h, snap);
 
 	/* View 18 hides the cockpit panel, not framebuffer-level flight HUD. The
 	 * Remastered 3D cockpit replaces the 2D art the same way. */
@@ -3064,7 +3193,7 @@ void TieCockpitRenderer_RenderInPass(TieCockpitRenderer* cg, AeronCommandBuffer*
 
 	const TieHudInstrument* pip = &snap->hud.instruments[2];
 	TieCockpitRendererHudWidgetKind kind = (TieCockpitRendererHudWidgetKind)hud_widget_kind[2];
-	if (cg->pending_entry && TieCockpitCommon_InstrumentActive(pip) &&
+	if (cg->pending_entry && !snap->replay_pod.active && TieCockpitCommon_InstrumentActive(pip) &&
 		TieCockpitRenderer_ViewAllowsWidget(snap->cockpit.view_idx, 2, kind)) {
 		TieCockpitRenderer_Draw3dcrt(cg, pass, cg->pending_entry, snap);
 	}

@@ -19,6 +19,7 @@
 #include "tie_runtime/runtime/bonus_countdown_task.h"
 #include "tie_runtime/runtime/profile.h"
 #include "tie_runtime/snapshot/snapshot_internal.h"
+#include "tie_runtime/snapshot/snapshot_replay.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -636,9 +637,45 @@ static void TieHudSnapshot_CaptureCockpit(void) {
 	}
 }
 
+/* In-game replay: the pod (CAMERA.LFD frame, camerap.PNL buttons) takes the
+ * place of the ship's cockpit. Reuses the cockpit state so the HD renderer
+ * loads the pod art through the same path as a cockpit view. */
+static void TieHudSnapshot_CaptureReplayPod(void) {
+	TieReplayPodState* pod = TieSnapshotBuilder_ReplayPodMut();
+	memset(pod, 0, sizeof *pod);
+	if (!replayviewmode || !maingameflag)
+		return;
+	TieReplayPod_Copy(pod);
+	pod->active = 1;
+
+	TieCockpitState* ck = TieSnapshotBuilder_CockpitMut();
+	const bool vga = (flightResolution == TIE_FLIGHT_RES_VGA);
+	ck->view_idx = 18; /* no ship cockpit: keeps the 3D cockpit and the flight widgets off */
+	ck->panel_loaded = 1;
+	ck->covers_allowed = 0;
+	ck->view_title_visible = 0;
+	ck->inherit_view = 0;
+	ck->mirrored_view = 0;
+	ck->view_yoffset = 0;
+	ck->view_x = 0;
+	ck->view_y = vga ? 17 : 40;
+	ck->view_width = vga ? 320 : 640;
+	ck->view_depth = vga ? 135 : 325;
+	memset(ck->view_name, 0, sizeof ck->view_name);
+	memcpy(ck->view_name, "CAMERA", 6);
+	memset(ck->view_title, 0, sizeof ck->view_title);
+	memset(ck->parts_basename, 0, sizeof ck->parts_basename);
+	memcpy(ck->parts_basename, "camera", 6);
+	/* camerap.PNL holds 18 sprites (buttons 0..17); the engine asks for 38 but the rest
+	 * is the stand-alone viewer's and does not exist in this file. */
+	ck->parts_shape_count = 18;
+	ck->pip_target_present = 0;
+}
+
 void TieHudSnapshot_Capture(void) {
 	TieHudSnapshot_CaptureHud();
 	TieHudSnapshot_CaptureCockpit();
+	TieHudSnapshot_CaptureReplayPod();
 }
 
 /* Copy a NUL-terminated string into a fixed-size buffer, truncating

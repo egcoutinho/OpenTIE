@@ -32,6 +32,7 @@
 #include "tie/user.h"
 #include "tie_runtime/runtime/profile.h"
 #include "tie_runtime/snapshot/snapshot_flight.h"
+#include "tie_runtime/snapshot/snapshot_replay.h" /* SNAPSHOT-ONLY replay pod capture */
 
 #include "../util/binio.h"
 #include "tie/xtimer.h"
@@ -747,6 +748,7 @@ void replay_drawreplaybutton(uint16_t btn_id) {
 	if (maingameflag) {
 		drawshape(farbufferptrs[REPLAY_BUTTON_SHAPE_BASE + idx], replaybuttonleft[idx][res],
 				  replaybuttontop[idx][res], 0, 0);
+		TieReplayPod_NoteButton(idx, replaybuttonleft[idx][res], replaybuttontop[idx][res]); /* SNAPSHOT-ONLY */
 	}
 
 	if (idx == 14 || idx == 32) {
@@ -755,6 +757,11 @@ void replay_drawreplaybutton(uint16_t btn_id) {
 		clearwindow();
 		festring_setbound(track_stat_left, track_stat_y, track_stat_right, track_stat_h);
 		clearwindow();
+		/* SNAPSHOT-ONLY: both windows are blank now */
+		TieReplayPod_NoteText(TIE_REPLAY_POD_TEXT_TRACK_NAME, track_name_left, track_name_y, track_name_right,
+							  track_name_h, track_name_left, track_name_y, 1, 2, 0x43, 0x40, "");
+		TieReplayPod_NoteText(TIE_REPLAY_POD_TEXT_TRACK_STATUS, track_stat_left, track_stat_y, track_stat_right,
+							  track_stat_h, track_stat_left, track_stat_y, 1, 2, 0x4E, 0x40, "");
 	}
 	if (idx == 15 || idx == 33) {
 		uint8_t sp;
@@ -765,6 +772,9 @@ void replay_drawreplaybutton(uint16_t btn_id) {
 		clearwindow();
 		festring_setcursor(track_name_left, track_name_y);
 		replay_outputobjectname(trackobject);
+		/* SNAPSHOT-ONLY: tempstring still holds the name, textcolor its colour */
+		TieReplayPod_NoteText(TIE_REPLAY_POD_TEXT_TRACK_NAME, track_name_left, track_name_y, track_name_right,
+							  track_name_h, track_name_left, track_name_y, 1, 2, textcolor, 0x40, tempstring);
 
 		sp = (trackobject >= 0x3800u) ? staticobjects[trackobject - 14336].species
 									  : objects[trackobject].ship_idx;
@@ -776,6 +786,9 @@ void replay_drawreplaybutton(uint16_t btn_id) {
 		festring_settextcolor(0x4E);
 		st = replay_getstatusnum(trackobject);
 		festring_outstringcenter((const uint8_t*)((const char**)statusstrings)[st]);
+		TieReplayPod_NoteText(TIE_REPLAY_POD_TEXT_TRACK_STATUS, track_stat_left, track_stat_y, track_stat_right,
+							  track_stat_h, track_stat_left, track_stat_y, 1, 2, 0x4E, 0x40,
+							  ((const char**)statusstrings)[st]); /* SNAPSHOT-ONLY */
 	}
 	if (idx == 16 || idx == 34) {
 		festring_setbound(chase_name_left, chase_name_y, chase_name_right, chase_name_h);
@@ -783,6 +796,11 @@ void replay_drawreplaybutton(uint16_t btn_id) {
 		clearwindow();
 		festring_setbound(chase_stat_left, chase_stat_y, chase_stat_right, chase_stat_h);
 		clearwindow();
+		/* SNAPSHOT-ONLY: both windows are blank now */
+		TieReplayPod_NoteText(TIE_REPLAY_POD_TEXT_CHASE_NAME, chase_name_left, chase_name_y, chase_name_right,
+							  chase_name_h, chase_name_left, chase_name_y, 1, 2, 0x43, 0x40, "");
+		TieReplayPod_NoteText(TIE_REPLAY_POD_TEXT_CHASE_STATUS, chase_stat_left, chase_stat_y, chase_stat_right,
+							  chase_stat_h, chase_stat_left, chase_stat_y, 1, 2, 0x4E, 0x40, "");
 		cameraposstate = 0;
 	}
 	if (idx == 17 || idx == 35) {
@@ -794,6 +812,9 @@ void replay_drawreplaybutton(uint16_t btn_id) {
 		clearwindow();
 		festring_setcursor(chase_name_left, chase_name_y);
 		replay_outputobjectname(replaycam.view_target_obj);
+		TieReplayPod_NoteText(TIE_REPLAY_POD_TEXT_CHASE_NAME, chase_name_left, chase_name_y, chase_name_right,
+							  chase_name_h, chase_name_left, chase_name_y, 1, 2, textcolor, 0x40,
+							  tempstring); /* SNAPSHOT-ONLY */
 
 		sp = (replaycam.view_target_obj >= 0x3800u) ? staticobjects[replaycam.view_target_obj - 14336].species
 													: objects[replaycam.view_target_obj].ship_idx;
@@ -805,6 +826,9 @@ void replay_drawreplaybutton(uint16_t btn_id) {
 		festring_settextcolor(0x4E);
 		st = replay_getstatusnum(replaycam.view_target_obj);
 		festring_outstringcenter((const uint8_t*)((const char**)statusstrings)[st]);
+		TieReplayPod_NoteText(TIE_REPLAY_POD_TEXT_CHASE_STATUS, chase_stat_left, chase_stat_y, chase_stat_right,
+							  chase_stat_h, chase_stat_left, chase_stat_y, 1, 2, 0x4E, 0x40,
+							  ((const char**)statusstrings)[st]); /* SNAPSHOT-ONLY */
 		cameraposstate = 1;
 	}
 }
@@ -940,6 +964,22 @@ void replay_outputclipname(void) {
 	clearwindow();
 	festring_settextcolor(0x43);
 	festring_outstringcenter((const uint8_t*)replayclipname);
+	{ /* SNAPSHOT-ONLY: same window, same text, for the HD replay pod */
+		int bl, bt, br, bb;
+		if (maingameflag) {
+			if (flightResolution == TIE_FLIGHT_RES_VGA) {
+				bl = 169; bt = 5; br = 206; bb = 11;
+			} else {
+				bl = 341; bt = 13; br = 411; bb = 22;
+			}
+		} else if (flightResolution == TIE_FLIGHT_RES_SVGA || flightResolution == TIE_FLIGHT_RES_SVGA_16 ||
+				   flightResolution == TIE_FLIGHT_RES_SVGA_D3D) {
+			bl = 260; bt = 360; br = 339; bb = 373;
+		} else {
+			bl = 130; bt = 150; br = 169; bb = 155;
+		}
+		TieReplayPod_NoteText(TIE_REPLAY_POD_TEXT_CLIP, bl, bt, br, bb, cx, cy, 1, 2, 0x43, 0x40, replayclipname);
+	}
 }
 
 // FUNCTION: TIE95 0x4646C
@@ -1102,6 +1142,13 @@ void replay_doreplayscreen(void) {
 						festring_settextcolor(0x4E);
 						last_chase_status = st;
 						festring_outstringcenter((const uint8_t*)((const char**)statusstrings)[st]);
+						if (maingameflag) /* SNAPSHOT-ONLY: the chase status window */
+							TieReplayPod_NoteText(TIE_REPLAY_POD_TEXT_CHASE_STATUS,
+												  flightResolution == TIE_FLIGHT_RES_VGA ? 230 : 464,
+												  flightResolution == TIE_FLIGHT_RES_VGA ? 167 : 402,
+												  flightResolution == TIE_FLIGHT_RES_VGA ? 268 : 532,
+												  flightResolution == TIE_FLIGHT_RES_VGA ? 172 : 411, cx, cy, 1, 2,
+												  0x4E, 0x40, ((const char**)statusstrings)[st]);
 					}
 				}
 				if (trackobject != 0xFFFFu) {
@@ -1138,6 +1185,13 @@ void replay_doreplayscreen(void) {
 						festring_settextcolor(0x4E);
 						last_track_status = st;
 						festring_outstringcenter((const uint8_t*)((const char**)statusstrings)[st]);
+						if (maingameflag) /* SNAPSHOT-ONLY: the track status window */
+							TieReplayPod_NoteText(TIE_REPLAY_POD_TEXT_TRACK_STATUS,
+												  flightResolution == TIE_FLIGHT_RES_VGA ? 230 : 464,
+												  flightResolution == TIE_FLIGHT_RES_VGA ? 181 : 436,
+												  flightResolution == TIE_FLIGHT_RES_VGA ? 268 : 532,
+												  flightResolution == TIE_FLIGHT_RES_VGA ? 186 : 445, cx, cy, 1, 2,
+												  0x4E, 0x40, ((const char**)statusstrings)[st]);
 					}
 				}
 			} else if (!updateactionflag) {
@@ -1204,6 +1258,18 @@ void replay_doreplayscreen(void) {
 				clearwindow();
 				festring_settextcolor(0x43);
 				panelrts_outnum(pct, 2, 2);
+				{ /* SNAPSHOT-ONLY: the two digits just painted */
+					char digits[4];
+					snprintf(digits, sizeof digits, "%02u", (unsigned)pct % 100u);
+					if (maingameflag) {
+						if (flightResolution == TIE_FLIGHT_RES_VGA)
+							TieReplayPod_NoteText(TIE_REPLAY_POD_TEXT_PERCENT, 154, 5, 165, 11, pct_cx, pct_cy,
+												  0, 2, 0x43, 0x40, digits);
+						else
+							TieReplayPod_NoteText(TIE_REPLAY_POD_TEXT_PERCENT, 310, 13, 327, 22, pct_cx, pct_cy,
+												  0, 2, 0x43, 0x40, digits);
+					}
+				}
 			}
 
 #ifdef TIE_MODERN
@@ -1222,6 +1288,9 @@ void replay_doreplayscreen(void) {
 						festring_setbound(0, 190, 320, 200);
 					}
 					clearwindow();
+					/* SNAPSHOT-ONLY: the message band is blank again */
+					TieReplayPod_NoteText(TIE_REPLAY_POD_TEXT_MESSAGE, 0, (int)msgLineTop, (int)screenXRes,
+										  (int)screenYRes, 2, (int)msgLineTop, 0, 1, 0x43, 0x2C, "");
 				}
 				replaymsgtimer = 0;
 #ifdef TIE_MODERN
@@ -1637,16 +1706,25 @@ void replay_replaymessage(uint16_t msg_id) {
 	}
 
 	last = 'x';
+	char pod_text[TIE_UI_TEXT_MAX_CHARS]; /* SNAPSHOT-ONLY: the message as painted */
+	size_t pod_len = 0;
+	const uint8_t pod_color = textcolor;
 	while (*p) {
 		unsigned char c = *p;
 		if (c == '[') {
 			++textcolor;
+			if (pod_len + 1 < sizeof pod_text)
+				pod_text[pod_len++] = '[';
 			++p;
 		} else if (c == ']') {
 			--textcolor;
+			if (pod_len + 1 < sizeof pod_text)
+				pod_text[pod_len++] = ']';
 			++p;
 		} else {
 			outchar(c);
+			if (pod_len + 1 < sizeof pod_text)
+				pod_text[pod_len++] = (char)c;
 			last = c;
 			++p;
 		}
@@ -1654,7 +1732,12 @@ void replay_replaymessage(uint16_t msg_id) {
 
 	if (last != '?' && last != '!' && last != ':' && last != ' ') {
 		outchar('.');
+		if (pod_len + 1 < sizeof pod_text)
+			pod_text[pod_len++] = '.';
 	}
+	pod_text[pod_len] = '\0';
+	TieReplayPod_NoteText(TIE_REPLAY_POD_TEXT_MESSAGE, 0, (int)msgLineTop, (int)screenXRes, (int)screenYRes, 2,
+						  (int)msgLineTop, 0, 1, pod_color, 0x2C, pod_text); /* SNAPSHOT-ONLY */
 
 	festring_setautofill(1);
 	outchar('\n');

@@ -65,6 +65,7 @@ TieCameraState* TieSnapshotBuilder_CameraMut(void);
 TieCursorState* TieSnapshotBuilder_CursorMut(void);
 TieFadeState* TieSnapshotBuilder_FadeMut(void);
 TieCockpitState* TieSnapshotBuilder_CockpitMut(void);
+TieReplayPodState* TieSnapshotBuilder_ReplayPodMut(void);
 TieBackdropSet* TieSnapshotBuilder_BackdropsMut(void);
 TieHyperspaceState* TieSnapshotBuilder_HyperspaceMut(void);
 uint32_t* TieSnapshotBuilder_PaletteMut(void); /* points to [256] */
