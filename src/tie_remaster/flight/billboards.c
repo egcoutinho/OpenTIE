@@ -48,6 +48,10 @@
 
 #define TIE_EXPLOSION_STATES 256
 #define TIE_EXPLOSION_EMISSIVE 2.0f
+#define TIE_SPECIES_FIRST_EFFECT TIE_SPECIES_BIG_EXPLOSION_1
+#define TIE_SPECIES_LAST_EFFECT TIE_SPECIES_EMBER_2
+#define TIE_ENGINE_TICKS_PER_S 236.0f
+#define TIE_EMBER_DEFAULT_LIFE_S 2.5f /* when the engine gives no timer: the mean of its 1 to 4 s */
 
 typedef struct TieExplosionState {
 	bool active;
@@ -55,6 +59,9 @@ typedef struct TieExplosionState {
 	bool attached;            /* the engine still draws it; a ghost is not */
 	uint8_t species, parent_kind, last_idx;
 	uint16_t parent_slot;
+	bool ember;               /* a flying burning fragment: its clip spans its life and it has no ghost */
+	float life_s;             /* an ember's life from its first sight, in seconds */
+	uint16_t last_ticks;      /* an ember's death_ticks at the last sighting */
 	int flipbook;             /* in the explosion pool */
 	uint64_t start_us;        /* render clock when it was first seen */
 	uint64_t seen_us;         /* render clock when it was last seen */
@@ -71,7 +78,21 @@ typedef struct TieExplosionState {
 typedef struct TieExplosionDraw {
 	TieExplosionState* s;
 	float z, t, pos[3];
+	float burn; /* 0..1 along an ember's life; 0 for the others */
 } TieExplosionDraw;
+
+static bool TieExplosion_IsEmber(uint8_t species) {
+	return species == TIE_SPECIES_EMBER_1 || species == TIE_SPECIES_EMBER_2;
+}
+
+#define TIE_EXPLOSION_FPS 15.625f /* the clips' frame rate, as the importer bakes them (TIE_REMASTER_EXPLOSION_FPS) */
+
+/* The first picture of each big explosion clip (groups 2000 to 2006) is a soft, low-detail glow. The clips start
+ * at their second picture, the small white flash. The sparks and embers play from their first picture. */
+static float TieExplosion_StartOffset(uint8_t species) {
+	return species >= TIE_SPECIES_BIG_EXPLOSION_1 && species <= TIE_SPECIES_BIG_EXPLOSION_4 ? 1.0f / TIE_EXPLOSION_FPS
+																						  : 0.0f;
+}
 
 struct TieFlightBillboards {
 	/* Borrowed from TieFlightRenderer and shared with the backdrop pass. */
@@ -135,7 +156,8 @@ static TieExplosionState* TieExplosion_StateFor(TieFlightBillboards* fb, const T
 			continue;
 		}
 		if (s->attached && s->species == b->species_idx && s->parent_kind == b->parent_kind &&
-			s->parent_slot == b->parent_slot && b->bitmap_idx >= s->last_idx) {
+			s->parent_slot == b->parent_slot && b->bitmap_idx >= s->last_idx &&
+			(!s->ember || b->death_ticks <= s->last_ticks)) {
 			*is_new = false;
 			return s;
 		}
@@ -157,6 +179,8 @@ static void TieExplosion_Touch(TieFlightBillboards* fb, const TieBillboardState*
 		s->species = b->species_idx;
 		s->parent_kind = b->parent_kind;
 		s->parent_slot = b->parent_slot;
+		s->ember = TieExplosion_IsEmber(b->species_idx);
+		s->life_s = b->death_ticks ? (float)b->death_ticks / TIE_ENGINE_TICKS_PER_S : TIE_EMBER_DEFAULT_LIFE_S;
 		s->start_us = fb->clock_us;
 		s->pos_us = fb->clock_us;
 		memcpy(s->pos, b->world_pos, sizeof s->pos);
@@ -177,6 +201,7 @@ static void TieExplosion_Touch(TieFlightBillboards* fb, const TieBillboardState*
 	s->seen_us = fb->clock_us;
 	s->flipbook = flipbook;
 	s->last_idx = b->bitmap_idx;
+	s->last_ticks = b->death_ticks;
 	s->rotation_bam = b->rotation_bam;
 	s->kx = kx;
 	s->ky = ky;
@@ -236,10 +261,22 @@ static int TieExplosion_SubmitAll(TieFlightBillboards* fb, AeronScene3D* scene, 
 		const bool live = s->seen;
 		s->seen = false;
 		s->attached = live; /* not drawn by the engine any more: a ghost, until its clip is over */
-		const float t = (float)(fb->clock_us - s->start_us) * 1e-6f;
-		if (t >= AeronFlipbookPool_Duration(pool, s->flipbook)) { /* the clip is over */
+		if (s->ember && !live) { /* the engine removes an ember without a trace: no ghost */
 			s->active = false;
 			continue;
+		}
+		const float elapsed = (float)(fb->clock_us - s->start_us) * 1e-6f;
+		const float duration = AeronFlipbookPool_Duration(pool, s->flipbook);
+		float t = elapsed, burn = 0.0f;
+		if (s->ember) { /* the whole clip plays across the ember's life, then holds its last picture */
+			burn = fminf(elapsed / s->life_s, 1.0f);
+			t = fminf(burn, 0.999f) * duration;
+		} else {
+			t = elapsed + TieExplosion_StartOffset(s->species); /* skips the first picture of a big explosion */
+			if (t >= duration) { /* the clip is over */
+				s->active = false;
+				continue;
+			}
 		}
 		float pw[3];
 		AeronWorld_LocalI32(origin, s->pos, pw);
@@ -255,6 +292,7 @@ static int TieExplosion_SubmitAll(TieFlightBillboards* fb, AeronScene3D* scene, 
 		q[n].s = s;
 		q[n].z = z;
 		q[n].t = t;
+		q[n].burn = burn;
 		memcpy(q[n].pos, pw, sizeof pw);
 		++n;
 	}
@@ -275,7 +313,11 @@ static int TieExplosion_SubmitAll(TieFlightBillboards* fb, AeronScene3D* scene, 
 		d.flipbook = q[i].s->flipbook;
 		d.time = q[i].t;
 		d.view_mask = 0; /* every view */
-		d.color[0] = d.color[1] = d.color[2] = TIE_EXPLOSION_EMISSIVE;
+		/* An ember goes from yellow-orange to black over its life, like OpenXWA's burning_fragment. */
+		const float e = TIE_EXPLOSION_EMISSIVE * (1.0f - q[i].burn);
+		d.color[0] = e;
+		d.color[1] = q[i].s->ember ? e * 0.7f : e;
+		d.color[2] = q[i].s->ember ? 0.0f : e;
 		d.color[3] = 1.0f;
 		TieExplosion_Corners(q[i].s, q[i].pos, q[i].z, cam_rows, d.corners);
 		added += AeronScene_AddFlatSprite(scene, &d) ? 1 : 0;
@@ -432,7 +474,7 @@ bool TieFlightBillboards_Submit(TieFlightBillboards* fb, AeronScene3D* scene, Ae
 		const float bias_world = (float)b->bound_hwidth * TIE_CLASSIC_VERTEX_TO_WORLD_UNITS;
 
 		/* Remastered explosions are drawn from their state after this loop (TieExplosion_SubmitAll). */
-		if (b->species_idx >= TIE_SPECIES_BIG_EXPLOSION_1 && b->species_idx <= TIE_SPECIES_ION_SPARKLE) {
+		if (b->species_idx >= TIE_SPECIES_FIRST_EFFECT && b->species_idx <= TIE_SPECIES_LAST_EFFECT) {
 			float explosion_scale = 1.0f;
 			const int flipbook = TieRemasteredExplosions_Flipbook(b->species_idx, &explosion_scale);
 			if (flipbook >= 0) {

@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define EXPLOSION_MAX_ENTRIES 8
+#define EXPLOSION_MAX_ENTRIES 16 /* only the size of the arrays below, not a limit of Aeron's flipbook pool */
 #define EXPLOSION_MANIFEST "explosions/explosions.tsv"
 #define EXPLOSION_MANIFEST_MAX_BYTES (64u * 1024u)
 

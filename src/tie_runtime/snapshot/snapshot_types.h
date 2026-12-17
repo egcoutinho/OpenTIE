@@ -325,6 +325,8 @@ typedef struct TieBillboardState {
 					* to 0 (parent is a craft slot whose own
 					* genus isn't informative — discriminate via
 					* parent_kind == TIE_BILLBOARD_LIGHTNING). */
+	uint16_t death_ticks; /* the parent object's remaining death_timer, in 1/236 s;
+						   * 0 = none (lightning captures, or no timer running). */
 } TieBillboardState;
 
 enum {

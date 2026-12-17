@@ -29,7 +29,7 @@
 #define TIE_REMASTER_SKY_MAX_FACE 2048
 #define TIE_REMASTER_MAX_MISSIONS 256
 /* Raise it when a change makes the same TFTC-C files give different explosion output. */
-#define TIE_REMASTER_EXPLOSIONS_VERSION 2
+#define TIE_REMASTER_EXPLOSIONS_VERSION 3
 /* TFTC-C's explosion pictures play one every 64 ms, as OpenXWA's importer bakes them. */
 #define TIE_REMASTER_EXPLOSION_FPS 15.625
 
@@ -389,6 +389,7 @@ static const struct {
 	{ 127, 2000, "Resdata/EXPLOSIONS.DAT" }, { 128, 2001, "Resdata/EXPLOSIONS.DAT" },
 	{ 129, 2005, "Resdata/EXPLOSIONS.DAT" }, { 130, 2002, "Resdata/EXPLOSIONS.DAT" },
 	{ 131, 3000, "Resdata/SPARKS.DAT" },     { 132, 3001, "Resdata/SPARKS.DAT" },
+	{ 133, 3004, "Resdata/SPARKS.DAT" },     { 134, 3004, "Resdata/SPARKS.DAT" },
 };
 #define TIE_REMASTER_EXPLOSION_COUNT ((int)(sizeof kExplosionPicks / sizeof kExplosionPicks[0]))
 
@@ -478,6 +479,7 @@ static bool ImportExplosions(const char* source, const char* target, int jobs, T
 	size_t used = (size_t)snprintf(text, sizeof text, "# species flipbook size_scale (written by the importer)\n");
 	XwauDat* dat = NULL;
 	const char* open_file = NULL;
+	bool baked[TIE_REMASTER_EXPLOSION_COUNT] = { false };
 	for (int i = 0; i < TIE_REMASTER_EXPLOSION_COUNT && !Cancelled(progress); ++i) {
 		const char* file = kExplosionPicks[i].file;
 		if (!open_file || strcmp(file, open_file) != 0) { /* the picks are listed file by file */
@@ -494,7 +496,13 @@ static bool ImportExplosions(const char* source, const char* target, int jobs, T
 		const size_t count = dat ? XwauDat_ListGroup(dat, kExplosionPicks[i].group, &ids) : 0;
 		char name[32];
 		snprintf(name, sizeof name, "group_%d", kExplosionPicks[i].group);
-		if (count > 0 && BakeExplosionGroup(dat, kExplosionPicks[i].group, ids, count, dir, name, jobs)) {
+		bool ok = false;
+		for (int j = 0; j < i && !ok; ++j) /* an earlier pick of this run already made this group */
+			ok = baked[j] && kExplosionPicks[j].group == kExplosionPicks[i].group;
+		if (!ok)
+			ok = count > 0 && BakeExplosionGroup(dat, kExplosionPicks[i].group, ids, count, dir, name, jobs);
+		baked[i] = ok;
+		if (ok) {
 			used += (size_t)snprintf(text + used, sizeof text - used, "%d %s 1.0\n", kExplosionPicks[i].species, name);
 			++*clips;
 		} else {
