@@ -53,6 +53,21 @@
 #define TIE_ENGINE_TICKS_PER_S 236.0f
 #define TIE_EMBER_DEFAULT_LIFE_S 2.5f /* when the engine gives no timer: the mean of its 1 to 4 s */
 
+/* The fire trail of an ember, with OpenXWA's values (fragment_trail, effects.yaml). Sizes, speeds and distances are
+ * in widths of the ember's picture: OpenXWA's metres divided by its burning fragment's 0.586 m. */
+#define TIE_TRAIL_RATE_PER_S 156.25f
+#define TIE_TRAIL_EMIT_S 1.576f /* the trail stops this long after the ember is first seen */
+#define TIE_TRAIL_LIFE_S 0.312f
+#define TIE_TRAIL_INHERIT 0.5f
+#define TIE_TRAIL_DRAG 0.0211864f
+#define TIE_TRAIL_SPEED_MIN 11.91f
+#define TIE_TRAIL_SPEED_MAX 21.18f
+#define TIE_TRAIL_DIST_MIN 0.375f
+#define TIE_TRAIL_DIST_MAX 0.667f
+#define TIE_TRAIL_SIZE_START 2.667f
+#define TIE_TRAIL_SIZE_END 0.1333f
+#define TIE_TRAIL_BIRTHS_PER_FRAME 512
+
 typedef struct TieExplosionState {
 	bool active;
 	bool seen;                /* the engine drew it in this Submit */
@@ -62,6 +77,7 @@ typedef struct TieExplosionState {
 	bool ember;               /* a flying burning fragment: its clip spans its life and it has no ghost */
 	float life_s;             /* an ember's life from its first sight, in seconds */
 	uint16_t last_ticks;      /* an ember's death_ticks at the last sighting */
+	float trail_carry;        /* the fraction of a trail puff not born yet */
 	int flipbook;             /* in the explosion pool */
 	uint64_t start_us;        /* render clock when it was first seen */
 	uint64_t seen_us;         /* render clock when it was last seen */
@@ -100,6 +116,12 @@ struct TieFlightBillboards {
 	/* The render clock of the last Submit, and the Remastered explosions that are playing. */
 	uint64_t clock_us;
 	TieExplosionState explosions[TIE_EXPLOSION_STATES];
+	/* The embers' trail: its ring's origin in the world (set when the ring is empty), the clock of the last
+	 * frame, and its random generator. */
+	bool trail_anchored;
+	int32_t trail_anchor[3];
+	double trail_prev_s;
+	uint32_t trail_rng;
 };
 
 /* Per-quad HDR emissive multiplier for billboards. Lightning is
@@ -218,8 +240,13 @@ static bool TieExplosion_AnyActive(const TieFlightBillboards* fb) {
 }
 
 void TieFlightBillboards_ResetExplosions(TieFlightBillboards* fb) {
-	if (fb)
-		memset(fb->explosions, 0, sizeof fb->explosions);
+	if (!fb)
+		return;
+	memset(fb->explosions, 0, sizeof fb->explosions);
+	AeronParticleRing* ring = TieRemasteredExplosions_TrailRing();
+	if (ring)
+		AeronParticleRing_Clear(ring);
+	fb->trail_anchored = false;
 }
 
 /* The picture's corners (top left, top right, bottom right, bottom left) in the scene, facing the camera, upright
@@ -246,6 +273,68 @@ static void TieExplosion_Corners(const TieExplosionState* s, const float pw[3], 
 	}
 }
 
+/* The trail has its own small random generator: the engine's must not be used, or the game would change. */
+static float TieTrail_Random(TieFlightBillboards* fb) {
+	uint32_t x = fb->trail_rng ? fb->trail_rng : 0x9E3779B9u;
+	x ^= x << 13;
+	x ^= x >> 17;
+	x ^= x << 5;
+	fb->trail_rng = x;
+	return (float)(x >> 8) * (1.0f / 16777216.0f);
+}
+
+/* Whether any puff of the trail may still be alive. */
+static bool TieTrail_Alive(const TieFlightBillboards* fb) {
+	AeronParticleRing* ring = TieRemasteredExplosions_TrailRing();
+	return ring && AeronParticleRing_Count(ring, (double)fb->clock_us * 1e-6) > 0;
+}
+
+/* The puffs of one live ember for the frame from prev_s to now_s: writes up to `room` births to `out` and returns
+ * how many. */
+static int TieTrail_Emit(TieFlightBillboards* fb, TieExplosionState* s, double prev_s, double now_s,
+						 AeronParticleBirth* out, int room) {
+	const float u = s->quad_w * s->kx; /* the ember's picture width in the scene */
+	if (u <= 0.0f)
+		return 0;
+	s->trail_carry += TIE_TRAIL_RATE_PER_S * (float)(now_s - prev_s);
+	int n = (int)s->trail_carry;
+	s->trail_carry -= (float)n;
+	if (n > room)
+		n = room;
+	float base[3];
+	AeronWorld_DeltaI32(s->pos, fb->trail_anchor, base);
+	for (int k = 0; k < n; ++k) {
+		AeronParticleBirth* b = &out[k];
+		memset(b, 0, sizeof *b);
+		b->time = prev_s + (now_s - prev_s) * ((double)k + 0.5) / (double)n;
+		const float z = 2.0f * TieTrail_Random(fb) - 1.0f;
+		const float a = 6.2831853f * TieTrail_Random(fb);
+		const float r = sqrtf(1.0f - z * z);
+		const float dir[3] = { r * cosf(a), r * sinf(a), z };
+		const float speed =
+			u * (TIE_TRAIL_SPEED_MIN + TieTrail_Random(fb) * (TIE_TRAIL_SPEED_MAX - TIE_TRAIL_SPEED_MIN));
+		const float dist = u * (TIE_TRAIL_DIST_MIN + TieTrail_Random(fb) * (TIE_TRAIL_DIST_MAX - TIE_TRAIL_DIST_MIN));
+		const float back = (float)(now_s - b->time); /* the ember has moved on since this puff's moment */
+		for (int j = 0; j < 3; ++j) {
+			b->position[j] = base[j] - s->vel[j] * back + dir[j] * dist;
+			b->velocity[j] = s->vel[j] * TIE_TRAIL_INHERIT + dir[j] * speed;
+		}
+		b->drag = TIE_TRAIL_DRAG;
+		b->lifetime = TIE_TRAIL_LIFE_S;
+		b->size_start = TIE_TRAIL_SIZE_START * u;
+		b->size_end = TIE_TRAIL_SIZE_END * u;
+		b->size_power = 2.0f;
+		b->opacity_start = 1.0f;
+		b->opacity_end = 0.1f;
+		const float e = TIE_EXPLOSION_EMISSIVE; /* orange to dark red */
+		b->color_start[0] = e;
+		b->color_start[1] = 0.447988f * e;
+		b->color_start[2] = 0.0331048f * e;
+		b->color_end[0] = 0.214041f * e;
+	}
+	return n;
+}
+
 /* Queues every active explosion: those the engine drew this frame at their position, the others (ghosts) at
  * their last position moved on at their last velocity. Flat sprites draw in the order they are added, so they
  * go farthest first. Returns how many were queued. */
@@ -254,6 +343,20 @@ static int TieExplosion_SubmitAll(TieFlightBillboards* fb, AeronScene3D* scene, 
 	const AeronFlipbookPool* pool = TieRemasteredExplosions_Pool();
 	TieExplosionDraw q[TIE_EXPLOSION_STATES];
 	int n = 0;
+	AeronParticleRing* ring = pool ? TieRemasteredExplosions_TrailRing() : NULL;
+	const double now_s = (double)fb->clock_us * 1e-6;
+	double dt_s = now_s - fb->trail_prev_s;
+	if (dt_s < 0.0) { /* the clock went back */
+		if (ring)
+			AeronParticleRing_Clear(ring);
+		dt_s = 0.0;
+	} else if (dt_s > 0.25) {
+		dt_s = 0.25;
+	}
+	if (ring && AeronParticleRing_Count(ring, now_s) == 0)
+		fb->trail_anchored = false; /* an empty ring starts near the next puff, so the places stay precise */
+	AeronParticleBirth births[TIE_TRAIL_BIRTHS_PER_FRAME];
+	int nb = 0;
 	for (int i = 0; pool && i < TIE_EXPLOSION_STATES; ++i) {
 		TieExplosionState* s = &fb->explosions[i];
 		if (!s->active)
@@ -277,6 +380,13 @@ static int TieExplosion_SubmitAll(TieFlightBillboards* fb, AeronScene3D* scene, 
 				s->active = false;
 				continue;
 			}
+		}
+		if (ring && s->ember && live && dt_s > 0.0 && elapsed < TIE_TRAIL_EMIT_S && nb < TIE_TRAIL_BIRTHS_PER_FRAME) {
+			if (!fb->trail_anchored) {
+				memcpy(fb->trail_anchor, s->pos, sizeof fb->trail_anchor);
+				fb->trail_anchored = true;
+			}
+			nb += TieTrail_Emit(fb, s, now_s - dt_s, now_s, births + nb, TIE_TRAIL_BIRTHS_PER_FRAME - nb);
 		}
 		float pw[3];
 		AeronWorld_LocalI32(origin, s->pos, pw);
@@ -322,6 +432,29 @@ static int TieExplosion_SubmitAll(TieFlightBillboards* fb, AeronScene3D* scene, 
 		TieExplosion_Corners(q[i].s, q[i].pos, q[i].z, cam_rows, d.corners);
 		added += AeronScene_AddFlatSprite(scene, &d) ? 1 : 0;
 	}
+	if (ring && fb->trail_anchored) {
+		for (int a = 1; a < nb; ++a) { /* insertion sort by birth time: the puffs of several embers interleave */
+			const AeronParticleBirth key = births[a];
+			int b = a - 1;
+			while (b >= 0 && births[b].time > key.time) {
+				births[b + 1] = births[b];
+				--b;
+			}
+			births[b + 1] = key;
+		}
+		if (nb > 0 && !AeronParticleRing_Add(ring, births, (uint32_t)nb))
+			Aeron_LogWarn("tie.remastered", "Remastered explosions: the trail ring refused a frame's puffs");
+		if (AeronParticleRing_Count(ring, now_s) > 0) {
+			AeronSceneParticlesDesc d;
+			memset(&d, 0, sizeof d);
+			d.ring = ring;
+			d.time = now_s;
+			d.prev_time = fb->trail_prev_s < now_s ? fb->trail_prev_s : now_s;
+			AeronWorld_LocalI32(origin, fb->trail_anchor, d.origin);
+			added += AeronScene_AddParticles(scene, &d);
+		}
+	}
+	fb->trail_prev_s = now_s;
 	return added;
 }
 
@@ -332,7 +465,7 @@ bool TieFlightBillboards_Submit(TieFlightBillboards* fb, AeronScene3D* scene, Ae
 	if (!fb || !scene || !cmd || !snap || !fcam)
 		return false;
 	fb->clock_us = clock_us;
-	if (!snap->billboard_count && !TieExplosion_AnyActive(fb))
+	if (!snap->billboard_count && !TieExplosion_AnyActive(fb) && !TieTrail_Alive(fb))
 		return false;
 
 	/* Convert engine-pixel sizes from the captured classic aperture to

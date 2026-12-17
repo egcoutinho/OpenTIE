@@ -16,6 +16,7 @@
 #include <stdint.h>
 
 #include "aeron/scene/flipbook_pool.h"
+#include "aeron/scene/particles.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -32,6 +33,10 @@ bool TieRemasteredExplosions_Prepare(void);
 
 /* The pool, or NULL when nothing is loaded. */
 const AeronFlipbookPool* TieRemasteredExplosions_Pool(void);
+
+/* The ring of the embers' trail puffs, on the pool's "trail" flipbook (a line "trail <flipbook name> <scale>" of
+ * explosions.tsv), or NULL when there is none. It is destroyed with the pool. */
+AeronParticleRing* TieRemasteredExplosions_TrailRing(void);
 
 /* Destroys the pool, so the next use loads it again from the folder. Called when Remastered mode is switched,
  * and at exit. */

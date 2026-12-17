@@ -29,9 +29,11 @@
 #define TIE_REMASTER_SKY_MAX_FACE 2048
 #define TIE_REMASTER_MAX_MISSIONS 256
 /* Raise it when a change makes the same TFTC-C files give different explosion output. */
-#define TIE_REMASTER_EXPLOSIONS_VERSION 3
+#define TIE_REMASTER_EXPLOSIONS_VERSION 5
 /* TFTC-C's explosion pictures play one every 64 ms, as OpenXWA's importer bakes them. */
 #define TIE_REMASTER_EXPLOSION_FPS 15.625
+/* The share of a big picture's side, from each edge, that fades out. */
+#define TIE_REMASTER_EXPLOSION_FEATHER 0.12f
 
 /* ---- Small helpers ------------------------------------------------------ */
 
@@ -385,17 +387,39 @@ static bool ImportSkyboxes(const char* source, const char* target, int jobs, Tie
 static const struct {
 	int species, group;
 	const char* file; /* under the TFTC-C folder */
+	int pictures;     /* how many of the group's pictures to use; 0 for all */
+	float scale;      /* the size scale written to explosions.tsv */
 } kExplosionPicks[] = {
-	{ 127, 2000, "Resdata/EXPLOSIONS.DAT" }, { 128, 2001, "Resdata/EXPLOSIONS.DAT" },
-	{ 129, 2005, "Resdata/EXPLOSIONS.DAT" }, { 130, 2002, "Resdata/EXPLOSIONS.DAT" },
-	{ 131, 3000, "Resdata/SPARKS.DAT" },     { 132, 3001, "Resdata/SPARKS.DAT" },
-	{ 133, 3004, "Resdata/SPARKS.DAT" },     { 134, 3004, "Resdata/SPARKS.DAT" },
+	{ 127, 2000, "Resdata/EXPLOSIONS.DAT", 0, 2.5f }, { 128, 2001, "Resdata/EXPLOSIONS.DAT", 0, 2.5f },
+	{ 129, 2005, "Resdata/EXPLOSIONS.DAT", 0, 2.5f }, { 130, 2002, "Resdata/EXPLOSIONS.DAT", 0, 2.5f },
+	{ 131, 3000, "Resdata/SPARKS.DAT", 0, 1.0f },     { 132, 3001, "Resdata/SPARKS.DAT", 0, 1.0f },
+	{ 133, 3004, "Resdata/SPARKS.DAT", 0, 1.0f },     { 134, 3004, "Resdata/SPARKS.DAT", 0, 1.0f },
+	/* species 0: the fire trail of the embers, the first picture of group 1000 (a soft round glow) */
+	{ 0, 1000, "Resdata/LIGHTINGEFFECTS.DAT", 1, 1.0f },
 };
 #define TIE_REMASTER_EXPLOSION_COUNT ((int)(sizeof kExplosionPicks / sizeof kExplosionPicks[0]))
 
 static void BakeReport(void* context, int error, const char* line) {
 	if (error)
 		Report((const char*)context, "%s", line);
+}
+
+/* Fades a picture's outer margin to nothing. TFTC's big explosion pictures have sparks that reach the edge of
+ * their canvas and are cut there, which shows as a straight edge when the picture is drawn large. `rgba` is
+ * premultiplied, so all four channels take the same factor. */
+static void FeatherEdges(float* rgba, int side) {
+	const float margin = TIE_REMASTER_EXPLOSION_FEATHER * (float)side;
+	for (int y = 0; y < side; ++y) {
+		const float dy = (float)(y < side - 1 - y ? y : side - 1 - y) + 0.5f;
+		for (int x = 0; x < side; ++x) {
+			const float dx = (float)(x < side - 1 - x ? x : side - 1 - x) + 0.5f;
+			float t = (dx < dy ? dx : dy) / margin;
+			t = t > 1.0f ? 1.0f : t;
+			const float m = t * t * (3.0f - 2.0f * t);
+			float* p = rgba + 4 * ((size_t)y * (size_t)side + (size_t)x);
+			p[0] *= m, p[1] *= m, p[2] *= m, p[3] *= m;
+		}
+	}
 }
 
 /* Bakes the images of one TFTC-C explosion group into a flat flipbook, the way OpenXWA's importer does: the
@@ -428,6 +452,8 @@ static bool BakeExplosionGroup(const XwauDat* dat, int group, const int* ids, si
 		ok = linear && pictures[k] && (int)image.width == side && (int)image.height == side;
 		if (ok) {
 			flat_linear_from_srgb8(image.rgba, pixels, linear);
+			if (side >= 256)
+				FeatherEdges(linear, side); /* the big explosions only */
 			flat_place_picture(linear, side, side, pictures[k], canvas_side, 0, 0, side, side);
 		} else if (linear && pictures[k]) {
 			Report(name, "image %d is %ux%u, not %dx%d", ids[k], image.width, image.height, side, side);
@@ -493,7 +519,9 @@ static bool ImportExplosions(const char* source, const char* target, int jobs, T
 				Report(file, "%s; those sprites keep the original art.", error);
 		}
 		const int* ids = NULL;
-		const size_t count = dat ? XwauDat_ListGroup(dat, kExplosionPicks[i].group, &ids) : 0;
+		size_t count = dat ? XwauDat_ListGroup(dat, kExplosionPicks[i].group, &ids) : 0;
+		if (kExplosionPicks[i].pictures > 0 && count > (size_t)kExplosionPicks[i].pictures)
+			count = (size_t)kExplosionPicks[i].pictures;
 		char name[32];
 		snprintf(name, sizeof name, "group_%d", kExplosionPicks[i].group);
 		bool ok = false;
@@ -503,10 +531,16 @@ static bool ImportExplosions(const char* source, const char* target, int jobs, T
 			ok = count > 0 && BakeExplosionGroup(dat, kExplosionPicks[i].group, ids, count, dir, name, jobs);
 		baked[i] = ok;
 		if (ok) {
-			used += (size_t)snprintf(text + used, sizeof text - used, "%d %s 1.0\n", kExplosionPicks[i].species, name);
+			if (kExplosionPicks[i].species > 0)
+				used += (size_t)snprintf(text + used, sizeof text - used, "%d %s %g\n", kExplosionPicks[i].species,
+										 name, (double)kExplosionPicks[i].scale);
+			else
+				used += (size_t)snprintf(text + used, sizeof text - used, "trail %s %g\n", name,
+										 (double)kExplosionPicks[i].scale);
 			++*clips;
 		} else {
-			Report(name, "not converted; species %d keeps the original art.", kExplosionPicks[i].species);
+			Report(name, "not converted; %s", kExplosionPicks[i].species > 0 ? "that sprite keeps the original art."
+																			 : "the embers get no trail.");
 		}
 		Step(progress);
 	}

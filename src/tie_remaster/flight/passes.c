@@ -711,8 +711,11 @@ static bool TieFlightRenderer_PrepareSceneGeneration(TieFlightRenderer* g, Aeron
 /* Remastered explosions: loads their flipbooks (only while the mode is active) and makes the sprites' shaders now,
  * outside a render pass, so the first explosion does not wait for them. Without flipbooks it does nothing. */
 static void TieFlightRenderer_WarmExplosions(TieFlightRenderer* g) {
-	if (g->scene && TieRemasteredExplosions_Prepare())
+	if (g->scene && TieRemasteredExplosions_Prepare()) {
 		(void)AeronScene_PrepareSprites(g->scene);
+		if (TieRemasteredExplosions_TrailRing())
+			(void)AeronScene_PrepareParticles(g->scene); /* the particles' shaders, so the first trail does not stall */
+	}
 }
 
 static bool TieFlightRenderer_WarmFlightSpecies(TieFlightRenderer* g, AeronCommandBuffer* cmd,

@@ -10,6 +10,7 @@
 
 #define EXPLOSION_MAX_ENTRIES 16 /* only the size of the arrays below, not a limit of Aeron's flipbook pool */
 #define EXPLOSION_MANIFEST "explosions/explosions.tsv"
+#define EXPLOSION_TRAIL_RING_PARTICLES 4096
 #define EXPLOSION_MANIFEST_MAX_BYTES (64u * 1024u)
 
 typedef struct TieRemasteredExplosionEntry {
@@ -24,9 +25,14 @@ static struct {
 	int count; /* entry i is flipbook i of the pool */
 	TieRemasteredExplosionEntry entries[EXPLOSION_MAX_ENTRIES];
 	AeronFlipbookPool* pool;
+	bool has_trail;
+	int trail_flipbook;
+	AeronParticleRing* trail_ring; /* on `pool`: destroyed before it */
 } g_explosions;
 
 void TieRemasteredExplosions_Release(void) {
+	if (g_explosions.trail_ring)
+		AeronParticleRing_Destroy(g_explosions.trail_ring); /* before its pool */
 	if (g_explosions.pool)
 		AeronFlipbookPool_Destroy(g_explosions.pool);
 	memset(&g_explosions, 0, sizeof g_explosions);
@@ -57,6 +63,19 @@ static void TieRemasteredExplosions_ReadManifest(void) {
 		line[n] = '\0';
 		if (line[0] == '#' || line[0] == '\0')
 			continue;
+		if (strncmp(line, "trail ", 6) == 0) { /* the embers' trail: a flipbook that no species asks for */
+			char tname[32];
+			float tscale = 1.0f;
+			if (sscanf(line + 6, "%31s %f", tname, &tscale) == 2) {
+				TieRemasteredExplosionEntry* e = &g_explosions.entries[g_explosions.count];
+				e->species = 0;
+				e->scale = tscale;
+				snprintf(e->yaml, sizeof e->yaml, "explosions/%s.yaml", tname);
+				g_explosions.has_trail = true;
+				g_explosions.trail_flipbook = g_explosions.count++;
+			}
+			continue;
+		}
 		int species = 0;
 		char name[32];
 		float scale = 1.0f;
@@ -89,11 +108,28 @@ static void TieRemasteredExplosions_LoadPool(void) {
 		sources[i].yaml_path = g_explosions.entries[i].yaml;
 	}
 	g_explosions.pool = AeronFlipbookPool_Load(sources, g_explosions.count);
-	if (!g_explosions.pool)
+	if (!g_explosions.pool) {
 		Aeron_LogWarn("tie.remastered", "Remastered explosions: no flipbook could be loaded; using the original sprites");
+		return;
+	}
+	if (g_explosions.has_trail && AeronFlipbookPool_IsFlat(g_explosions.pool, g_explosions.trail_flipbook)) {
+		AeronParticleRing* ring = AeronParticleRing_Create(g_explosions.pool, EXPLOSION_TRAIL_RING_PARTICLES);
+		AeronParticleLook look;
+		memset(&look, 0, sizeof look);
+		look.flipbook = g_explosions.trail_flipbook;
+		AeronSceneSixwaySpriteLook_Default(&look.look);
+		if (ring && AeronParticleRing_SetLooks(ring, &look, 1))
+			g_explosions.trail_ring = ring;
+		else if (ring)
+			AeronParticleRing_Destroy(ring);
+		if (!g_explosions.trail_ring)
+			Aeron_LogWarn("tie.remastered", "Remastered explosions: the embers get no trail");
+	}
 }
 
 const AeronFlipbookPool* TieRemasteredExplosions_Pool(void) { return g_explosions.pool; }
+
+AeronParticleRing* TieRemasteredExplosions_TrailRing(void) { return g_explosions.trail_ring; }
 
 bool TieRemasteredExplosions_Prepare(void) {
 	if (!TieRemasteredMode_Active())
