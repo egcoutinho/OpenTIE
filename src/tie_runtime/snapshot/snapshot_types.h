@@ -327,6 +327,8 @@ typedef struct TieBillboardState {
 					* parent_kind == TIE_BILLBOARD_LIGHTNING). */
 	uint16_t death_ticks; /* the parent object's remaining death_timer, in 1/236 s;
 						   * 0 = none (lightning captures, or no timer running). */
+	uint32_t source_extent; /* an explosion's source: the longest side of the model that blew up, in raw model
+							 * units; 0 = not known (not a craft or static, or not an explosion). */
 } TieBillboardState;
 
 enum {

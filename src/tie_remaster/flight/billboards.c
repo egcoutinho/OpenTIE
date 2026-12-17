@@ -48,6 +48,9 @@
 
 #define TIE_EXPLOSION_STATES 256
 #define TIE_EXPLOSION_EMISSIVE 2.0f
+#define TIE_EXPLOSION_CRAFT_SCALE 4.5f /* OpenXWA uses 3.5556 (512 pixel pictures at 0.00694444 times the craft's length); a bit larger looks better here */
+#define TIE_EXPLOSION_SIZE_MIN 0.25f      /* safety limits, as multiples of the size the explosion has without it */
+#define TIE_EXPLOSION_SIZE_MAX 4.0f
 #define TIE_SPECIES_FIRST_EFFECT TIE_SPECIES_BIG_EXPLOSION_1
 #define TIE_SPECIES_LAST_EFFECT TIE_SPECIES_EMBER_2
 #define TIE_ENGINE_TICKS_PER_S 236.0f
@@ -74,6 +77,7 @@ typedef struct TieExplosionState {
 	bool attached;            /* the engine still draws it; a ghost is not */
 	uint8_t species, parent_kind, last_idx;
 	uint16_t parent_slot;
+	bool sized;               /* its size comes from the craft that blew up, fixed at its start */
 	bool ember;               /* a flying burning fragment: its clip spans its life and it has no ghost */
 	float life_s;             /* an ember's life from its first sight, in seconds */
 	uint16_t last_ticks;      /* an ember's death_ticks at the last sighting */
@@ -206,6 +210,18 @@ static void TieExplosion_Touch(TieFlightBillboards* fb, const TieBillboardState*
 		s->start_us = fb->clock_us;
 		s->pos_us = fb->clock_us;
 		memcpy(s->pos, b->world_pos, sizeof s->pos);
+		if (b->source_extent && b->species_idx >= TIE_SPECIES_BIG_EXPLOSION_1 &&
+			b->species_idx <= TIE_SPECIES_BIG_EXPLOSION_4) {
+			/* The width is a multiple of the exploding craft's length, in scene units (kx and ky are 1). */
+			const float now_w = TieExplosion_MaxFrameSize(entry->atlas, 0) * scale * kx;
+			float w = TIE_EXPLOSION_CRAFT_SCALE * (float)b->source_extent * TIE_CLASSIC_VERTEX_TO_WORLD_UNITS;
+			w = fminf(fmaxf(w, TIE_EXPLOSION_SIZE_MIN * now_w), TIE_EXPLOSION_SIZE_MAX * now_w);
+			s->sized = true;
+			s->quad_w = w;
+			s->quad_h = w;
+			s->kx = 1.0f;
+			s->ky = 1.0f;
+		}
 	} else if (memcmp(s->pos, b->world_pos, sizeof s->pos) != 0) {
 		/* The position changes once for each engine tick, while this runs every frame. */
 		const float dt = (float)(fb->clock_us - s->pos_us) * 1e-6f;
@@ -225,11 +241,13 @@ static void TieExplosion_Touch(TieFlightBillboards* fb, const TieBillboardState*
 	s->last_idx = b->bitmap_idx;
 	s->last_ticks = b->death_ticks;
 	s->rotation_bam = b->rotation_bam;
-	s->kx = kx;
-	s->ky = ky;
 	s->bias_world = bias_world;
-	s->quad_w = TieExplosion_MaxFrameSize(entry->atlas, 0) * scale;
-	s->quad_h = TieExplosion_MaxFrameSize(entry->atlas, 1) * scale;
+	if (!s->sized) {
+		s->kx = kx;
+		s->ky = ky;
+		s->quad_w = TieExplosion_MaxFrameSize(entry->atlas, 0) * scale;
+		s->quad_h = TieExplosion_MaxFrameSize(entry->atlas, 1) * scale;
+	}
 }
 
 static bool TieExplosion_AnyActive(const TieFlightBillboards* fb) {

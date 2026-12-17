@@ -17,6 +17,24 @@
 static TieBillboardCaptureFlight s_flight_capture[NUM_OBJECTS];
 static TieBillboardCaptureLightning s_lightning_capture[NUM_CRAFTS];
 
+static struct {
+	uint16_t id;
+	uint32_t extent;
+} s_explosion_source[NUM_OBJECTS];
+
+void TieBillboardCapture_ExplosionSource(uint16_t slot, uint16_t idnumber, uint32_t extent) {
+	if (slot >= NUM_OBJECTS)
+		return;
+	s_explosion_source[slot].id = idnumber;
+	s_explosion_source[slot].extent = extent;
+}
+
+uint32_t TieBillboardCapture_ExplosionSourceFor(uint16_t slot, uint16_t idnumber) {
+	if (slot >= NUM_OBJECTS || s_explosion_source[slot].id != idnumber)
+		return 0;
+	return s_explosion_source[slot].extent;
+}
+
 void TieBillboardCapture_BeginTick(void) {
 	memset(s_flight_capture, 0, sizeof s_flight_capture);
 	memset(s_lightning_capture, 0, sizeof s_lightning_capture);

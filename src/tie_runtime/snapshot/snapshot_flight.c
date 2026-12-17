@@ -326,6 +326,7 @@ static void TieFlightSnapshot_EmitBillboards(void) {
 		out->rotation_bam = cap->rotation_bam;
 		out->genus = obj->genus;
 		out->death_ticks = obj->death_timer > 0 ? (uint16_t)obj->death_timer : 0;
+		out->source_extent = TieBillboardCapture_ExplosionSourceFor(i, obj->idnumber);
 	}
 
 	/* Drain the per-craft lightning captures. The classic engine
@@ -356,6 +357,7 @@ static void TieFlightSnapshot_EmitBillboards(void) {
 		 * parent_kind == TIE_BILLBOARD_LIGHTNING instead. */
 		out->genus = 0;
 		out->death_ticks = 0;
+		out->source_extent = 0;
 	}
 }
 

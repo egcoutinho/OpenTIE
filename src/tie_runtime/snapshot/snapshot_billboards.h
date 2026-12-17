@@ -47,6 +47,13 @@ void TieBillboardCapture_Flight(uint16_t obj_slot, uint16_t op, int32_t eye_dept
 void TieBillboardCapture_Lightning(uint16_t craft_slot, uint16_t op, uint16_t pixel_scale_q8,
 								   uint16_t bound_hwidth, int16_t rotation_bam);
 
+/* The length of what is blowing up, for the Remastered explosion: the longest side of its model's bounding box
+ * in raw model units, 0 when not known. Recorded when the engine turns the object at `slot` into an explosion and
+ * read back by (slot, idnumber), so an entry left by an earlier object in the slot is never used. It is not
+ * cleared each tick: the explosion lasts several. */
+void TieBillboardCapture_ExplosionSource(uint16_t slot, uint16_t idnumber, uint32_t extent);
+uint32_t TieBillboardCapture_ExplosionSourceFor(uint16_t slot, uint16_t idnumber);
+
 /* Drain accessors used by tie_snap_emit_billboards. */
 const TieBillboardCaptureFlight* TieBillboardCapture_FlightSlot(uint16_t obj_slot);
 const TieBillboardCaptureLightning* TieBillboardCapture_LightningSlot(uint16_t craft_slot);

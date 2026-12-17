@@ -29,7 +29,9 @@
 #ifdef TIE_MODERN
 #include "tie_runtime/audio/music_policy.h"
 #include "tie_runtime/audio/tftc_music.h"
+#include "tie/modelbounds.h"
 #include "tie_runtime/snapshot/snapshot.h"
+#include "tie_runtime/snapshot/snapshot_billboards.h"
 #include "tie_runtime/snapshot/snapshot_internal.h"
 #endif
 
@@ -1634,6 +1636,16 @@ char collide_damagecraft(uint16_t target_obj_idx, uint16_t component_idx, uint16
 // FUNCTION: TIE95 0x15A24
 char collide_makeobjectexplosion(uint16_t obj_idx, uint16_t ship_variant) {
 	TIE_FLIGHT_TRACE_EXPLOSION(obj_idx, ship_variant);
+
+#ifdef TIE_MODERN
+	{ /* SNAPSHOT-ONLY: the length of what is blowing up, for the Remastered explosion */
+		const FlightObject* src = &objects[obj_idx];
+		uint32_t extent = 0;
+		if (src->genus == GENUS_FIGHTER || src->genus == GENUS_TRANSPORT || src->genus == GENUS_UTILITY)
+			extent = (uint32_t)modelbounds_getmaxextent(src->ship_idx);
+		TieBillboardCapture_ExplosionSource(obj_idx, src->idnumber, extent);
+	}
+#endif
 
 	objects[obj_idx].ship_idx = ship_variant;
 	objects[obj_idx].genus = GENUS_EXPLOSION;

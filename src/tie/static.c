@@ -2,7 +2,9 @@
 #include "tie_runtime/diagnostics/flight_trace.h"
 #include "tie_runtime/flight_assets/model_access.h"
 #ifdef TIE_MODERN
+#include "tie/modelbounds.h"
 #include "tie_runtime/snapshot/snapshot.h"
+#include "tie_runtime/snapshot/snapshot_billboards.h"
 #include "tie_runtime/snapshot/snapshot_internal.h"
 #endif
 #ifdef TIE_MODERN
@@ -404,6 +406,9 @@ int16_t static_laserstaticcollide(uint16_t shooter_obj_idx, uint16_t target_slot
 void static_laserhitstatic(uint16_t proj_idx, uint16_t target_slot) {
 	uint16_t fg_idx;
 	uint16_t explosion_ship_idx;
+#ifdef TIE_MODERN
+	const uint16_t hit_species = staticobjects[target_slot].species; /* the slot is freed below */
+#endif
 
 	if (staticobjects[target_slot].ship_class == 10) {
 		/* Gate/deflector: no damage. Ion/disruptor (141/142) shows the
@@ -468,6 +473,12 @@ void static_laserhitstatic(uint16_t proj_idx, uint16_t target_slot) {
 	 * rather than tiny flashes. */
 	if (projectile_is_warhead_type[objects[proj_idx].ship_idx - WEAPON_SPECIES_BASE])
 		explosion_ship_idx = 129;
+
+#ifdef TIE_MODERN
+	if (explosion_ship_idx == 129) /* SNAPSHOT-ONLY: the length of what blew up, for the Remastered explosion */
+		TieBillboardCapture_ExplosionSource(proj_idx, objects[proj_idx].idnumber,
+											(uint32_t)modelbounds_getmaxextent(hit_species));
+#endif
 
 	objects[proj_idx].ship_idx = (uint8_t)explosion_ship_idx;
 	objects[proj_idx].age_ticks = 0;
