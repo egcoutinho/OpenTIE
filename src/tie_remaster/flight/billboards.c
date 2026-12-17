@@ -381,12 +381,13 @@ static int TieExplosion_SubmitAll(TieFlightBillboards* fb, AeronScene3D* scene, 
 				continue;
 			}
 		}
-		if (ring && s->ember && live && dt_s > 0.0 && elapsed < TIE_TRAIL_EMIT_S && nb < TIE_TRAIL_BIRTHS_PER_FRAME) {
+		const double edt = fmin(dt_s, (double)elapsed); /* a young ember has no puffs from before it existed */
+		if (ring && s->ember && live && edt > 0.0 && elapsed < TIE_TRAIL_EMIT_S && nb < TIE_TRAIL_BIRTHS_PER_FRAME) {
 			if (!fb->trail_anchored) {
 				memcpy(fb->trail_anchor, s->pos, sizeof fb->trail_anchor);
 				fb->trail_anchored = true;
 			}
-			nb += TieTrail_Emit(fb, s, now_s - dt_s, now_s, births + nb, TIE_TRAIL_BIRTHS_PER_FRAME - nb);
+			nb += TieTrail_Emit(fb, s, now_s - edt, now_s, births + nb, TIE_TRAIL_BIRTHS_PER_FRAME - nb);
 		}
 		float pw[3];
 		AeronWorld_LocalI32(origin, s->pos, pw);
