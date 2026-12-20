@@ -54,6 +54,10 @@ TieKeyboardShortcut TieKeyboardMapping_Shortcut(AeronKeyChord source) {
 	 * window managers such as Magnet and Rectangle take Ctrl+Alt+R and T. */
 	if (key == AERON_KEY_A + ('v' - 'a') && mod == (AERON_KEY_MOD_CTRL | AERON_KEY_MOD_ALT))
 		return TIE_KEYBOARD_SHORTCUT_REMASTERED;
+	/* Alt+O: copy a screenshot of the window to the clipboard. TIE's own Alt+O
+	 * screenshot was never recovered; this one works in every game mode. */
+	if (key == AERON_KEY_A + ('o' - 'a') && mod == AERON_KEY_MOD_ALT)
+		return TIE_KEYBOARD_SHORTCUT_SCREENSHOT;
 	return TIE_KEYBOARD_SHORTCUT_NONE;
 }
 

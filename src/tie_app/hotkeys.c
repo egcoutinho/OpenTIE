@@ -5,6 +5,7 @@
 #include "tie_app/settings/video_options.h"
 #include "tie_runtime/input/input.h"
 #include "tie_runtime/input/keyboard_mapping.h"
+#include "tie_runtime/runtime/runtime.h"
 #include "tie_runtime/snapshot/snapshot.h"
 
 static void TieHotkeys_ReconcileFullscreen(TieHotkeys* hotkeys) {
@@ -72,6 +73,20 @@ static void TieHotkeys_ProcessRemastered(const AeronInputSnapshot* input) {
 	TieInput_SuppressKey(trigger);
 }
 
+static void TieHotkeys_ProcessScreenshot(const AeronInputSnapshot* input) {
+	const int trigger = TieHotkeys_Trigger(input, TIE_KEYBOARD_SHORTCUT_SCREENSHOT);
+	if (trigger >= 0) {
+		Aeron_RequestWindowScreenshot();
+		/* Kept from the game: its own Alt+O handlers must never run. */
+		TieInput_SuppressKey(trigger);
+	}
+	const int result = Aeron_TakeWindowScreenshotResult();
+	if (result > 0)
+		TieRuntime_FlightNotice("Screenshot copied");
+	else if (result < 0)
+		TieRuntime_FlightNotice("Screenshot failed");
+}
+
 static bool TieHotkeys_ControllerStartPressed(const AeronInputSnapshot* input) {
 	if (!input)
 		return false;
@@ -131,6 +146,7 @@ TieHotkeysFrame TieHotkeys_Process(TieHotkeys* hotkeys, const AeronInputSnapshot
 		TieHotkeys_ProcessFullscreen(input);
 		TieHotkeys_ProcessMusic(input);
 		TieHotkeys_ProcessRemastered(input);
+		TieHotkeys_ProcessScreenshot(input);
 	}
 	const bool was_open = TieSettings_Open();
 	frame.menu_open = TieHotkeys_ProcessSettings(input);

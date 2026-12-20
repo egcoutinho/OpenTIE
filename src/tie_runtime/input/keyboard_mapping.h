@@ -31,6 +31,7 @@ typedef enum TieKeyboardShortcut {
 	TIE_KEYBOARD_SHORTCUT_MOUSE,
 	TIE_KEYBOARD_SHORTCUT_MUSIC,
 	TIE_KEYBOARD_SHORTCUT_REMASTERED,
+	TIE_KEYBOARD_SHORTCUT_SCREENSHOT,
 } TieKeyboardShortcut;
 
 void TieKeyboardMapping_SetPolicy(TieKeyboardPlatform platform, bool debug_available);
