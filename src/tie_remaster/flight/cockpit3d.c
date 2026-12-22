@@ -7,6 +7,7 @@
 #include "aeron/log.h"
 #include "aeron/render.h"
 #include "aeron/scene/mesh.h"
+#include "aeron/scene/present.h"
 #include "aeron/scene/scene3d.h"
 #include "aeron/scene/world.h"
 #include "aeron/vfs.h"
@@ -25,6 +26,8 @@
 /* The cockpit view name (TieCockpitState.view_name, for example "TIEFTR12")
  * starts with the craft's prefix. Only the TIE Fighter has a cooked cockpit
  * for now; the other craft keep their 2D cockpit. */
+#define TIE_COCKPIT3D_EMISSION_EV100 15.0f /* OpenXWA exposure.ev100 */
+
 typedef struct TieCockpit3dEntry {
 	const char* view_prefix;
 	const char* file; /* relative to the TFRemastered cache folder */
@@ -196,6 +199,12 @@ void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap
 		Aeron_LogWarn("tie.cockpit3d", "%s is not a valid flight model; using the 2D cockpit", path);
 		return;
 	}
+	/* The importer bakes emission in W/m^2/sr (CLASSIC_RADIANCE 59.2056).
+	 * OpenXWA shows it at exposure.ev100 15; this renderer presents at
+	 * exposure 1.0. */
+	const float emission_exposure = AeronScenePresent_ExposureFromEv100(TIE_COCKPIT3D_EMISSION_EV100);
+	for (uint32_t m = 0; m < s->model.render.material_count; ++m)
+		s->model.render.materials[m].emissive_strength *= emission_exposure;
 	AeronSceneMeshCreateStatus status = AERON_SCENE_MESH_CREATE_SUCCESS;
 	s->mesh = AeronScene_MeshCreate(cmd, &s->model, "cockpit3d", &status);
 	if (!s->mesh) {
