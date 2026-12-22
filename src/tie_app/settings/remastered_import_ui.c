@@ -208,7 +208,7 @@ void TieRemasteredImportUi_Draw(AeronUiContext* ui, TieAppLaunchOptions* launch,
 	}
 	if (g_import.start_error[0])
 		AeronUi_Error(ui, g_import.start_error);
-	if (g_import.check_message[0]) {
+	if (g_import.check_message[0] && status != TIE_REMASTER_STATUS_FOREIGN) {
 		if (g_import.check_ok)
 			AeronUi_Help(ui, g_import.check_message);
 		else

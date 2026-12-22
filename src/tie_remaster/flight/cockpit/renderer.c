@@ -2062,7 +2062,9 @@ static void TieCockpitRenderer_DrawMainTargetBox(TieCockpitRenderer* cg, AeronCo
 	}
 
 	TieFlightCamera fcam;
-	TieRenderMath_BuildCamera(&fcam, &snap->camera, rt_w, rt_h);
+	TieCameraState camera = snap->camera;
+	TieFlightCockpit3d_AdjustCamera(snap, &camera);
+	TieRenderMath_BuildCamera(&fcam, &camera, rt_w, rt_h);
 	if (fcam.fit_w <= 0.0f || fcam.fit_h <= 0.0f)
 		return;
 

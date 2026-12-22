@@ -825,7 +825,9 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	 * The scene recomputes the identical view_proj from the camera
 	 * scalars below (same transplanted math). */
 	TieFlightCamera fcam;
-	TieRenderMath_BuildCamera(&fcam, &curr->camera, g->rt_w, g->rt_h);
+	TieCameraState camera = curr->camera;
+	TieFlightCockpit3d_AdjustCamera(curr, &camera);
+	TieRenderMath_BuildCamera(&fcam, &camera, g->rt_w, g->rt_h);
 
 	const AeronRectI vp =
 		TieFlightPasses_ViewportRect(fcam.flight_vp_x, fcam.flight_vp_y, fcam.flight_vp_w, fcam.flight_vp_h);
@@ -859,7 +861,9 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 							 prev->camera.zoom_active == curr->camera.zoom_active;
 		if (prev_ok) {
 			TieFlightCamera fcam_prev;
-			TieRenderMath_BuildCameraAtOrigin(&fcam_prev, &prev->camera, fcam.origin_world, g->rt_w, g->rt_h);
+			TieCameraState prev_camera = prev->camera;
+			TieFlightCockpit3d_AdjustCamera(prev, &prev_camera);
+			TieRenderMath_BuildCameraAtOrigin(&fcam_prev, &prev_camera, fcam.origin_world, g->rt_w, g->rt_h);
 			memcpy(mb.prev_view_proj, fcam_prev.view_proj, sizeof mb.prev_view_proj);
 			/* IDs are unique for ships but absent or shared by projectiles,
 			 * explosions, debris, and training gates. Match those classes by

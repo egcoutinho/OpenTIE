@@ -17,6 +17,7 @@
 struct AeronCommandBuffer;
 struct AeronScene3D;
 struct TieSnapshot;
+struct TieCameraState;
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,6 +28,11 @@ void TieFlightCockpit3d_Configure(bool enabled, const char* cache_dir);
 
 /* True when this frame's cockpit view is drawn in 3D instead of as 2D art. */
 bool TieFlightCockpit3d_Active(const struct TieSnapshot* snap);
+
+/* While the 3D cockpit is drawn, makes `camera` look through the whole output
+ * with the cockpit's own field of view instead of the classic cockpit window.
+ * Call it on a copy of the snapshot's camera, before TieRenderMath_BuildCamera. */
+void TieFlightCockpit3d_AdjustCamera(const struct TieSnapshot* snap, struct TieCameraState* camera);
 
 /* Loads the model for the current view on first use. Call outside any render
  * pass, before the scene frame starts. */

@@ -14,6 +14,7 @@
 #include "tie_remaster/flight/render_math.h"
 #include "tie_runtime/snapshot/snapshot.h"
 
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,10 +28,12 @@
 typedef struct TieCockpit3dEntry {
 	const char* view_prefix;
 	const char* file; /* relative to the TFRemastered cache folder */
+	int eye[3];       /* pilot eye in craft-table units (CockpitPovX/Y/Z) */
+	float fov_degrees; /* xwahacker_fov of the cockpit's .dc file */
 } TieCockpit3dEntry;
 
 static const TieCockpit3dEntry k_entries[] = {
-	{ "TIEFTR", "cockpit3d/TieFighterCockpit.glb" },
+	{ "TIEFTR", "cockpits/TieFighterCockpit.glb", { 0, -3, 3 }, 88.0f },
 };
 #define COCKPIT3D_ENTRY_COUNT (sizeof k_entries / sizeof k_entries[0])
 
@@ -123,6 +126,52 @@ static void TieFlightCockpit3d_FindPilotEye(TieCockpit3dSlot* s) {
 	}
 }
 
+/* Debug tuning until the right values are found:
+ * TIE_COCKPIT_EYE="x,y,z" (craft-table units) and TIE_COCKPIT_FOV="degrees". */
+static bool TieFlightCockpit3d_TuningEye(float eye[3]) {
+	const char* text = getenv("TIE_COCKPIT_EYE");
+	return text && sscanf(text, "%f,%f,%f", &eye[0], &eye[1], &eye[2]) == 3;
+}
+
+static float TieFlightCockpit3d_TuningFov(float fallback) {
+	const char* text = getenv("TIE_COCKPIT_FOV");
+	const float value = text ? (float)atof(text) : 0.0f;
+	return value > 0.0f ? value : fallback;
+}
+
+/* The cockpit OPT has no eye of its own (OpenXWA's converter puts it on the
+ * craft model). This applies the converter's own mapping to the craft-table
+ * value: hardpoint (x, -y, z), axes (-x, z, -y), OPT units to metres. */
+static void TieFlightCockpit3d_EyeFromTable(TieCockpit3dSlot* s, const float eye[3]) {
+	const float metres = 1.0f / AERON_OPT_UNITS_PER_METER;
+	/* The model frame is the OPT frame (Aeron's gltf_to_aeron), and the
+	 * converter's eye hardpoint is (x, -y, z) in craft-table units. */
+	s->eye[0] = eye[0] * metres;
+	s->eye[1] = -eye[1] * metres;
+	s->eye[2] = eye[2] * metres;
+	s->has_eye = true;
+}
+
+/* While the 3D cockpit is drawn, the camera keeps the engine's aperture and
+ * horizon offset and takes the cockpit's own field of view. The vertical
+ * angle follows OpenXWA (XwauModel_VerticalFov); the horizontal one is set
+ * so BuildCamera gives square pixels. */
+void TieFlightCockpit3d_AdjustCamera(const TieSnapshot* snap, TieCameraState* camera) {
+	if (!snap || !camera || !TieFlightCockpit3d_Active(snap))
+		return;
+	const int index = TieFlightCockpit3d_FindEntry(snap);
+	if (index < 0)
+		return;
+	const float half = TieFlightCockpit3d_TuningFov(k_entries[index].fov_degrees) * (3.14159265f / 360.0f);
+	/* Like OpenXWA's cockpit view: the engine keeps its aperture and its
+	 * horizon offset, and the craft's field of view sets the focal length. */
+	const float tan_v = tanf(half) * 0.5f;
+	const float frac_w = camera->viewport_frac_w > 0.0f ? camera->viewport_frac_w : 1.0f;
+	const float frac_h = camera->viewport_frac_h > 0.0f ? camera->viewport_frac_h : 1.0f;
+	camera->fov_v_half_rad = atanf(tan_v * frac_h);
+	camera->fov_h_half_rad = atanf(tan_v * (4.0f / 3.0f) * frac_w);
+}
+
 void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap) {
 	if (!cmd || !g_cockpit3d.enabled || !TieRemasteredMode_Active())
 		return;
@@ -159,10 +208,15 @@ void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap
 	}
 	Aeron_FlightModelReleaseRenderData(&s->model);
 	TieFlightCockpit3d_FindPilotEye(s);
+	float table_eye[3] = { (float)k_entries[index].eye[0], (float)k_entries[index].eye[1],
+						   (float)k_entries[index].eye[2] };
+	TieFlightCockpit3d_TuningEye(table_eye);
+	if (!s->has_eye || getenv("TIE_COCKPIT_EYE"))
+		TieFlightCockpit3d_EyeFromTable(s, table_eye);
 	s->ready = true;
-	Aeron_LogInfo("tie.cockpit3d", "loaded %s: %u vertices, %u primitives, %u materials, pilot eye %s", path,
-				  s->mesh->vertex_count, s->mesh->total_prim_count, s->mesh->material_count,
-				  s->has_eye ? "found" : "missing (using the craft origin)");
+	Aeron_LogInfo("tie.cockpit3d", "loaded %s: %u vertices, %u primitives, %u materials, eye (%.3f, %.3f, %.3f) m",
+				  path, s->mesh->vertex_count, s->mesh->total_prim_count, s->mesh->material_count, s->eye[0],
+				  s->eye[1], s->eye[2]);
 }
 
 void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap) {
