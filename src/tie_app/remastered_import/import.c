@@ -1,5 +1,7 @@
 #include "tie_app/remastered_import/import.h"
 
+#include "cJSON.h"
+#include "effect_library.h"
 #include "env_bake.h"
 #include "flat_flipbook.h"
 #include "gltf_cook.h"
@@ -12,11 +14,11 @@
 #include "xwau_config.h"
 #include "xwau_cube_faces.h"
 #include "xwau_dat.h"
+#include "xwau_library.h"
 #include "xwau_names.h"
 #include "xwau_skyboxes.h"
 
 #include "tie_app/remastered_import/cockpit_names.h"
-#include "tie_remaster/flight/cockpit/radar_scope.h"
 
 #include <aeron/paths.h>
 #include <aeron/sync.h>
@@ -40,7 +42,7 @@
 /* Raise it when a change makes the same TFTC-C files give different explosion output. */
 #define TIE_REMASTER_EXPLOSIONS_VERSION 5
 /* Raise it when a change makes the same TFTC-C files give different cockpit models. */
-#define TIE_REMASTER_COCKPIT_VERSION 2
+#define TIE_REMASTER_COCKPIT_VERSION 3
 /* TFTC-C's explosion pictures play one every 64 ms, as OpenXWA's importer bakes them. */
 #define TIE_REMASTER_EXPLOSION_FPS 15.625
 /* The share of a big picture's side, from each edge, that fades out. */
@@ -613,52 +615,65 @@ static bool CookCockpit(const ModelConversion* mc, const AeronGltfCookOptions* c
 	return ok;
 }
 
-/* Writes the radar scope art that the 3D cockpit screens show (radar_scope.h). If this fails the radars only
- * lose their scope art. */
-static void ImportRadarScopes(const char* source, const char* target) {
-	static const char* const kDats[2] = { "Resdata/Hud_XWAU.dat", "Resdata/HUD.DAT" };
-	static const char* const kFiles[2] = { TIE_RADAR_SCOPE_FILE_LEFT, TIE_RADAR_SCOPE_FILE_RIGHT };
-	static const int kImages[2] = { TIE_RADAR_SCOPE_IMAGE_LEFT, TIE_RADAR_SCOPE_IMAGE_RIGHT };
-	XwauDat* dat = NULL;
-	char path[TIE_REMASTER_PATH_MAX], error[256];
-	for (int i = 0; i < 2 && !dat; ++i)
-		if (Xwau_FindFile(source, kDats[i], path, sizeof path))
-			dat = XwauDat_Open(path, error, sizeof error);
-	if (!dat) {
-		Report("Resdata/Hud_XWAU.dat", "not found; the cockpit radars have no scope art.");
+typedef struct LibraryInputs {
+	XwauLibraryInput* items;
+	size_t count;
+} LibraryInputs;
+
+static bool TakeLibraryInput(void* context, const char* name, uint8_t** rgba, int* width, int* height, char* error,
+							 size_t error_size) {
+	LibraryInputs* inputs = context;
+	for (size_t i = 0; i < inputs->count; ++i) {
+		XwauLibraryInput* input = &inputs->items[i];
+		if (strcmp(input->name, name) != 0 || !input->rgba)
+			continue;
+		*rgba = input->rgba;
+		*width = input->width;
+		*height = input->height;
+		input->rgba = NULL;
+		return true;
+	}
+	snprintf(error, error_size, "%s wasn't made, or is used twice", name);
+	return false;
+}
+
+/* Builds the effect libraries the cockpit models name (Effects/<name>.dat of TFTC-C) into
+ * <target>/cockpits/effects, with the surface_effects.yaml the atlas reads. They are what plays the cockpit's
+ * material animations. A failure only leaves those animations out. */
+static void ImportCockpitEffects(const char* source, const char* target, const char* const* glbs, size_t count,
+								 TieRemasterImportProgress* progress) {
+	char out[TIE_REMASTER_PATH_MAX];
+	if (count == 0 || !PathFormat(out, sizeof out, "%s/cockpits/effects", target) || !MakeDirs(out)) {
+		Report("cockpits/effects", "could not be prepared; the cockpit animations are left out.");
 		return;
 	}
-	for (int i = 0; i < 2; ++i) {
-		XwauDatImage image;
-		if (!XwauDat_LoadImageFrom(dat, 12000, kImages[i], &image, error, sizeof error)) {
-			Report("Resdata/Hud_XWAU.dat", "a radar scope image could not be read.");
-			continue;
-		}
-		char file[TIE_REMASTER_PATH_MAX];
-		uint8_t* bytes = NULL;
-		if (image.width != TIE_RADAR_SCOPE_SIZE || image.height != TIE_RADAR_SCOPE_SIZE)
-			Report("Resdata/Hud_XWAU.dat", "a radar scope image has an unexpected size.");
-		else if (!(bytes = malloc(TIE_RADAR_SCOPE_BYTES)))
-			Report("Resdata/Hud_XWAU.dat", "the computer ran out of memory.");
-		else if (!PathFormat(file, sizeof file, "%s/%s", target, kFiles[i]))
-			Report(kFiles[i], "the path is too long.");
-		else {
-			memcpy(bytes, TIE_RADAR_SCOPE_MAGIC, 4);
-			memcpy(bytes + 4, image.rgba, TIE_RADAR_SCOPE_BYTES - 4);
-			if (!WriteWholeFile(file, bytes, TIE_RADAR_SCOPE_BYTES))
-				Report(file, "could not be written.");
-		}
-		free(bytes);
-		XwauDat_FreeImage(&image);
+	XwauLibrarySet* set = XwauLibrary_Read(source, glbs, count, out);
+	if (!set) {
+		Report("Effects", "the effect libraries could not be read; the cockpit animations are left out.");
+		return;
 	}
-	XwauDat_Close(dat);
+	for (size_t i = 0; i < XwauLibrary_Count(set) && !Cancelled(progress); ++i) {
+		cJSON* library = NULL;
+		LibraryInputs inputs = { 0 };
+		const char* name = XwauLibrary_Name(set, i);
+		const bool ok = XwauLibrary_Make(set, i, 1, &library, &inputs.items, &inputs.count) &&
+						EffectLibrary_BuildFromInputs("opt2gltf", name, library, TakeLibraryInput, &inputs, out);
+		XwauLibrary_FreeInputs(inputs.items, inputs.count);
+		cJSON_Delete(library);
+		if (!ok)
+			Report(name, "the effect library could not be built; its animations are left out.");
+	}
+	XwauLibrary_FreeSet(set);
 }
 
 static bool ImportCockpits(const char* source, const char* target, TieRemasterImportProgress* progress,
 						   int* count) {
 	const int total = (int)(sizeof kCockpits / sizeof kCockpits[0]);
 	char dir[TIE_REMASTER_PATH_MAX];
-	SetPhase(progress, TIE_REMASTER_PHASE_COCKPITS, total);
+	SetPhase(progress, TIE_REMASTER_PHASE_COCKPITS, total + 1);
+	char glb_paths[sizeof kCockpits / sizeof kCockpits[0]][TIE_REMASTER_PATH_MAX];
+	const char* glb_list[sizeof kCockpits / sizeof kCockpits[0]];
+	size_t glb_count = 0;
 	if (!PathFormat(dir, sizeof dir, "%s/cockpits", target) || !MakeDirs(dir))
 		return Fail(progress, "Could not create %s. Check that the destination can be written to.", dir);
 	SetReportProgram("opt2gltf");
@@ -680,13 +695,19 @@ static bool ImportCockpits(const char* source, const char* target, TieRemasterIm
 		else if (!PathFormat(glb, sizeof glb, "%s/%s.glb", dir, kCockpits[i]) ||
 				 !CookCockpit(&mc, &cook, opt, kCockpits[i], glb))
 			Report(rel, "not converted; that craft keeps the 2D cockpit.");
-		else
+		else {
 			++*count;
+			memcpy(glb_paths[glb_count], glb, sizeof glb_paths[0]);
+			glb_list[glb_count] = glb_paths[glb_count];
+			++glb_count;
+		}
 		Step(progress);
 	}
 	ModelConversion_Free(&mc);
-	if (!Cancelled(progress))
-		ImportRadarScopes(source, target);
+	if (!Cancelled(progress)) {
+		ImportCockpitEffects(source, target, glb_list, glb_count, progress);
+	}
+	Step(progress);
 	return true;
 }
 

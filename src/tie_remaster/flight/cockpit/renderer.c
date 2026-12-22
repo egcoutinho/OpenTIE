@@ -25,7 +25,6 @@
 #include "tie_remaster/flight/cockpit/layout.h"
 #include "tie_remaster/flight/cockpit/screen_sources.h"
 #include "tie_remaster/flight/cockpit/text.h"
-#include "tie_remaster/flight/cockpit/radar_scope.h"
 #include "tie_remaster/flight/cockpit3d.h"
 #include "tie_remaster/flight/hud_geometry.h"
 #include "tie_remaster/flight/mesh_draw.h"
@@ -168,9 +167,6 @@ struct TieCockpitRenderer {
 	bool chrome_valid;
 	/* The 3D cockpit's screens: the HUD instruments they show are drawn here (graphics, text). */
 	AeronRenderTarget* screen_rt[2];
-	AeronTexture* scope_tex[2]; /* radar scope art, or NULL */
-	bool scope_tried;
-	unsigned scope_generation;
 	AeronDrawList2D* screen_list;
 	struct {
 		const TieCockpitRendererEntry* entry;
@@ -550,8 +546,6 @@ void TieCockpitRenderer_Shutdown(TieCockpitRenderer* cg) {
 	for (int i = 0; i < 2; ++i) {
 		if (cg->screen_rt[i])
 			Aeron_DestroyRenderTarget(cg->screen_rt[i]);
-		if (cg->scope_tex[i])
-			Aeron_DestroyTexture(cg->scope_tex[i]);
 	}
 	AeronDrawList_Destroy(cg->chrome_bake_list);
 	AeronDrawList_Destroy(cg->before_pip_list);
@@ -2946,13 +2940,6 @@ static bool TieCockpitRenderer_ReplayPodRecordLists(TieCockpitRenderer* cg, Aero
 /* radar.blip_size and radar.target_size that OpenXWA's importer writes for XWAU/TFTC (xwau_craft.c:1827). */
 #define SCREEN_BLIP_POINTS 4.0f
 #define SCREEN_TARGET_POINTS 8.0f
-/* The scope's colour: a player option in OpenXWA; here a fixed green (linear RGB). */
-#define SCREEN_SCOPE_TINT_R 0.05f
-#define SCREEN_SCOPE_TINT_G 0.80f
-#define SCREEN_SCOPE_TINT_B 0.12f
-
-/* The part of each scope image that the screen shows: x0, y0, x1, y1 in image pixels. */
-static const float kScopeRect[2][4] = { { 25.5f, 18.5f, 114.5f, 106.5f }, { 13.5f, 19.5f, 102.5f, 107.5f } };
 /* OpenXWA's dynamic_cockpit.display_emissive_strength. */
 #define SCREEN_DISPLAY_STRENGTH 0.7f
 
@@ -2976,31 +2963,6 @@ static bool TieCockpitRenderer_EnsureScreenTargets(TieCockpitRenderer* cg) {
 	return true;
 }
 
-/* Loads the radar scope art from the Remastered folder, again when Remastered mode is reloaded. */
-static void TieCockpitRenderer_EnsureScopes(TieCockpitRenderer* cg, AeronCommandBuffer* cmd) {
-	const unsigned generation = TieRemasteredMode_Generation();
-	if (cg->scope_tried && cg->scope_generation == generation)
-		return;
-	cg->scope_tried = true;
-	cg->scope_generation = generation;
-	static const char* const kFiles[2] = { TIE_RADAR_SCOPE_FILE_LEFT, TIE_RADAR_SCOPE_FILE_RIGHT };
-	for (int i = 0; i < 2; ++i) {
-		if (cg->scope_tex[i]) {
-			Aeron_DestroyTexture(cg->scope_tex[i]);
-			cg->scope_tex[i] = NULL;
-		}
-		uint8_t* bytes = NULL;
-		size_t size = 0;
-		if (!TieFlightCockpit3d_ReadFile(kFiles[i], 1u << 20, &bytes, &size))
-			continue;
-		if (size == TIE_RADAR_SCOPE_BYTES && memcmp(bytes, TIE_RADAR_SCOPE_MAGIC, 4) == 0)
-			cg->scope_tex[i] = Aeron_ImageUploadRgba8(
-				cmd, bytes + 4, TIE_RADAR_SCOPE_SIZE, TIE_RADAR_SCOPE_SIZE, (size_t)TIE_RADAR_SCOPE_SIZE * 4,
-				AERON_TEXTURE_FORMAT_RGBA8_SRGB, AERON_COLOR_SPACE_SRGB, AERON_IMAGE_ALPHA_STRAIGHT, true, kFiles[i]);
-		free(bytes);
-	}
-}
-
 static void TieCockpitRenderer_AddRadarCircle(TieCockpitRenderer* cg, int slot_x, float x, float y,
 											  float diameter, float r, float g, float b) {
 	AeronDrawList2DRRect circle = { 0 };
@@ -3018,32 +2980,14 @@ static void TieCockpitRenderer_AddRadarCircle(TieCockpitRenderer* cg, int slot_x
 	AeronDrawList_AddRRect(cg->record_list, &circle);
 }
 
-/* Draws radar `idx` into its slot of the atlas the way OpenXWA draws it: the scope art, then the blips as filled
- * circles of their colour and the current target as a larger yellow circle over its blip. */
+/* Draws radar `idx` into its slot of the atlas the way OpenXWA draws it: the blips as filled circles of their
+ * colour and the current target as a larger yellow circle over its blip. The scope art is not drawn: the cockpit's
+ * .dc erases the sensor regions, and OpenXWA then skips those HUD.dat images (hud_fixed.c:1330-1332). */
 static void TieCockpitRenderer_CaptureRadar(TieCockpitRenderer* cg, int idx, int slot_x, const TieSnapshot* snap) {
 	const int radar_id = idx == 0 ? TIE_HUDI_RADAR_LEFT : TIE_HUDI_RADAR_RIGHT;
 	if (!TieCockpitCommon_InstrumentActive(&snap->hud.instruments[radar_id]))
 		return;
 	const float half = (float)SCREEN_SLOT * 0.5f;
-	if (cg->scope_tex[idx]) {
-		const float* rect = kScopeRect[idx];
-		const float sx = (float)SCREEN_SLOT / (rect[2] - rect[0]);
-		const float sy = (float)SCREEN_SLOT / (rect[3] - rect[1]);
-		AeronDrawList2DSprite scope = {
-			.texture = cg->scope_tex[idx],
-			.src_u1 = 1.0f,
-			.src_v1 = 1.0f,
-			.dst_x = (float)slot_x - rect[0] * sx,
-			.dst_y = -rect[1] * sy,
-			.dst_w = (float)TIE_RADAR_SCOPE_SIZE * sx,
-			.dst_h = (float)TIE_RADAR_SCOPE_SIZE * sy,
-			.tint = { SCREEN_SCOPE_TINT_R, SCREEN_SCOPE_TINT_G, SCREEN_SCOPE_TINT_B, 1.0f },
-			.blend = AERON_BLIT2D_BLEND_PMA,
-			.filter = AERON_BLIT2D_FILTER_LINEAR,
-			.scissor = { slot_x, 0, SCREEN_SLOT, SCREEN_SLOT },
-		};
-		AeronDrawList_AddSprite(cg->record_list, &scope);
-	}
 	const int radius = (int)snap->hud.radar_classic_radius;
 	if (!TieCockpitCommon_RadarWorking(&snap->hud) || radius <= 0)
 		return;
@@ -3075,7 +3019,6 @@ static void TieCockpitRenderer_PrepareScreens(TieCockpitRenderer* cg, AeronComma
 	AeronScene3D* scene = cg->flight_gpu ? TieFlightRenderer_Scene(cg->flight_gpu) : NULL;
 	if (!want || !scene || !TieCockpitRenderer_EnsureScreenTargets(cg))
 		return;
-	TieCockpitRenderer_EnsureScopes(cg, cmd);
 
 	AeronSceneScreenFrame frame;
 	memset(&frame, 0, sizeof frame);

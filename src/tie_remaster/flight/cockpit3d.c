@@ -7,6 +7,7 @@
 #include "aeron/asset/opt_model.h"
 #include "aeron/log.h"
 #include "aeron/render.h"
+#include "aeron/scene/effect_atlas.h"
 #include "aeron/scene/mesh.h"
 #include "aeron/scene/present.h"
 #include "aeron/scene/scene3d.h"
@@ -53,8 +54,22 @@ typedef struct TieCockpit3dSlot {
 static struct {
 	bool enabled;
 	AeronVfs* vfs;
+	AeronEffectAtlas* atlas; /* the cockpits' effect libraries, cockpits/effects */
+	bool atlas_tried;
+	AeronScene3D* scene; /* last scene given the atlas, cleared in Release */
 	TieCockpit3dSlot slots[COCKPIT3D_ENTRY_COUNT];
 } g_cockpit3d;
+
+#define COCKPIT3D_EFFECTS_DIR "cockpits/effects"
+
+/* The libraries of the cockpit models' material animations (OpenXWA ship.c:553). A missing folder or library only
+ * leaves those animations on the static material. */
+static void TieFlightCockpit3d_EnsureAtlas(void) {
+	if (g_cockpit3d.atlas_tried)
+		return;
+	g_cockpit3d.atlas_tried = true;
+	g_cockpit3d.atlas = AeronEffectAtlas_Create(g_cockpit3d.vfs, AERON_VFS_ROOT_ASSET, COCKPIT3D_EFFECTS_DIR);
+}
 
 static int TieFlightCockpit3d_FindEntry(const TieSnapshot* snap) {
 	if (!snap || snap->scene_kind != TIE_SCENE_FLIGHT || snap->cockpit.view_idx != 0 ||
@@ -75,6 +90,12 @@ void TieFlightCockpit3d_Release(void) {
 			Aeron_FlightModelFree(&s->model);
 		memset(s, 0, sizeof *s);
 	}
+	if (g_cockpit3d.scene)
+		AeronScene_SetEffectAtlas(g_cockpit3d.scene, NULL);
+	g_cockpit3d.scene = NULL;
+	AeronEffectAtlas_Destroy(g_cockpit3d.atlas);
+	g_cockpit3d.atlas = NULL;
+	g_cockpit3d.atlas_tried = false;
 }
 
 void TieFlightCockpit3d_Shutdown(void) {
@@ -206,6 +227,8 @@ void TieFlightCockpit3d_AdjustCamera(const TieSnapshot* snap, TieCameraState* ca
 void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap) {
 	if (!cmd || !g_cockpit3d.enabled || !TieRemasteredMode_Active())
 		return;
+	if (g_cockpit3d.atlas)
+		AeronEffectAtlas_Commit(g_cockpit3d.atlas);
 	const int index = TieFlightCockpit3d_FindEntry(snap);
 	if (index < 0)
 		return;
@@ -228,14 +251,20 @@ void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap
 		return;
 	}
 	TieFlightCockpit3d_ResolveScreens(&s->model.render, path);
+	TieFlightCockpit3d_EnsureAtlas();
 	/* The importer bakes emission in W/m^2/sr (CLASSIC_RADIANCE 59.2056).
 	 * OpenXWA shows it at exposure.ev100 15; this renderer presents at
 	 * exposure 1.0. */
 	const float emission_exposure = AeronScenePresent_ExposureFromEv100(TIE_COCKPIT3D_EMISSION_EV100);
 	for (uint32_t m = 0; m < s->model.render.material_count; ++m)
 		s->model.render.materials[m].emissive_strength *= emission_exposure;
+	for (uint32_t f = 0; f < s->model.render.flipbook_count; ++f)
+		s->model.render.flipbooks[f].emissive_strength *= emission_exposure;
+	const AeronSceneMeshCreateInfo create = { .model = &s->model,
+											  .debug_name = "cockpit3d",
+											  .effect_atlas = g_cockpit3d.atlas };
 	AeronSceneMeshCreateStatus status = AERON_SCENE_MESH_CREATE_SUCCESS;
-	s->mesh = AeronScene_MeshCreate(cmd, &s->model, "cockpit3d", &status);
+	s->mesh = AeronScene_MeshCreateEx(cmd, &create, &status);
 	if (!s->mesh) {
 		Aeron_LogWarn("tie.cockpit3d", "scene mesh creation failed for %s (%s); using the 2D cockpit", path,
 					  status == AERON_SCENE_MESH_CREATE_RESOURCE_FAILURE ? "GPU resource failure"
@@ -257,8 +286,50 @@ void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap
 				  s->eye[1], s->eye[2]);
 }
 
-void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap) {
-	if (!scene || !g_cockpit3d.enabled || !TieRemasteredMode_Active())
+/* A small lamp in the cabin. OpenXWA's cockpits are dark inside too (it only lights them with screens and
+ * warning lamps), so the cabin gets one point light above and behind the pilot's head, as a Blender point light
+ * of P watts: P * 683 / (4 pi) candela (flight.c:5906). OpenXWA shows watts at exposure.ev100 15, and this
+ * renderer presents at exposure 1.0, so the same factor goes into the intensity, as for the emission above. */
+#define TIE_COCKPIT3D_LAMP_POWER_W 400.0f
+#define TIE_COCKPIT3D_LAMP_RANGE_M 2.0f /* the cabin is about 1.8 x 2.2 x 2.8 m */
+/* From the pilot's eye, in the model's axes: x right, y forward, z up, metres. */
+static const float k_lamp_offset_m[3] = { 0.0f, -0.25f, 0.40f };
+
+static void TieFlightCockpit3d_AddLamp(AeronScene3D* scene, const TieCockpit3dSlot* s, const float transform[16]) {
+	static float power_w = -1.0f;
+	if (power_w < 0.0f) {
+		/* Temporary, to try values without rebuilding. */
+		const char* env = getenv("TIE_COCKPIT_LAMP_W");
+		power_w = env ? (float)atof(env) : TIE_COCKPIT3D_LAMP_POWER_W;
+	}
+	if (!(power_w > 0.0f))
+		return;
+	AeronFlightLight lamp;
+	memset(&lamp, 0, sizeof lamp);
+	lamp.position.x = s->eye[0] + k_lamp_offset_m[0];
+	lamp.position.y = s->eye[1] + k_lamp_offset_m[1];
+	lamp.position.z = s->eye[2] + k_lamp_offset_m[2];
+	lamp.color[0] = 1.0f;
+	lamp.color[1] = 0.95f;
+	lamp.color[2] = 0.85f;
+	lamp.intensity = power_w * AERON_SCENE_LUMENS_PER_WATT / (4.0f * 3.14159265f);
+	lamp.range = TIE_COCKPIT3D_LAMP_RANGE_M;
+	lamp.shape = AERON_FLIGHT_LIGHT_POINT;
+	const float exposure = AeronScenePresent_ExposureFromEv100(TIE_COCKPIT3D_EMISSION_EV100);
+	AeronSceneLight light;
+	if (AeronScene_FlightLight(&lamp, transform, AERON_OPT_UNITS_PER_METER, exposure / AERON_SCENE_LUMENS_PER_WATT,
+							   1.0f, &light))
+		AeronScene_AddLight(scene, &light);
+}
+
+void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, double animation_seconds) {
+	if (!scene)
+		return;
+	/* Set on every frame, even when there is no atlas, so the scene never keeps a destroyed one. */
+	AeronScene_SetEffectAtlas(scene, g_cockpit3d.atlas);
+	AeronScene_SetAnimationTime(scene, animation_seconds);
+	g_cockpit3d.scene = scene;
+	if (!g_cockpit3d.enabled || !TieRemasteredMode_Active())
 		return;
 	const int index = TieFlightCockpit3d_FindEntry(snap);
 	if (index < 0)
@@ -305,4 +376,6 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap) {
 	in.transform[11] = position[2];
 	memcpy(in.prev_transform, in.transform, sizeof in.prev_transform);
 	AeronScene_AddMeshInstance(scene, &in);
+	if (s->has_eye)
+		TieFlightCockpit3d_AddLamp(scene, s, in.transform);
 }

@@ -48,7 +48,7 @@ uint64_t TieFlightCockpit3d_ScreenSources(const struct TieSnapshot* snap);
 bool TieFlightCockpit3d_ReadFile(const char* path, size_t max_bytes, uint8_t** bytes, size_t* size);
 
 /* Adds the cockpit instance to the frame's scene. */
-void TieFlightCockpit3d_Submit(struct AeronScene3D* scene, const struct TieSnapshot* snap);
+void TieFlightCockpit3d_Submit(struct AeronScene3D* scene, const struct TieSnapshot* snap, double animation_seconds);
 
 /* Frees the GPU mesh and the model; they load again on next use. Called when
  * the flight renderer shuts down, which also happens on a rebuild. */
