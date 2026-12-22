@@ -11,6 +11,7 @@
 #include "tie_app/hotkeys.h"
 #include "tie_app/settings/flight_options.h"
 #include "tie_app/settings/settings.h"
+#include "tie_remaster/flight/cockpit3d.h"
 #include "tie_remaster/remaster.h"
 #include "tie_runtime/display/classic_display.h"
 #include "tie_runtime/audio/music_policy.h"
@@ -98,7 +99,9 @@ static void TieFrameLoop_SubmitGameLayers(TieClassicOutputKind* previous_output_
 	else if (!suppress_classic && corrected_vga)
 		TieClassicLayer_Submit(corrected_vga);
 	TieRemaster_Frame(snapshot, delta_us, paused);
-	TieFlightMarker_Submit(snapshot);
+	/* OpenXWA draws no virtual-stick marker over the 3D cockpit, and the 3D stick shows the deflection. */
+	if (!TieFlightCockpit3d_Active(snapshot))
+		TieFlightMarker_Submit(snapshot);
 }
 
 static void TieFrameLoop_DiscoverControllers(const AeronInputSnapshot* input) {

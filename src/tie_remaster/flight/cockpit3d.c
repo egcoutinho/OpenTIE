@@ -57,6 +57,7 @@ static struct {
 	AeronEffectAtlas* atlas; /* the cockpits' effect libraries, cockpits/effects */
 	bool atlas_tried;
 	AeronScene3D* scene; /* last scene given the atlas, cleared in Release */
+	AeronSceneMeshTable table; /* the cockpit's moving parts; the instance keeps only the pointer */
 	TieCockpit3dSlot slots[COCKPIT3D_ENTRY_COUNT];
 } g_cockpit3d;
 
@@ -322,6 +323,7 @@ void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap
  * of P watts: P * 683 / (4 pi) candela (flight.c:5906). OpenXWA shows watts at exposure.ev100 15, and this
  * renderer presents at exposure 1.0, so the same factor goes into the intensity, as for the emission above. */
 #define TIE_COCKPIT3D_LAMP_POWER_W 400.0f
+#define TIE_COCKPIT3D_STICK_EASE_S 0.35f /* time constant of the drawn stick following the game's, in seconds */
 #define TIE_COCKPIT3D_LAMP_RANGE_M 2.0f /* the cabin is about 1.8 x 2.2 x 2.8 m */
 /* From the pilot's eye, in the model's axes: x right, y forward, z up, metres. */
 static const float k_lamp_offset_m[3] = { 0.0f, -0.25f, 0.40f };
@@ -351,6 +353,107 @@ static void TieFlightCockpit3d_AddLamp(AeronScene3D* scene, const TieCockpit3dSl
 	if (AeronScene_FlightLight(&lamp, transform, AERON_OPT_UNITS_PER_METER, exposure / AERON_SCENE_LUMENS_PER_WATT,
 							   1.0f, &light))
 		AeronScene_AddLight(scene, &light);
+}
+
+/* The 3x4 affine helpers of OpenXWA's ship.c (877-915). */
+static void TieMat3x4Identity(float out[3][4]) {
+	memset(out, 0, 12 * sizeof(float));
+	out[0][0] = out[1][1] = out[2][2] = 1.0f;
+}
+
+/* Math3D_BuildAxisAngleMatrix's matrix, about `pivot`. Like the original, it does not normalize the axis. */
+static void TieMat3x4RotationAboutPivot(float out[3][4], const float axis[3], const float pivot[3], float angle) {
+	const float ax = axis[0], ay = axis[1], az = axis[2];
+	const float c = cosf(angle), s = sinf(angle), omc = 1.0f - c;
+	out[0][0] = c + ax * ax * omc;
+	out[0][1] = ax * ay * omc - az * s;
+	out[0][2] = ax * az * omc + ay * s;
+	out[1][0] = ay * ax * omc + az * s;
+	out[1][1] = c + ay * ay * omc;
+	out[1][2] = ay * az * omc - ax * s;
+	out[2][0] = az * ax * omc - ay * s;
+	out[2][1] = az * ay * omc + ax * s;
+	out[2][2] = c + az * az * omc;
+	for (int r = 0; r < 3; r++)
+		out[r][3] = pivot[r] - (out[r][0] * pivot[0] + out[r][1] * pivot[1] + out[r][2] * pivot[2]);
+}
+
+/* Composes two affine transforms in the shader's row-major convention. */
+static void TieMat3x4Mul(float out[3][4], const float lhs[3][4], const float rhs[3][4]) {
+	float result[3][4];
+	for (int r = 0; r < 3; r++) {
+		for (int c = 0; c < 3; c++)
+			result[r][c] = lhs[r][0] * rhs[0][c] + lhs[r][1] * rhs[1][c] + lhs[r][2] * rhs[2][c];
+		result[r][3] = lhs[r][0] * rhs[0][3] + lhs[r][1] * rhs[1][3] + lhs[r][2] * rhs[2][3] + lhs[r][3];
+	}
+	memcpy(out, result, sizeof result);
+}
+
+/* The sign of each stick axis, to match how the cockpit model's hinges lean. TIE_COCKPIT_STICK_SIGN="x,y,r" is
+ * temporary, to check them without rebuilding. */
+static void TieFlightCockpit3d_StickSigns(float signs[3]) {
+	static float cached[3] = { 1.0f, 1.0f, 1.0f };
+	static bool read;
+	if (!read) {
+		read = true;
+		const char* env = getenv("TIE_COCKPIT_STICK_SIGN");
+		if (env)
+			sscanf(env, "%f,%f,%f", &cached[0], &cached[1], &cached[2]);
+	}
+	memcpy(signs, cached, sizeof cached);
+}
+
+/* The value that the stick and the throttle give `control` (OpenXWA ship_control_value). */
+static float TieFlightCockpit3d_ControlValue(const AeronFlightControl* control, const float stick[3],
+											 float throttle) {
+	static const char* const tags[] = { "cockpit.stick.x", "cockpit.stick.y", "cockpit.stick.roll",
+										"cockpit.throttle" };
+	const float values[] = { stick[0], stick[1], stick[2], throttle };
+	for (uint32_t t = 0; t < control->tag_count; ++t)
+		for (size_t k = 0; k < sizeof tags / sizeof tags[0]; ++k)
+			if (strcmp(control->tags[t].name, tags[k]) == 0)
+				return values[k];
+	return 0.0f;
+}
+
+/* Fills the mesh table: every component at rest, then each control moved by its value (OpenXWA
+ * ship_mesh_table_controls). Returns false when the model has no controls. */
+static bool TieFlightCockpit3d_BuildTable(const AeronSceneMesh* mesh, const float stick[3], float throttle,
+										  AeronSceneMeshTable* out) {
+	if (!mesh || mesh->control_count == 0 || mesh->row_count == 0)
+		return false;
+	out->component_count = mesh->row_count;
+	for (uint32_t mi = 0; mi < out->component_count; ++mi) {
+		TieMat3x4Identity(out->rows[mi]);
+		out->visibility_packed[mi >> 2][mi & 3] = 1.0f;
+		out->highlight_packed[mi >> 2][mi & 3] = 0.0f;
+		out->markings_packed[mi >> 2][mi & 3] = 0.0f;
+		out->emissive_packed[mi >> 2][mi & 3] = 1.0f;
+	}
+	for (uint32_t k = 0; k < mesh->control_count; ++k) {
+		const AeronFlightControl* control = &mesh->controls[k];
+		const uint32_t row = mesh->component_count + k;
+		const uint32_t parent = control->parent_row;
+		if (row >= out->component_count || parent >= out->component_count)
+			continue;
+		const float value = TieFlightCockpit3d_ControlValue(control, stick, throttle);
+		if (value != 0.0f && (control->slides || control->angle != 0.0f)) {
+			const float axis[3] = { control->axis.x, control->axis.y, control->axis.z };
+			float motion[3][4];
+			if (control->slides) {
+				TieMat3x4Identity(motion);
+				for (int r = 0; r < 3; ++r)
+					motion[r][3] = value * axis[r];
+			} else {
+				const float pivot[3] = { control->pivot.x, control->pivot.y, control->pivot.z };
+				TieMat3x4RotationAboutPivot(motion, axis, pivot, value * control->angle);
+			}
+			TieMat3x4Mul(out->rows[row], out->rows[parent], motion);
+		} else {
+			memcpy(out->rows[row], out->rows[parent], sizeof out->rows[row]);
+		}
+	}
+	return true;
 }
 
 void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, double animation_seconds) {
@@ -406,6 +509,27 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, dou
 	in.transform[7] = position[1];
 	in.transform[11] = position[2];
 	memcpy(in.prev_transform, in.transform, sizeof in.prev_transform);
+	/* The game's stick changes once per game tick; the drawn stick eases toward it every video frame. */
+	static double last_seconds = -1.0;
+	static float shown[3];
+	const double dt = last_seconds < 0.0 ? 1.0 : animation_seconds - last_seconds;
+	last_seconds = animation_seconds;
+	float ease = TIE_COCKPIT3D_STICK_EASE_S;
+	const char* ease_env = getenv("TIE_COCKPIT_STICK_EASE_S");
+	if (ease_env && (float)atof(ease_env) > 0.0f)
+		ease = (float)atof(ease_env);
+	const float follow = dt <= 0.0 ? 0.0f : dt >= 1.0 ? 1.0f : 1.0f - expf(-(float)dt / ease);
+	float signs[3], stick[3];
+	TieFlightCockpit3d_StickSigns(signs);
+	for (int i = 0; i < 3; ++i) {
+		const float v = (float)snap->cockpit.stick[i] / 127.0f * signs[i];
+		const float target = v < -1.0f ? -1.0f : v > 1.0f ? 1.0f : v;
+		shown[i] += (target - shown[i]) * follow;
+		stick[i] = shown[i];
+	}
+	const float throttle = (float)snap->hud.throttle_speed / 65535.0f;
+	if (TieFlightCockpit3d_BuildTable(s->mesh, stick, throttle, &g_cockpit3d.table))
+		in.mesh_table = &g_cockpit3d.table;
 	AeronScene_AddMeshInstance(scene, &in);
 	if (s->has_eye)
 		TieFlightCockpit3d_AddLamp(scene, s, in.transform);

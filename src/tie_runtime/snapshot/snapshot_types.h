@@ -787,6 +787,9 @@ typedef struct TieCockpitState {
 	 * empty string when no parts file is bound. */
 	char parts_basename[10];
 	uint16_t parts_shape_count;
+	/* The flight stick (yaw, pitch, roll), -127 to 127: the mouse virtual stick or the controller axes. The 3D
+	 * cockpit's stick follows it, as in OpenXWA. */
+	int16_t stick[3];
 } TieCockpitState;
 
 /* ===== Replay pod =====

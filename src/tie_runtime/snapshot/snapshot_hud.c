@@ -367,6 +367,24 @@ static void TieHudSnapshot_CaptureCockpit(void) {
 	TieCockpitState* ck = TieSnapshotBuilder_CockpitMut();
 	const uint8_t view_idx = camera.pilotview;
 	ck->view_idx = view_idx;
+	/* The stick follows the game's own flight commands (feinput_checkinput): a moving mouse wins over the joystick
+	 * per axis, and the stick is the command in joystick counts. The game's dead zone (feinput_getinput) is left
+	 * out: it keeps the craft from shaking, and here it would only make the drawn stick step. */
+	int dx = 0, dy = 0, droll = 0;
+	if (mouseflag) {
+		dx = (int16_t)(deltamx * 128);
+		dy = (int16_t)(deltamy * 64);
+	}
+	if (joystickflag) {
+		if (!dx)
+			dx = 120 * joystickx;
+		if (!dy)
+			dy = 50 * joysticky;
+		droll = 120 * joystickroll;
+	}
+	const int axes[3] = { dx / 120, dy / 50, droll / 120 };
+	for (int i = 0; i < 3; ++i)
+		ck->stick[i] = (int16_t)(axes[i] < -127 ? -127 : axes[i] > 127 ? 127 : axes[i]);
 	ck->covers_allowed = pstate.player && pstate.player->ship_idx != CRAFT_TIE_FIGHTER && view_idx == 0;
 	if (view_idx < PANEL_NUM_VIEWS) {
 		const PanelViewDef* vd = &panelviewdefs[view_idx];
