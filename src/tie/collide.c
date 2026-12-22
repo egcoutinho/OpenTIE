@@ -1006,6 +1006,10 @@ void collide_laserhitcraft(uint16_t projectile_obj_idx, uint16_t target_obj_idx,
 		return;
 
 	craftptr = objects[target_obj_idx].craft_ptr;
+#ifdef TIE_MODERN
+	CraftData* const hit_craft = craftptr; /* SNAPSHOT-ONLY: for the fire jet below */
+	const uint16_t hull_before = hit_craft->hull_damage;
+#endif
 	if (!craftptr->was_hit_flag) {
 		uint16_t fg_idx;
 
@@ -1100,6 +1104,25 @@ void collide_laserhitcraft(uint16_t projectile_obj_idx, uint16_t target_obj_idx,
 			craftptr->ion_drain_timer = old_drain;
 		damage_result = 1;
 	}
+
+#ifdef TIE_MODERN
+	{
+		/* SNAPSHOT-ONLY: tell the renderer whether this laser hit opened the hull of a craft that survives it, and
+		 * which craft it was (its slot and id), so the jet can follow it. Written for every laser hit (0 = no jet),
+		 * so a stale entry for this slot never survives. The 80-in-256 roll is a hash of the shot's id, so a replay
+		 * shows the same jets as the flight. */
+		const uint16_t shot = objects[projectile_obj_idx].ship_idx;
+		if (!projectile_is_warhead_type[shot - WEAPON_SPECIES_BASE] && shot != 141 && shot != 142) {
+			uint32_t jet = 0;
+			const uint32_t h = (uint32_t)objects[projectile_obj_idx].idnumber * 2654435761u ^
+							   (uint32_t)projectile_obj_idx * 40503u;
+			if (hit_craft->hull_damage > hull_before &&
+				(hit_craft->flight_flag || hit_craft->hull_damage < hit_craft->hull_max) && ((h >> 16) & 255u) < 80u)
+				jet = (1u << 24) | ((uint32_t)target_obj_idx << 16) | objects[target_obj_idx].idnumber;
+			TieBillboardCapture_ExplosionSource(projectile_obj_idx, objects[projectile_obj_idx].idnumber, jet);
+		}
+	}
+#endif
 
 	/* Convert projectile slot to explosion at impact point. The craft_ptr
 	 * keeps pointing at the original warheads[] entry so downstream

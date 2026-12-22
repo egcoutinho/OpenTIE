@@ -328,7 +328,10 @@ typedef struct TieBillboardState {
 	uint16_t death_ticks; /* the parent object's remaining death_timer, in 1/236 s;
 						   * 0 = none (lightning captures, or no timer running). */
 	uint32_t source_extent; /* an explosion's source: the longest side of the model that blew up, in raw model
-							 * units; 0 = not known (not a craft or static, or not an explosion). */
+							 * units; 0 = not known (not a craft or static, or not an explosion).
+							 * For a laser hit spark (species 131): bit 24 = the hit opened a surviving craft's
+							 * hull and shows a fire jet; bits 16 to 23 = the slot of the craft that was hit and
+							 * bits 0 to 15 = its idnumber. */
 } TieBillboardState;
 
 enum {
