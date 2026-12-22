@@ -177,11 +177,12 @@ endif()
 # The Remastered importer: converts a TFTC-C installation into OpenTIE's own
 # TFRemastered folder. It is built from the Aeron tool libraries.
 if(TIE_BUILD_IMPORTER)
-    add_library(tie_remastered_import STATIC remastered_import/import.c)
+    add_library(tie_remastered_import STATIC remastered_import/import.c remastered_import/cockpit_names.c)
     target_include_directories(tie_remastered_import PUBLIC ${CMAKE_SOURCE_DIR}/src)
     target_link_libraries(tie_remastered_import
         PUBLIC aeron tie_remastered_folder
-        PRIVATE xwau_files xwau_import_lib aeron_environment_bake_lib aeron_flipbook_bake)
+        PRIVATE xwau_files xwau_import_lib aeron_environment_bake_lib aeron_flipbook_bake
+                opt2gltf_tool aeron_gltf_cook_tool)
     set_target_properties(tie_remastered_import PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
     tie_enable_warnings(tie_remastered_import)
     target_sources(tie PRIVATE settings/remastered_import_ui.c)

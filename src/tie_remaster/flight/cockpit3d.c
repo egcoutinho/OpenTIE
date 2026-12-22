@@ -1,4 +1,5 @@
 #include "tie_remaster/flight/cockpit3d.h"
+#include "tie_remaster/flight/cockpit/screen_sources.h"
 
 #include "aeron/aeron.h"
 #include "aeron/asset/flight_model.h"
@@ -111,6 +112,33 @@ bool TieFlightCockpit3d_Active(const TieSnapshot* snap) {
 	return !s->tried || s->ready;
 }
 
+bool TieFlightCockpit3d_ReadFile(const char* path, size_t max_bytes, uint8_t** bytes, size_t* size) {
+	return g_cockpit3d.vfs && AeronVfs_ReadAll(g_cockpit3d.vfs, AERON_VFS_ROOT_ASSET, path, max_bytes, bytes, size);
+}
+
+uint64_t TieFlightCockpit3d_ScreenSources(const TieSnapshot* snap) {
+	const int index = TieFlightCockpit3d_FindEntry(snap);
+	const TieCockpit3dSlot* s = index >= 0 ? &g_cockpit3d.slots[index] : NULL;
+	return s && s->ready ? s->mesh->screen_source_mask : 0;
+}
+
+/* Gives each screen rectangle the index of its source, as OpenXWA does after loading a model
+ * (XwaRenderModel_ResolveScreens). It must run before the mesh is made. */
+static void TieFlightCockpit3d_ResolveScreens(AeronGltfModel* render, const char* path) {
+	for (uint32_t i = 0; i < render->screen_rect_count; ++i) {
+		AeronGltfScreenRect* rect = &render->screen_rects[i];
+		const int source = TieCockpitScreen_Find(rect->source_name);
+		if (source < 0) {
+			Aeron_LogWarn("tie.cockpit3d", "%s: '%s' isn't a cockpit screen source; it shows nothing", path,
+						  rect->source_name);
+			rect->source = 0;
+			rect->layers = 0;
+			continue;
+		}
+		rect->source = (uint32_t)source;
+	}
+}
+
 static void TieFlightCockpit3d_FindPilotEye(TieCockpit3dSlot* s) {
 	const int eye_type = Aeron_FlightNameFind(AERON_FLIGHT_HARDPOINT_TYPES, "pilot_eye");
 	if (eye_type < 0)
@@ -199,6 +227,7 @@ void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap
 		Aeron_LogWarn("tie.cockpit3d", "%s is not a valid flight model; using the 2D cockpit", path);
 		return;
 	}
+	TieFlightCockpit3d_ResolveScreens(&s->model.render, path);
 	/* The importer bakes emission in W/m^2/sr (CLASSIC_RADIANCE 59.2056).
 	 * OpenXWA shows it at exposure.ev100 15; this renderer presents at
 	 * exposure 1.0. */

@@ -13,6 +13,8 @@
  * is active (remastered_mode.h); `enabled` below is the debug option. */
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 struct AeronCommandBuffer;
 struct AeronScene3D;
@@ -37,6 +39,13 @@ void TieFlightCockpit3d_AdjustCamera(const struct TieSnapshot* snap, struct TieC
 /* Loads the model for the current view on first use. Call outside any render
  * pass, before the scene frame starts. */
 void TieFlightCockpit3d_Prepare(struct AeronCommandBuffer* cmd, const struct TieSnapshot* snap);
+
+/* The screen sources (TIE_SCREEN_SOURCE_*, one bit each) that the loaded cockpit model's screens sample,
+ * or 0 when the model isn't loaded or has no screens. */
+uint64_t TieFlightCockpit3d_ScreenSources(const struct TieSnapshot* snap);
+
+/* Reads a file of at most `max_bytes` from the Remastered folder. The caller frees *bytes with free(). */
+bool TieFlightCockpit3d_ReadFile(const char* path, size_t max_bytes, uint8_t** bytes, size_t* size);
 
 /* Adds the cockpit instance to the frame's scene. */
 void TieFlightCockpit3d_Submit(struct AeronScene3D* scene, const struct TieSnapshot* snap);

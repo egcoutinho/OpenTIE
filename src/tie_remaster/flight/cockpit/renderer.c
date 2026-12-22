@@ -15,6 +15,7 @@
 #include "aeron/scene/image_cache.h"
 #include "aeron/scene/ktx2_reader.h"
 #include "aeron/scene/runtime_atlas.h"
+#include "aeron/scene/scene3d.h"
 #include "aeron/scene/world.h"
 #include "tie_formats/cockpit.h"
 #include "tie_formats/cockpit_font.h"
@@ -22,10 +23,13 @@
 #include "tie_formats/panel.h"
 #include "tie_remaster/flight/cockpit/common.h"
 #include "tie_remaster/flight/cockpit/layout.h"
+#include "tie_remaster/flight/cockpit/screen_sources.h"
 #include "tie_remaster/flight/cockpit/text.h"
+#include "tie_remaster/flight/cockpit/radar_scope.h"
 #include "tie_remaster/flight/cockpit3d.h"
 #include "tie_remaster/flight/hud_geometry.h"
 #include "tie_remaster/flight/mesh_draw.h"
+#include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/flight/render_math.h"
 #include "tie_remaster/flight/renderer.h"
 #include "tie_remaster/gpu_debug.h"
@@ -162,6 +166,12 @@ struct TieCockpitRenderer {
 	AeronRenderTarget* chrome_rt;
 	int chrome_w, chrome_h;
 	bool chrome_valid;
+	/* The 3D cockpit's screens: the HUD instruments they show are drawn here (graphics, text). */
+	AeronRenderTarget* screen_rt[2];
+	AeronTexture* scope_tex[2]; /* radar scope art, or NULL */
+	bool scope_tried;
+	unsigned scope_generation;
+	AeronDrawList2D* screen_list;
 	struct {
 		const TieCockpitRendererEntry* entry;
 		uint16_t view_idx;
@@ -535,6 +545,14 @@ void TieCockpitRenderer_Shutdown(TieCockpitRenderer* cg) {
 		Aeron_DestroySampler(cg->pip_color_sampler);
 	if (cg->pip_mask_sampler)
 		Aeron_DestroySampler(cg->pip_mask_sampler);
+	if (cg->screen_list)
+		AeronDrawList_Destroy(cg->screen_list);
+	for (int i = 0; i < 2; ++i) {
+		if (cg->screen_rt[i])
+			Aeron_DestroyRenderTarget(cg->screen_rt[i]);
+		if (cg->scope_tex[i])
+			Aeron_DestroyTexture(cg->scope_tex[i]);
+	}
 	AeronDrawList_Destroy(cg->chrome_bake_list);
 	AeronDrawList_Destroy(cg->before_pip_list);
 	AeronDrawList_Destroy(cg->after_pip_list);
@@ -2916,6 +2934,184 @@ static bool TieCockpitRenderer_ReplayPodRecordLists(TieCockpitRenderer* cg, Aero
 	return ok;
 }
 
+/* ---- 3D cockpit screens ------------------------------------------------- */
+
+#define SCREEN_ATLAS_W 512
+#define SCREEN_ATLAS_H 256
+#define SCREEN_SLOT 256
+/* The screen shows an 89 x 88 part of the 128 x 128 scope image (OpenXWA dynamic_cockpit.c:75-76); it fills the
+ * slot. A HUD unit is one image pixel and 2.25 points at 1080 (hud_fixed.c:1215), so a point is this many slot
+ * pixels. */
+#define SCREEN_POINT ((float)SCREEN_SLOT / (89.0f * 2.25f))
+/* radar.blip_size and radar.target_size that OpenXWA's importer writes for XWAU/TFTC (xwau_craft.c:1827). */
+#define SCREEN_BLIP_POINTS 4.0f
+#define SCREEN_TARGET_POINTS 8.0f
+/* The scope's colour: a player option in OpenXWA; here a fixed green (linear RGB). */
+#define SCREEN_SCOPE_TINT_R 0.05f
+#define SCREEN_SCOPE_TINT_G 0.80f
+#define SCREEN_SCOPE_TINT_B 0.12f
+
+/* The part of each scope image that the screen shows: x0, y0, x1, y1 in image pixels. */
+static const float kScopeRect[2][4] = { { 25.5f, 18.5f, 114.5f, 106.5f }, { 13.5f, 19.5f, 102.5f, 107.5f } };
+/* OpenXWA's dynamic_cockpit.display_emissive_strength. */
+#define SCREEN_DISPLAY_STRENGTH 0.7f
+
+static bool TieCockpitRenderer_EnsureScreenTargets(TieCockpitRenderer* cg) {
+	if (!cg->screen_list)
+		cg->screen_list = AeronDrawList_Create(256);
+	for (int i = 0; i < 2; ++i) {
+		if (cg->screen_rt[i])
+			continue;
+		cg->screen_rt[i] = Aeron_CreateRenderTarget(&(AeronRenderTargetDesc) {
+			.width = SCREEN_ATLAS_W,
+			.height = SCREEN_ATLAS_H,
+			.format = AERON_TEXTURE_FORMAT_RGBA8_SRGB,
+			.sample_count = AERON_SAMPLE_COUNT_1,
+		});
+	}
+	if (!cg->screen_list || !cg->screen_rt[0] || !cg->screen_rt[1]) {
+		Aeron_LogWarn("tie.cockpit3d", "cannot create the cockpit screen targets; the screens stay blank");
+		return false;
+	}
+	return true;
+}
+
+/* Loads the radar scope art from the Remastered folder, again when Remastered mode is reloaded. */
+static void TieCockpitRenderer_EnsureScopes(TieCockpitRenderer* cg, AeronCommandBuffer* cmd) {
+	const unsigned generation = TieRemasteredMode_Generation();
+	if (cg->scope_tried && cg->scope_generation == generation)
+		return;
+	cg->scope_tried = true;
+	cg->scope_generation = generation;
+	static const char* const kFiles[2] = { TIE_RADAR_SCOPE_FILE_LEFT, TIE_RADAR_SCOPE_FILE_RIGHT };
+	for (int i = 0; i < 2; ++i) {
+		if (cg->scope_tex[i]) {
+			Aeron_DestroyTexture(cg->scope_tex[i]);
+			cg->scope_tex[i] = NULL;
+		}
+		uint8_t* bytes = NULL;
+		size_t size = 0;
+		if (!TieFlightCockpit3d_ReadFile(kFiles[i], 1u << 20, &bytes, &size))
+			continue;
+		if (size == TIE_RADAR_SCOPE_BYTES && memcmp(bytes, TIE_RADAR_SCOPE_MAGIC, 4) == 0)
+			cg->scope_tex[i] = Aeron_ImageUploadRgba8(
+				cmd, bytes + 4, TIE_RADAR_SCOPE_SIZE, TIE_RADAR_SCOPE_SIZE, (size_t)TIE_RADAR_SCOPE_SIZE * 4,
+				AERON_TEXTURE_FORMAT_RGBA8_SRGB, AERON_COLOR_SPACE_SRGB, AERON_IMAGE_ALPHA_STRAIGHT, true, kFiles[i]);
+		free(bytes);
+	}
+}
+
+static void TieCockpitRenderer_AddRadarCircle(TieCockpitRenderer* cg, int slot_x, float x, float y,
+											  float diameter, float r, float g, float b) {
+	AeronDrawList2DRRect circle = { 0 };
+	circle.dst_x = x - diameter * 0.5f;
+	circle.dst_y = y - diameter * 0.5f;
+	circle.dst_w = diameter;
+	circle.dst_h = diameter;
+	circle.radius_px = diameter * 0.5f;
+	circle.soft_px = 1.0f;
+	circle.fill_top[0] = circle.fill_bottom[0] = r;
+	circle.fill_top[1] = circle.fill_bottom[1] = g;
+	circle.fill_top[2] = circle.fill_bottom[2] = b;
+	circle.fill_top[3] = circle.fill_bottom[3] = 1.0f;
+	circle.scissor = (AeronRectI) { slot_x, 0, SCREEN_SLOT, SCREEN_SLOT };
+	AeronDrawList_AddRRect(cg->record_list, &circle);
+}
+
+/* Draws radar `idx` into its slot of the atlas the way OpenXWA draws it: the scope art, then the blips as filled
+ * circles of their colour and the current target as a larger yellow circle over its blip. */
+static void TieCockpitRenderer_CaptureRadar(TieCockpitRenderer* cg, int idx, int slot_x, const TieSnapshot* snap) {
+	const int radar_id = idx == 0 ? TIE_HUDI_RADAR_LEFT : TIE_HUDI_RADAR_RIGHT;
+	if (!TieCockpitCommon_InstrumentActive(&snap->hud.instruments[radar_id]))
+		return;
+	const float half = (float)SCREEN_SLOT * 0.5f;
+	if (cg->scope_tex[idx]) {
+		const float* rect = kScopeRect[idx];
+		const float sx = (float)SCREEN_SLOT / (rect[2] - rect[0]);
+		const float sy = (float)SCREEN_SLOT / (rect[3] - rect[1]);
+		AeronDrawList2DSprite scope = {
+			.texture = cg->scope_tex[idx],
+			.src_u1 = 1.0f,
+			.src_v1 = 1.0f,
+			.dst_x = (float)slot_x - rect[0] * sx,
+			.dst_y = -rect[1] * sy,
+			.dst_w = (float)TIE_RADAR_SCOPE_SIZE * sx,
+			.dst_h = (float)TIE_RADAR_SCOPE_SIZE * sy,
+			.tint = { SCREEN_SCOPE_TINT_R, SCREEN_SCOPE_TINT_G, SCREEN_SCOPE_TINT_B, 1.0f },
+			.blend = AERON_BLIT2D_BLEND_PMA,
+			.filter = AERON_BLIT2D_FILTER_LINEAR,
+			.scissor = { slot_x, 0, SCREEN_SLOT, SCREEN_SLOT },
+		};
+		AeronDrawList_AddSprite(cg->record_list, &scope);
+	}
+	const int radius = (int)snap->hud.radar_classic_radius;
+	if (!TieCockpitCommon_RadarWorking(&snap->hud) || radius <= 0)
+		return;
+	/* Classic pixels to slot pixels: the ring (radius 44.5 of the 89 wide rectangle) is the radar's radius. */
+	const float k = half / ((float)radius + 0.5f);
+	const float cx = (float)slot_x + half, cy = half;
+	const TieHudBlip* blips = idx == 0 ? snap->hud.blips_left : snap->hud.blips_right;
+	const uint16_t count = idx == 0 ? snap->hud.blip_count_left : snap->hud.blip_count_right;
+	for (uint16_t b = 0; b < count; ++b) {
+		float r, g, bl;
+		TieScene2dSrgb_PalToLinearRgb(snap->palette[blips[b].color & 0xFFu], &r, &g, &bl);
+		TieCockpitRenderer_AddRadarCircle(cg, slot_x, cx + (float)blips[b].offset_x * k,
+										  cy + (float)blips[b].offset_y * k, SCREEN_BLIP_POINTS * SCREEN_POINT, r, g,
+										  bl);
+	}
+	if (snap->hud.bracket_present && snap->hud.bracket_radar_idx == idx)
+		TieCockpitRenderer_AddRadarCircle(cg, slot_x, cx + (float)snap->hud.bracket_offset_x * k,
+										  cy + (float)snap->hud.bracket_offset_y * k,
+										  SCREEN_TARGET_POINTS * SCREEN_POINT, 1.0f, 1.0f, 0.0f);
+}
+
+/* Draws the instruments that the 3D cockpit's screens show into the atlas and gives the scene the atlas and
+ * the source rectangles (as OpenXWA's dynamic_cockpit.c does). Runs after the scene's Begin and before its
+ * Render. For now: the two radars. */
+static void TieCockpitRenderer_PrepareScreens(TieCockpitRenderer* cg, AeronCommandBuffer* cmd,
+											  const TieSnapshot* snap) {
+	const uint64_t want = TieFlightCockpit3d_ScreenSources(snap) &
+						  ((1ull << TIE_SCREEN_SOURCE_LEFT_SENSOR) | (1ull << TIE_SCREEN_SOURCE_RIGHT_SENSOR));
+	AeronScene3D* scene = cg->flight_gpu ? TieFlightRenderer_Scene(cg->flight_gpu) : NULL;
+	if (!want || !scene || !TieCockpitRenderer_EnsureScreenTargets(cg))
+		return;
+	TieCockpitRenderer_EnsureScopes(cg, cmd);
+
+	AeronSceneScreenFrame frame;
+	memset(&frame, 0, sizeof frame);
+	static const float clear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	AeronDrawList_Begin(cg->screen_list, cg->screen_rt[0], SCREEN_ATLAS_W, SCREEN_ATLAS_H, AERON_DRAWLIST2D_CLEAR,
+						clear);
+	cg->record_list = cg->screen_list;
+	for (int idx = 0; idx < 2; ++idx) {
+		if (!(want & (1ull << idx)))
+			continue;
+		const int slot_x = idx * SCREEN_SLOT;
+		TieCockpitRenderer_CaptureRadar(cg, idx, slot_x, snap);
+		/* Normalised UV, origin top-left, y down: the slot (OpenXWA's dc_build_frame). */
+		frame.source[idx][0] = (float)slot_x / SCREEN_ATLAS_W;
+		frame.source[idx][1] = 0.0f;
+		frame.source[idx][2] = (float)(slot_x + SCREEN_SLOT) / SCREEN_ATLAS_W;
+		frame.source[idx][3] = 1.0f;
+		frame.valid[0] |= 1u << idx;
+	}
+	cg->record_list = NULL;
+	bool ok = AeronDrawList_Prepare(cg->screen_list, cmd) != 0;
+	if (ok)
+		AeronDrawList_Render(cg->screen_list, cmd);
+	/* The text layer is empty for now, but the scene wants both textures. */
+	AeronDrawList_Begin(cg->screen_list, cg->screen_rt[1], SCREEN_ATLAS_W, SCREEN_ATLAS_H, AERON_DRAWLIST2D_CLEAR,
+						clear);
+	ok = ok && AeronDrawList_Prepare(cg->screen_list, cmd) != 0;
+	if (ok)
+		AeronDrawList_Render(cg->screen_list, cmd);
+	if (!ok)
+		return;
+	frame.display_strength = SCREEN_DISPLAY_STRENGTH;
+	AeronScene_SetScreenSources(scene, Aeron_RenderTargetGetTexture(cg->screen_rt[0]),
+								Aeron_RenderTargetGetTexture(cg->screen_rt[1]), &frame);
+}
+
 bool TieCockpitRenderer_Prepare(TieCockpitRenderer* cg, AeronCommandBuffer* cmd, const TieSnapshot* snap) {
 	if (!cg)
 		return false;
@@ -2957,6 +3153,8 @@ bool TieCockpitRenderer_Prepare(TieCockpitRenderer* cg, AeronCommandBuffer* cmd,
 
 	/* View 18 hides the cockpit panel, not framebuffer-level flight HUD. The
 	 * Remastered 3D cockpit replaces the 2D art the same way. */
+	if (TieFlightCockpit3d_Active(snap))
+		TieCockpitRenderer_PrepareScreens(cg, cmd, snap);
 	if (snap->cockpit.view_idx == 18 || !snap->cockpit.view_name[0] || TieFlightCockpit3d_Active(snap)) {
 		cg->pending_ready = TieCockpitRenderer_FlightHudRecordLists(cg, cmd, rt_w, rt_h, snap);
 		return cg->pending_ready;

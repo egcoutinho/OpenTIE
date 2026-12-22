@@ -47,6 +47,9 @@ bool TieFlightRenderer_ApplyQuality(TieFlightRenderer* g, int ssao_quality, bool
 									int motion_blur_quality, float motion_blur_shutter, int msaa_samples);
 void TieFlightRenderer_SetStarfieldStyle(TieFlightRenderer* g, int style);
 
+/* Borrows the flight scene. */
+struct AeronScene3D* TieFlightRenderer_Scene(const TieFlightRenderer* g);
+
 /* Borrows the HDR scene render target. */
 AeronRenderTarget* TieFlightRenderer_SceneRt(const TieFlightRenderer* g);
 

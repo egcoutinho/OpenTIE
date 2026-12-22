@@ -2,12 +2,21 @@
 
 #include "env_bake.h"
 #include "flat_flipbook.h"
+#include "gltf_cook.h"
+#include "cook_model.h"
+#include "model_conversion.h"
+#include "opt_gltf.h"
+#include "opt_gltf_write.h"
 #include "tool_threads.h"
 #include "util.h"
 #include "xwau_config.h"
 #include "xwau_cube_faces.h"
 #include "xwau_dat.h"
+#include "xwau_names.h"
 #include "xwau_skyboxes.h"
+
+#include "tie_app/remastered_import/cockpit_names.h"
+#include "tie_remaster/flight/cockpit/radar_scope.h"
 
 #include <aeron/paths.h>
 #include <aeron/sync.h>
@@ -30,6 +39,8 @@
 #define TIE_REMASTER_MAX_MISSIONS 256
 /* Raise it when a change makes the same TFTC-C files give different explosion output. */
 #define TIE_REMASTER_EXPLOSIONS_VERSION 5
+/* Raise it when a change makes the same TFTC-C files give different cockpit models. */
+#define TIE_REMASTER_COCKPIT_VERSION 2
 /* TFTC-C's explosion pictures play one every 64 ms, as OpenXWA's importer bakes them. */
 #define TIE_REMASTER_EXPLOSION_FPS 15.625
 /* The share of a big picture's side, from each edge, that fades out. */
@@ -552,8 +563,135 @@ static bool ImportExplosions(const char* source, const char* target, int jobs, T
 	return true;
 }
 
+/* ---- Cockpits ----------------------------------------------------------- */
+
+/* The craft whose 3D cockpit is imported. Each is FlightModels/<name>.opt in TFTC-C. */
+static const char* const kCockpits[] = { "TieFighterCockpit",    "TieInterceptorCockpit", "TieBomberCockpit",
+										 "TieAvengerCockpit",    "TieDefenderCockpit",    "AssaultGunboatCockpit",
+										 "MissileBoatCockpit" };
+
+/* The pixels of a converted model's image, for the cook (as OpenXWA's mod importer does). */
+static bool DocumentImage(void* context, const char* uri, AeronGltfCookImageView* out) {
+	OptGltfImageView view;
+	if (!OptGltf_ImageViewByUri((const OptGltfDocument*)context, uri, &view))
+		return false;
+	out->rgba = view.rgba;
+	out->width = (int)view.width;
+	out->height = (int)view.height;
+	return true;
+}
+
+/* Converts the OPT in memory, with its Dynamic Cockpit screens, and cooks it into `glb`.
+ * This is import_in_memory of OpenXWA's tools/mod_importer/models.c. */
+static bool CookCockpit(const ModelConversion* mc, const AeronGltfCookOptions* cook, const char* opt,
+						const char* base, const char* glb) {
+	ModelConversionModel* built = NULL;
+	ClearReportFatal();
+	if (!ModelConversion_Build(mc, opt, base, &built))
+		return false;
+	const OptGltfDocument* document = ModelConversion_Document(built);
+	const cgltf_data* data = OptGltf_Data((OptGltfDocument*)document);
+	size_t json_size = 0;
+	char* json = OptGltf_Json(document, &json_size);
+	bool ok = false;
+	/* A screen whose source the names can't resolve is reported as fatal, but Build still returns. */
+	if (json && !ReportFatalMessage()) {
+		const AeronGltfCookInput input = {
+			.json = json,
+			.json_size = json_size,
+			.label = opt,
+			.bin = data->buffers_count ? data->buffers[0].data : NULL,
+			.bin_size = data->buffers_count ? data->buffers[0].size : 0,
+			.images = DocumentImage,
+			.images_context = (void*)document,
+			.source_hash = NULL,
+		};
+		ok = aeron_gltf_cook_model_input(&input, glb, cook, NULL);
+	}
+	free(json);
+	ModelConversion_FreeModel(built);
+	return ok;
+}
+
+/* Writes the radar scope art that the 3D cockpit screens show (radar_scope.h). If this fails the radars only
+ * lose their scope art. */
+static void ImportRadarScopes(const char* source, const char* target) {
+	static const char* const kDats[2] = { "Resdata/Hud_XWAU.dat", "Resdata/HUD.DAT" };
+	static const char* const kFiles[2] = { TIE_RADAR_SCOPE_FILE_LEFT, TIE_RADAR_SCOPE_FILE_RIGHT };
+	static const int kImages[2] = { TIE_RADAR_SCOPE_IMAGE_LEFT, TIE_RADAR_SCOPE_IMAGE_RIGHT };
+	XwauDat* dat = NULL;
+	char path[TIE_REMASTER_PATH_MAX], error[256];
+	for (int i = 0; i < 2 && !dat; ++i)
+		if (Xwau_FindFile(source, kDats[i], path, sizeof path))
+			dat = XwauDat_Open(path, error, sizeof error);
+	if (!dat) {
+		Report("Resdata/Hud_XWAU.dat", "not found; the cockpit radars have no scope art.");
+		return;
+	}
+	for (int i = 0; i < 2; ++i) {
+		XwauDatImage image;
+		if (!XwauDat_LoadImageFrom(dat, 12000, kImages[i], &image, error, sizeof error)) {
+			Report("Resdata/Hud_XWAU.dat", "a radar scope image could not be read.");
+			continue;
+		}
+		char file[TIE_REMASTER_PATH_MAX];
+		uint8_t* bytes = NULL;
+		if (image.width != TIE_RADAR_SCOPE_SIZE || image.height != TIE_RADAR_SCOPE_SIZE)
+			Report("Resdata/Hud_XWAU.dat", "a radar scope image has an unexpected size.");
+		else if (!(bytes = malloc(TIE_RADAR_SCOPE_BYTES)))
+			Report("Resdata/Hud_XWAU.dat", "the computer ran out of memory.");
+		else if (!PathFormat(file, sizeof file, "%s/%s", target, kFiles[i]))
+			Report(kFiles[i], "the path is too long.");
+		else {
+			memcpy(bytes, TIE_RADAR_SCOPE_MAGIC, 4);
+			memcpy(bytes + 4, image.rgba, TIE_RADAR_SCOPE_BYTES - 4);
+			if (!WriteWholeFile(file, bytes, TIE_RADAR_SCOPE_BYTES))
+				Report(file, "could not be written.");
+		}
+		free(bytes);
+		XwauDat_FreeImage(&image);
+	}
+	XwauDat_Close(dat);
+}
+
+static bool ImportCockpits(const char* source, const char* target, TieRemasterImportProgress* progress,
+						   int* count) {
+	const int total = (int)(sizeof kCockpits / sizeof kCockpits[0]);
+	char dir[TIE_REMASTER_PATH_MAX];
+	SetPhase(progress, TIE_REMASTER_PHASE_COCKPITS, total);
+	if (!PathFormat(dir, sizeof dir, "%s/cockpits", target) || !MakeDirs(dir))
+		return Fail(progress, "Could not create %s. Check that the destination can be written to.", dir);
+	SetReportProgram("opt2gltf");
+	ModelConversion mc;
+	if (!ModelConversion_InitXwau(&mc, source) || !mc.missions) {
+		ModelConversion_Free(&mc);
+		return Fail(progress, "The computer ran out of memory.");
+	}
+	XwauNames names;
+	TieRemasterCockpitNames_Fill(&names);
+	mc.names = &names;
+	AeronGltfCookOptions cook;
+	aeron_gltf_cook_default_options(&cook);
+	for (int i = 0; i < total && !Cancelled(progress); ++i) {
+		char opt[TIE_REMASTER_PATH_MAX], glb[TIE_REMASTER_PATH_MAX], rel[96];
+		snprintf(rel, sizeof rel, "FlightModels/%s.opt", kCockpits[i]);
+		if (!Xwau_FindFile(source, rel, opt, sizeof opt))
+			Report(rel, "TFTC-C has no such file; that craft keeps the 2D cockpit.");
+		else if (!PathFormat(glb, sizeof glb, "%s/%s.glb", dir, kCockpits[i]) ||
+				 !CookCockpit(&mc, &cook, opt, kCockpits[i], glb))
+			Report(rel, "not converted; that craft keeps the 2D cockpit.");
+		else
+			++*count;
+		Step(progress);
+	}
+	ModelConversion_Free(&mc);
+	if (!Cancelled(progress))
+		ImportRadarScopes(source, target);
+	return true;
+}
+
 static bool WriteManifest(const char* target, const char* source, int music, int cubes, int missions, int clips,
-						  TieRemasterImportProgress* progress) {
+						  int cockpits, TieRemasterImportProgress* progress) {
 	char path[TIE_REMASTER_PATH_MAX], text[2 * TIE_REMASTER_PATH_MAX + 512], quoted[2 * TIE_REMASTER_PATH_MAX];
 	char date[32];
 	const time_t now = time(NULL);
@@ -571,9 +709,10 @@ static bool WriteManifest(const char* target, const char* source, int music, int
 								"# Written by the OpenTIE Remastered importer. Do not edit.\n"
 								"format: %d\nimported: %s\nsource: \"%s\"\nsky_version: %d\n"
 								"music_files: %d\nsky_cubes: %d\nsky_missions: %d\n"
-								"explosions_version: %d\nexplosion_clips: %d\n",
+								"explosions_version: %d\nexplosion_clips: %d\n"
+								"cockpit_version: %d\ncockpits: %d\n",
 								TIE_REMASTER_FORMAT, date, quoted, TIE_REMASTER_SKY_VERSION, music, cubes, missions,
-								TIE_REMASTER_EXPLOSIONS_VERSION, clips);
+								TIE_REMASTER_EXPLOSIONS_VERSION, clips, TIE_REMASTER_COCKPIT_VERSION, cockpits);
 	if (!PathFormat(path, sizeof path, "%s/%s", target, TIE_REMASTER_MANIFEST) || length <= 0 ||
 		(size_t)length >= sizeof text || !WriteWholeFile(path, text, (size_t)length))
 		return Fail(progress, "Could not write %s.", path);
@@ -586,7 +725,7 @@ void TieRemasterImport_ProgressInit(TieRemasterImportProgress* progress) {
 
 const char* TieRemasterImport_PhaseName(TieRemasterImportPhase phase) {
 	static const char* const names[TIE_REMASTER_PHASE_COUNT] = { "Checking the folders", "Importing music",
-																  "Converting skyboxes", "Converting explosions", "Finishing" };
+																  "Converting skyboxes", "Converting explosions", "Converting cockpits", "Finishing" };
 	return (unsigned)phase < TIE_REMASTER_PHASE_COUNT ? names[phase] : "";
 }
 
@@ -595,7 +734,7 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	TieRemasterImportResult result = TIE_REMASTER_IMPORT_FAILED;
 	char target[TIE_REMASTER_PATH_MAX], note[256];
 	bool staged = false, ok = true;
-	int music = 0, cubes = 0, listed = 0, skipped = 0, clips = 0;
+	int music = 0, cubes = 0, listed = 0, skipped = 0, clips = 0, cockpits = 0;
 	progress->message[0] = '\0';
 	SetPhase(progress, TIE_REMASTER_PHASE_CHECK, 0);
 
@@ -621,9 +760,11 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 		ok = ImportSkyboxes(options->source, target, options->jobs, progress, &cubes, &listed, &skipped);
 	if (ok && !Cancelled(progress))
 		ok = ImportExplosions(options->source, target, options->jobs, progress, &clips);
+	if (ok && !Cancelled(progress))
+		ok = ImportCockpits(options->source, target, progress, &cockpits);
 	if (ok && !Cancelled(progress)) {
 		SetPhase(progress, TIE_REMASTER_PHASE_FINISH, 1);
-		ok = WriteManifest(target, options->source, music, cubes, listed, clips, progress);
+		ok = WriteManifest(target, options->source, music, cubes, listed, clips, cockpits, progress);
 		Step(progress);
 	}
 	if (!ok) {
@@ -640,8 +781,8 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	}
 	result = TIE_REMASTER_IMPORT_OK;
 	snprintf(progress->message, sizeof progress->message,
-			 "Imported %d music files, %d skyboxes for %d missions%s and %d explosions.", music, cubes, listed,
-			 skipped ? " (the rest keep the original sky)" : "", clips);
+			 "Imported %d music files, %d skyboxes for %d missions%s, %d explosions and %d cockpits.", music, cubes,
+			 listed, skipped ? " (the rest keep the original sky)" : "", clips, cockpits);
 
 done:
 	Aeron_AtomicStore(&progress->result, (int)result);

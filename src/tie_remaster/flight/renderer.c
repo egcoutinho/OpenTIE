@@ -804,6 +804,8 @@ void TieFlightRenderer_MbSetCameraBlur(TieFlightRenderer* g, bool on) {
 /* Tonemap / bloom-kernel / EOTF / ACES knobs moved to aeron_scene
  * (aeron/scene/present.h). */
 
+AeronScene3D* TieFlightRenderer_Scene(const TieFlightRenderer* g) { return g ? g->scene : NULL; }
+
 AeronRenderTarget* TieFlightRenderer_SceneRt(const TieFlightRenderer* g) {
 	/* Returns the HDR scene RT — the canonical "diegetic frame" target.
 	 * Scene + cockpit + HUD + PIP all draw into it in linear HDR; bloom

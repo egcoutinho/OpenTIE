@@ -17,6 +17,8 @@
 #define IMPORT_MUSIC_SHARE 0.10f
 /* The explosions' flow baking is slow; a guess until it is measured. The skyboxes get what is left. */
 #define IMPORT_EXPLOSION_SHARE 0.30f
+/* The cockpits convert and cook seven models; a guess until it is measured. */
+#define IMPORT_COCKPIT_SHARE 0.10f
 #define IMPORT_FINISH_SHARE 0.02f
 
 typedef enum ImportView {
@@ -97,12 +99,17 @@ static void FormatRemaining(double seconds, char* out, size_t capacity) {
 
 /* How much of the whole import is done, 0 to 1. */
 static float Progress(void) {
-	static const float start[TIE_REMASTER_PHASE_COUNT] = { 0.0f, 0.0f, IMPORT_MUSIC_SHARE,
-														   1.0f - IMPORT_FINISH_SHARE - IMPORT_EXPLOSION_SHARE,
-														   1.0f - IMPORT_FINISH_SHARE };
+	static const float start[TIE_REMASTER_PHASE_COUNT] = {
+		0.0f, 0.0f, IMPORT_MUSIC_SHARE, 1.0f - IMPORT_FINISH_SHARE - IMPORT_COCKPIT_SHARE - IMPORT_EXPLOSION_SHARE,
+		1.0f - IMPORT_FINISH_SHARE - IMPORT_COCKPIT_SHARE, 1.0f - IMPORT_FINISH_SHARE
+	};
 	static const float span[TIE_REMASTER_PHASE_COUNT] = {
-		0.0f, IMPORT_MUSIC_SHARE, 1.0f - IMPORT_MUSIC_SHARE - IMPORT_EXPLOSION_SHARE - IMPORT_FINISH_SHARE,
-		IMPORT_EXPLOSION_SHARE, IMPORT_FINISH_SHARE
+		0.0f,
+		IMPORT_MUSIC_SHARE,
+		1.0f - IMPORT_MUSIC_SHARE - IMPORT_EXPLOSION_SHARE - IMPORT_COCKPIT_SHARE - IMPORT_FINISH_SHARE,
+		IMPORT_EXPLOSION_SHARE,
+		IMPORT_COCKPIT_SHARE,
+		IMPORT_FINISH_SHARE
 	};
 	const int phase = Aeron_AtomicLoad(&g_import.progress.phase);
 	const int done = Aeron_AtomicLoad(&g_import.progress.done);
