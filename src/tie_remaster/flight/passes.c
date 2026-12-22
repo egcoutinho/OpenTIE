@@ -460,7 +460,7 @@ static void TieFlightRenderer_SceneHookAfterUpscale(AeronCommandBuffer* cmd, Aer
 		return;
 	if (g->cockpit) {
 		TIE_GPU_MARKER(cmd, "Cockpit and flight HUD");
-		TieCockpitRenderer_RenderInPass(g->cockpit, cmd, pass, AeronScene_SceneRt(g->scene), fr->curr);
+		TieCockpitRenderer_RenderInPass(g->cockpit, cmd, pass, AeronScene_SceneRt(g->scene), g->scene, fr->curr);
 	}
 }
 

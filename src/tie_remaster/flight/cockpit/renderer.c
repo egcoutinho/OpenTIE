@@ -3328,10 +3328,28 @@ static bool TieCockpitRenderer_CockpitRecordLists(TieCockpitRenderer* cg, AeronC
 }
 
 void TieCockpitRenderer_RenderInPass(TieCockpitRenderer* cg, AeronCommandBuffer* cmd, AeronRenderPass* pass,
-									 AeronRenderTarget* target, const TieSnapshot* snap) {
+									 AeronRenderTarget* target, AeronScene3D* scene, const TieSnapshot* snap) {
 	if (!cg || !cmd || !pass || !target || !snap || !cg->pending_ready)
 		return;
 
+	/* In the 3D cockpit the cockpit is part of the scene, so the target box would draw over it. Hide the box where
+	 * the scene's depth is nearer than the cockpit's far edge (OpenXWA does this for the target readout,
+	 * hud_readout.c:62-85). */
+	const float cockpit_units = scene ? TieFlightCockpit3d_ExtentUnits(snap) : 0.0f;
+	AeronTexture* depth = cockpit_units > 0.0f ? Aeron_DepthTargetGetTexture(AeronScene_DepthRt(scene)) : NULL;
+	int scene_w = 0, scene_h = 0;
+	if (depth)
+		AeronScene_RtDims(scene, &scene_w, &scene_h);
+	if (depth && scene_w > 0 && scene_h > 0) {
+		const AeronDrawList2DDepthMask mask = {
+			.depth = depth,
+			.size_px = { (float)scene_w, (float)scene_h },
+			.hide_above = AeronScene_DepthAtDistance(scene, cockpit_units),
+		};
+		AeronDrawList_SetDepthMask(cg->before_pip_list, &mask);
+	} else {
+		AeronDrawList_SetDepthMask(cg->before_pip_list, NULL);
+	}
 	AeronDrawList_RenderIntoPass(cg->before_pip_list, cmd, pass, target);
 
 	const TieHudInstrument* pip = &snap->hud.instruments[2];

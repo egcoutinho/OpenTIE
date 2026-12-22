@@ -9,6 +9,7 @@
 struct AeronCommandBuffer;
 struct AeronRenderPass;
 struct AeronRenderTarget;
+struct AeronScene3D;
 struct TieSnapshot;
 struct TieScene2dTextRenderer;
 struct TieFlightRenderer;
@@ -52,7 +53,7 @@ bool TieCockpitRenderer_Prepare(TieCockpitRenderer* cg, struct AeronCommandBuffe
 
 void TieCockpitRenderer_RenderInPass(TieCockpitRenderer* cg, struct AeronCommandBuffer* cmd,
 									 struct AeronRenderPass* pass, struct AeronRenderTarget* target,
-									 const struct TieSnapshot* snap);
+									 struct AeronScene3D* scene, const struct TieSnapshot* snap);
 
 #ifdef __cplusplus
 }

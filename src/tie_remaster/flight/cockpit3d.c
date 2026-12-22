@@ -137,6 +137,37 @@ bool TieFlightCockpit3d_ReadFile(const char* path, size_t max_bytes, uint8_t** b
 	return g_cockpit3d.vfs && AeronVfs_ReadAll(g_cockpit3d.vfs, AERON_VFS_ROOT_ASSET, path, max_bytes, bytes, size);
 }
 
+#define COCKPIT3D_EXTENT_MARGIN_M 0.2f
+
+float TieFlightCockpit3d_ExtentUnits(const TieSnapshot* snap) {
+	if (!TieFlightCockpit3d_Active(snap))
+		return 0.0f;
+	const int index = TieFlightCockpit3d_FindEntry(snap);
+	if (index < 0)
+		return 0.0f;
+	const TieCockpit3dSlot* s = &g_cockpit3d.slots[index];
+	if (!s->ready)
+		return 0.0f;
+	float far_sq = 0.0f;
+	for (int corner = 0; corner < 8; ++corner) {
+		float sq = 0.0f;
+		for (int axis = 0; axis < 3; ++axis) {
+			const float v = (corner >> axis & 1) ? s->mesh->bound_max[axis] : s->mesh->bound_min[axis];
+			const float d = v - (s->has_eye ? s->eye[axis] : 0.0f);
+			sq += d * d;
+		}
+		if (sq > far_sq)
+			far_sq = sq;
+	}
+	const float metres = sqrtf(far_sq) + COCKPIT3D_EXTENT_MARGIN_M;
+	static bool logged;
+	if (!logged) {
+		logged = true;
+		Aeron_LogInfo("tie.cockpit3d", "target box hidden within %.2f m of the eye", metres);
+	}
+	return metres * AERON_OPT_UNITS_PER_METER;
+}
+
 uint64_t TieFlightCockpit3d_ScreenSources(const TieSnapshot* snap) {
 	const int index = TieFlightCockpit3d_FindEntry(snap);
 	const TieCockpit3dSlot* s = index >= 0 ? &g_cockpit3d.slots[index] : NULL;
