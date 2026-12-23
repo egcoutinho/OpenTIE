@@ -210,19 +210,6 @@ static void TieFlightCockpit3d_FindPilotEye(TieCockpit3dSlot* s) {
 	}
 }
 
-/* Debug tuning until the right values are found:
- * TIE_COCKPIT_EYE="x,y,z" (craft-table units) and TIE_COCKPIT_FOV="degrees". */
-static bool TieFlightCockpit3d_TuningEye(float eye[3]) {
-	const char* text = getenv("TIE_COCKPIT_EYE");
-	return text && sscanf(text, "%f,%f,%f", &eye[0], &eye[1], &eye[2]) == 3;
-}
-
-static float TieFlightCockpit3d_TuningFov(float fallback) {
-	const char* text = getenv("TIE_COCKPIT_FOV");
-	const float value = text ? (float)atof(text) : 0.0f;
-	return value > 0.0f ? value : fallback;
-}
-
 /* The cockpit OPT has no eye of its own (OpenXWA's converter puts it on the
  * craft model). This applies the converter's own mapping to the craft-table
  * value: hardpoint (x, -y, z), axes (-x, z, -y), OPT units to metres. */
@@ -246,7 +233,7 @@ void TieFlightCockpit3d_AdjustCamera(const TieSnapshot* snap, TieCameraState* ca
 	const int index = TieFlightCockpit3d_FindEntry(snap);
 	if (index < 0)
 		return;
-	const float half = TieFlightCockpit3d_TuningFov(k_entries[index].fov_degrees) * (3.14159265f / 360.0f);
+	const float half = k_entries[index].fov_degrees * (3.14159265f / 360.0f);
 	/* Like OpenXWA's cockpit view: the engine keeps its aperture and its
 	 * horizon offset, and the craft's field of view sets the focal length. */
 	const float tan_v = tanf(half) * 0.5f;
@@ -307,10 +294,9 @@ void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap
 	}
 	Aeron_FlightModelReleaseRenderData(&s->model);
 	TieFlightCockpit3d_FindPilotEye(s);
-	float table_eye[3] = { (float)k_entries[index].eye[0], (float)k_entries[index].eye[1],
+	const float table_eye[3] = { (float)k_entries[index].eye[0], (float)k_entries[index].eye[1],
 						   (float)k_entries[index].eye[2] };
-	TieFlightCockpit3d_TuningEye(table_eye);
-	if (!s->has_eye || getenv("TIE_COCKPIT_EYE"))
+	if (!s->has_eye)
 		TieFlightCockpit3d_EyeFromTable(s, table_eye);
 	s->ready = true;
 	Aeron_LogInfo("tie.cockpit3d", "loaded %s: %u vertices, %u primitives, %u materials, eye (%.3f, %.3f, %.3f) m",
@@ -329,14 +315,7 @@ void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap
 static const float k_lamp_offset_m[3] = { 0.0f, -0.25f, 0.40f };
 
 static void TieFlightCockpit3d_AddLamp(AeronScene3D* scene, const TieCockpit3dSlot* s, const float transform[16]) {
-	static float power_w = -1.0f;
-	if (power_w < 0.0f) {
-		/* Temporary, to try values without rebuilding. */
-		const char* env = getenv("TIE_COCKPIT_LAMP_W");
-		power_w = env ? (float)atof(env) : TIE_COCKPIT3D_LAMP_POWER_W;
-	}
-	if (!(power_w > 0.0f))
-		return;
+	const float power_w = TIE_COCKPIT3D_LAMP_POWER_W;
 	AeronFlightLight lamp;
 	memset(&lamp, 0, sizeof lamp);
 	lamp.position.x = s->eye[0] + k_lamp_offset_m[0];
@@ -387,20 +366,6 @@ static void TieMat3x4Mul(float out[3][4], const float lhs[3][4], const float rhs
 		result[r][3] = lhs[r][0] * rhs[0][3] + lhs[r][1] * rhs[1][3] + lhs[r][2] * rhs[2][3] + lhs[r][3];
 	}
 	memcpy(out, result, sizeof result);
-}
-
-/* The sign of each stick axis, to match how the cockpit model's hinges lean. TIE_COCKPIT_STICK_SIGN="x,y,r" is
- * temporary, to check them without rebuilding. */
-static void TieFlightCockpit3d_StickSigns(float signs[3]) {
-	static float cached[3] = { 1.0f, 1.0f, 1.0f };
-	static bool read;
-	if (!read) {
-		read = true;
-		const char* env = getenv("TIE_COCKPIT_STICK_SIGN");
-		if (env)
-			sscanf(env, "%f,%f,%f", &cached[0], &cached[1], &cached[2]);
-	}
-	memcpy(signs, cached, sizeof cached);
 }
 
 /* The value that the stick and the throttle give `control` (OpenXWA ship_control_value). */
@@ -574,15 +539,11 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, dou
 	static float shown[3];
 	const double dt = last_seconds < 0.0 ? 1.0 : animation_seconds - last_seconds;
 	last_seconds = animation_seconds;
-	float ease = TIE_COCKPIT3D_STICK_EASE_S;
-	const char* ease_env = getenv("TIE_COCKPIT_STICK_EASE_S");
-	if (ease_env && (float)atof(ease_env) > 0.0f)
-		ease = (float)atof(ease_env);
+	const float ease = TIE_COCKPIT3D_STICK_EASE_S;
 	const float follow = dt <= 0.0 ? 0.0f : dt >= 1.0 ? 1.0f : 1.0f - expf(-(float)dt / ease);
-	float signs[3], stick[3];
-	TieFlightCockpit3d_StickSigns(signs);
+	float stick[3];
 	for (int i = 0; i < 3; ++i) {
-		const float v = (float)snap->cockpit.stick[i] / 127.0f * signs[i];
+		const float v = (float)snap->cockpit.stick[i] / 127.0f;
 		const float target = v < -1.0f ? -1.0f : v > 1.0f ? 1.0f : v;
 		shown[i] += (target - shown[i]) * follow;
 		stick[i] = shown[i];
