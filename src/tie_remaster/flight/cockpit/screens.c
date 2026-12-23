@@ -237,6 +237,21 @@ static const Picture* FindPicture(const TieCockpitScreens* screens, int group, i
 	return NULL;
 }
 
+bool TieCockpitScreens_GetPicture(const TieCockpitScreens* screens, int group, int id, AeronTexture** texture,
+								  float uv[4]) {
+	if (!screens || !screens->ready)
+		return false;
+	const Picture* p = FindPicture(screens, group, id);
+	if (!p)
+		return false;
+	*texture = screens->texture;
+	uv[0] = ((float)p->x + 0.5f) / (float)screens->texture_w;
+	uv[1] = ((float)p->y + 0.5f) / (float)screens->texture_h;
+	uv[2] = ((float)(p->x + p->w) - 0.5f) / (float)screens->texture_w;
+	uv[3] = ((float)(p->y + p->h) - 0.5f) / (float)screens->texture_h;
+	return true;
+}
+
 static bool CellOrigin(int cell, float* x, float* y) {
 	if (cell < 0 || cell >= CELL_COUNT)
 		return false;

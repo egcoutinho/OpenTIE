@@ -24,6 +24,7 @@
 #include "tie_remaster/flight/cockpit/common.h"
 #include "tie_remaster/flight/cockpit/layout.h"
 #include "tie_remaster/flight/cockpit/screen_sources.h"
+#include "tie_remaster/flight/cockpit/reticle.h"
 #include "tie_remaster/flight/cockpit/screens.h"
 #include "tie_remaster/flight/cockpit/text.h"
 #include "tie_remaster/flight/cockpit3d.h"
@@ -3167,6 +3168,10 @@ static bool TieCockpitRenderer_FlightHudRecordLists(TieCockpitRenderer* cg, Aero
 	const bool look_1998 = (cg->flight_gpu != NULL) && TieFlightRenderer_UsesSceneModels(cg->flight_gpu);
 	TIE_GPU_MARKER(cmd, "Flight target box");
 	TieCockpitRenderer_DrawMainTargetBox(cg, cmd, NULL, NULL, rt_w, rt_h, snap, look_1998);
+	if (TieFlightCockpit3d_Active(snap)) {
+		TIE_GPU_MARKER(cmd, "Flight reticle");
+		TieCockpitReticle_Record(cg->screens, cg->before_pip_list, snap, rt_w, rt_h);
+	}
 
 	cg->record_list = cg->after_pip_list;
 	TIE_GPU_MARKER(cmd, "Flight message bar");

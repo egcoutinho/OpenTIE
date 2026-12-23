@@ -31,6 +31,9 @@ void TieFlightCockpit3d_Configure(bool enabled, const char* cache_dir);
 /* True when this frame's cockpit view is drawn in 3D instead of as 2D art. */
 bool TieFlightCockpit3d_Active(const struct TieSnapshot* snap);
 
+/* The pilot's eye in the cockpit model's frame, in metres (x right, y forward, z up). False without a cockpit. */
+bool TieFlightCockpit3d_EyeMeters(const struct TieSnapshot* snap, float eye[3]);
+
 /* How far from the eye the loaded cockpit model reaches, in scene units, or 0 when the cockpit isn't drawn in 3D.
  * Anything nearer than this in the scene's depth is the cockpit. */
 float TieFlightCockpit3d_ExtentUnits(const struct TieSnapshot* snap);

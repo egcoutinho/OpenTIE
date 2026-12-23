@@ -34,6 +34,11 @@ void TieCockpitScreens_Destroy(TieCockpitScreens* screens);
  * drawn: the screens then show the radars only. A failure is logged once and not retried. */
 bool TieCockpitScreens_Prepare(TieCockpitScreens* screens, struct AeronCommandBuffer* cmd);
 
+/* A picture of the HUD atlas: its texture and its rectangle (u0, v0, u1, v1, half a texel in from the edge, v=0
+ * top). False when the pictures aren't loaded or the picture isn't in the atlas (an older import). */
+bool TieCockpitScreens_GetPicture(const TieCockpitScreens* screens, int group, int id, AeronTexture** texture,
+								  float uv[4]);
+
 /* Draws the graphics cells into `list` (a list for the graphics target, already begun) and fills `frame` with
  * their sources, bar level and flags. `want` is the set of sources that the loaded model uses. */
 void TieCockpitScreens_RecordGraphics(TieCockpitScreens* screens, AeronDrawList2D* list,

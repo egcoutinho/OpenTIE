@@ -147,6 +147,15 @@ bool TieFlightCockpit3d_ReadFile(const char* path, size_t max_bytes, uint8_t** b
 	return g_cockpit3d.vfs && AeronVfs_ReadAll(g_cockpit3d.vfs, AERON_VFS_ROOT_ASSET, path, max_bytes, bytes, size);
 }
 
+bool TieFlightCockpit3d_EyeMeters(const TieSnapshot* snap, float eye[3]) {
+	const int index = TieFlightCockpit3d_FindEntry(snap);
+	const TieCockpit3dSlot* s = index >= 0 ? &g_cockpit3d.slots[index] : NULL;
+	if (!s || !s->has_eye)
+		return false;
+	memcpy(eye, s->eye, sizeof s->eye);
+	return true;
+}
+
 #define COCKPIT3D_EXTENT_MARGIN_M 0.2f
 
 float TieFlightCockpit3d_ExtentUnits(const TieSnapshot* snap) {

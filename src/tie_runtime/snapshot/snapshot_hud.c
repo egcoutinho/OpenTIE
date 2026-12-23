@@ -168,6 +168,12 @@ static void TieHudSnapshot_CaptureHud(void) {
 		hud->subsystem_active = pc->subsystem_active;
 		hud->status_flags = pc->status_flags;
 		hud->weapon_group_cnt = pc->weapon_group_cnt;
+		hud->weapon_mode = (uint8_t)(pstate.player_weapon_mode != 0);
+		for (int g = 0; g < TIE_MAX_WEAPON_GROUPS; ++g) {
+			const HardpointPos* hp = &spec_data[pstate.player_spec_num].hp[g];
+			hud->laser_hardpoint[g][0] = g < pc->weapon_group_cnt ? hp->x : 0;
+			hud->laser_hardpoint[g][1] = g < pc->weapon_group_cnt ? hp->y : 0;
+		}
 		if (spec_data[pstate.player_spec_num].missile_count[0] +
 				spec_data[pstate.player_spec_num].missile_count[1] !=
 			0)

@@ -140,6 +140,11 @@ typedef struct TieHudState {
 	/* Active player weapon-group count (cp->weapon_group_cnt). Bounds
 	 * the LASER_LED_ROW iteration at indices 3..3+N-1. */
 	uint8_t weapon_group_cnt;
+	/* The active weapon: 0 lasers, 1 missiles (pstate.player_weapon_mode). */
+	uint8_t weapon_mode;
+	/* Where each laser group's hardpoint is in the craft: side (x), up (y), in classic units
+	 * (spec_data hp[g]). Only the first weapon_group_cnt entries mean anything. */
+	int16_t laser_hardpoint[TIE_MAX_WEAPON_GROUPS][2];
 	/* Hardpoints painted by panel_updateweapons: 0, 2, or 4, from the craft spec. */
 	uint8_t missile_hardpoint_count;
 	uint8_t beam_type;
