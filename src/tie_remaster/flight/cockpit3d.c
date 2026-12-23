@@ -456,6 +456,54 @@ static bool TieFlightCockpit3d_BuildTable(const AeronSceneMesh* mesh, const floa
 	return true;
 }
 
+/* Head sway, copied from OpenXWA (camera_motion.c:136-290, config.yaml:541-551). */
+#define TIE_COCKPIT3D_SWAY_LAG_S 0.32f
+#define TIE_COCKPIT3D_SWAY_STRENGTH_M 0.122f
+#define TIE_COCKPIT3D_SWAY_MAX_M 0.061f
+#define TIE_COCKPIT3D_SWAY_MAX_STEP_S 0.25f
+
+static struct {
+	bool valid;
+	uint32_t id;
+	double last_seconds;
+	float slow_forward[3];
+	float lag_side, lag_up;
+} g_sway;
+
+/* A slow copy of the craft's forward axis follows the real one; the eye is pushed along the craft's right and up
+ * axes by how far it lags (OpenXWA XwaCameraMotion_Update and _CockpitSway). `out` is the eye offset in the
+ * model's axes (x right, z up), in metres. */
+static void TieFlightCockpit3d_Sway(const float right[3], const float forward[3], const float up[3], uint32_t id,
+									double seconds, float out[3]) {
+	const double dt = seconds - g_sway.last_seconds;
+	if (!g_sway.valid || g_sway.id != id || dt < 0.0 || dt > TIE_COCKPIT3D_SWAY_MAX_STEP_S) {
+		memcpy(g_sway.slow_forward, forward, sizeof g_sway.slow_forward);
+		g_sway.lag_side = g_sway.lag_up = 0.0f;
+		g_sway.id = id;
+		g_sway.last_seconds = seconds;
+		g_sway.valid = true;
+	} else if (dt > 0.0) {
+		g_sway.last_seconds = seconds;
+		const float k = 1.0f - expf(-(float)dt / TIE_COCKPIT3D_SWAY_LAG_S);
+		float* slow = g_sway.slow_forward;
+		for (int i = 0; i < 3; ++i)
+			slow[i] += k * (forward[i] - slow[i]);
+		const float length = sqrtf(slow[0] * slow[0] + slow[1] * slow[1] + slow[2] * slow[2]);
+		if (length > 1e-6f) {
+			for (int i = 0; i < 3; ++i)
+				slow[i] /= length;
+		} else {
+			memcpy(slow, forward, sizeof g_sway.slow_forward);
+		}
+		g_sway.lag_side = -(slow[0] * right[0] + slow[1] * right[1] + slow[2] * right[2]);
+		g_sway.lag_up = -(slow[0] * up[0] + slow[1] * up[1] + slow[2] * up[2]);
+	}
+	const float limit = TIE_COCKPIT3D_SWAY_MAX_M;
+	out[0] = limit * tanhf(TIE_COCKPIT3D_SWAY_STRENGTH_M * g_sway.lag_side / limit);
+	out[1] = 0.0f;
+	out[2] = limit * tanhf(TIE_COCKPIT3D_SWAY_STRENGTH_M * g_sway.lag_up / limit);
+}
+
 void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, double animation_seconds) {
 	if (!scene)
 		return;
@@ -497,11 +545,23 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, dou
 	TieRenderMath_Mat4FromQuaternionTranslation(in.transform, fl->ori, origin, AERON_OPT_UNITS_PER_METER);
 	float position[3];
 	if (s->has_eye) {
-		/* Put the model's pilot eye on the camera, which is the local origin. */
+		/* The craft's own axes, from the quaternion before the renderer flips its forward axis. */
+		float axes[9];
+		TieRenderMath_QuaternionToMat3(fl->ori, axes);
+		const float right[3] = { axes[0], axes[3], axes[6] };
+		const float forward[3] = { axes[1], axes[4], axes[7] };
+		const float up[3] = { axes[2], axes[5], axes[8] };
+		float sway[3] = { 0.0f, 0.0f, 0.0f };
+		if (snap->hyperspace.phase == 0)
+			TieFlightCockpit3d_Sway(right, forward, up, fl->id, animation_seconds, sway);
+		else
+			g_sway.valid = false;
+		/* The camera is at the pilot's eye plus the sway, in the craft's frame; the cockpit stays on the craft. */
+		const float eye[3] = { s->eye[0] + sway[0], s->eye[1] + sway[1], s->eye[2] + sway[2] };
 		const float* m = in.transform;
-		position[0] = -(m[0] * s->eye[0] + m[1] * s->eye[1] + m[2] * s->eye[2]);
-		position[1] = -(m[4] * s->eye[0] + m[5] * s->eye[1] + m[6] * s->eye[2]);
-		position[2] = -(m[8] * s->eye[0] + m[9] * s->eye[1] + m[10] * s->eye[2]);
+		position[0] = -(m[0] * eye[0] + m[1] * eye[1] + m[2] * eye[2]);
+		position[1] = -(m[4] * eye[0] + m[5] * eye[1] + m[6] * eye[2]);
+		position[2] = -(m[8] * eye[0] + m[9] * eye[1] + m[10] * eye[2]);
 	} else {
 		AeronWorld_LocalI32(snap->camera.world_pos, fl->world_pos, position);
 	}
