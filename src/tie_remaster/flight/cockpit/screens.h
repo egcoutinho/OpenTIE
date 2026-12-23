@@ -1,0 +1,50 @@
+#ifndef TIE_REMASTER_FLIGHT_COCKPIT_SCREENS_H
+#define TIE_REMASTER_FLIGHT_COCKPIT_SCREENS_H
+
+/* The instruments that the Remastered 3D cockpit's screens show, drawn the way OpenXWA's dynamic cockpit shows the
+ * HUD (dynamic_cockpit.c): the HUD pictures of TFTC (Hud_XWAU.dat, imported to <Remastered>/cockpits/hud) are drawn
+ * into cells of an atlas at the positions that hud_fixed.c gives them, driven by the TIE craft's values, and each
+ * screen source is the rectangle of dc_sources[] in its cell. The text is drawn with DejaVu Sans, the font that
+ * OpenXWA's importer gives TFTC's flight text. */
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "aeron/scene/draw_list2d.h"
+#include "aeron/scene/scene3d.h"
+
+struct AeronCommandBuffer;
+struct TieSnapshot;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Both render targets are this size, because a source's rectangle applies to both of them. The radar slots take
+ * the top left half of the graphics target (renderer.c); the instruments' cells are below them. */
+#define TIE_COCKPIT_SCREENS_ATLAS_W 1536
+#define TIE_COCKPIT_SCREENS_ATLAS_H 768
+
+typedef struct TieCockpitScreens TieCockpitScreens;
+
+TieCockpitScreens* TieCockpitScreens_Create(void);
+void TieCockpitScreens_Destroy(TieCockpitScreens* screens);
+
+/* Loads the pictures and the font on first use (outside any render pass). False when the instruments can't be
+ * drawn: the screens then show the radars only. A failure is logged once and not retried. */
+bool TieCockpitScreens_Prepare(TieCockpitScreens* screens, struct AeronCommandBuffer* cmd);
+
+/* Draws the graphics cells into `list` (a list for the graphics target, already begun) and fills `frame` with
+ * their sources, bar level and flags. `want` is the set of sources that the loaded model uses. */
+void TieCockpitScreens_RecordGraphics(TieCockpitScreens* screens, AeronDrawList2D* list,
+									  const struct TieSnapshot* snap, uint64_t want, AeronSceneScreenFrame* frame);
+
+/* The same for the text target. */
+void TieCockpitScreens_RecordText(TieCockpitScreens* screens, AeronDrawList2D* list,
+								  const struct TieSnapshot* snap, uint64_t want, AeronSceneScreenFrame* frame);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

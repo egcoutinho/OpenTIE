@@ -917,6 +917,7 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	TieFlightRenderer_ConfigureTemporal(g, delta_us, fsr_on ? g->fsr_mode : AERON_TEMPORAL_OFF, mb.enabled);
 	if (!AeronScene_Begin(g->scene, &fcam.camera))
 		return false;
+	TieFlightCockpit3d_UpdateExposure(g->scene, curr);
 	TieFlightPointLightFrame point_frame = { 0 };
 	if (g->scene_model_backend)
 		TieFlightPointLights_DerivePrimaryView(&point_frame, curr, curr->camera.world_pos);

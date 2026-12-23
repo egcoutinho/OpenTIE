@@ -48,8 +48,21 @@ void TieFlightCockpit3d_Prepare(struct AeronCommandBuffer* cmd, const struct Tie
  * or 0 when the model isn't loaded or has no screens. */
 uint64_t TieFlightCockpit3d_ScreenSources(const struct TieSnapshot* snap);
 
+/* The image of the craft's outline in the HUD pictures (group 26000, the object type times 100) for the cockpit of
+ * the current view, or 0 when the craft has none. */
+int TieFlightCockpit3d_HullIcon(const struct TieSnapshot* snap);
+
 /* Reads a file of at most `max_bytes` from the Remastered folder. The caller frees *bytes with free(). */
 bool TieFlightCockpit3d_ReadFile(const char* path, size_t max_bytes, uint8_t** bytes, size_t* size);
+
+/* Meters the scene's exposure the way OpenXWA does, but only to light the cockpit: the image is still presented at
+ * the fixed exposure, so the sky and the ships don't change. Call it once per frame, right after AeronScene_Begin.
+ * The meter runs only while the 3D cockpit is drawn; otherwise the scene has the fixed exposure 1. */
+void TieFlightCockpit3d_UpdateExposure(struct AeronScene3D* scene, const struct TieSnapshot* snap);
+
+/* What the cockpit's own light (screens, emission, cabin lamp) is multiplied by this frame, so that it looks as it
+ * does at OpenXWA's metered exposure. 1 until the meter has a reading and while the 3D cockpit is off. */
+float TieFlightCockpit3d_LightGain(void);
 
 /* Adds the cockpit instance to the frame's scene. */
 void TieFlightCockpit3d_Submit(struct AeronScene3D* scene, const struct TieSnapshot* snap, double animation_seconds);

@@ -24,6 +24,7 @@
 #include "tie_remaster/flight/cockpit/common.h"
 #include "tie_remaster/flight/cockpit/layout.h"
 #include "tie_remaster/flight/cockpit/screen_sources.h"
+#include "tie_remaster/flight/cockpit/screens.h"
 #include "tie_remaster/flight/cockpit/text.h"
 #include "tie_remaster/flight/cockpit3d.h"
 #include "tie_remaster/flight/hud_geometry.h"
@@ -168,6 +169,7 @@ struct TieCockpitRenderer {
 	/* The 3D cockpit's screens: the HUD instruments they show are drawn here (graphics, text). */
 	AeronRenderTarget* screen_rt[2];
 	AeronDrawList2D* screen_list;
+	TieCockpitScreens* screens; /* the instruments on those screens (screens.c) */
 	struct {
 		const TieCockpitRendererEntry* entry;
 		uint16_t view_idx;
@@ -543,6 +545,7 @@ void TieCockpitRenderer_Shutdown(TieCockpitRenderer* cg) {
 		Aeron_DestroySampler(cg->pip_mask_sampler);
 	if (cg->screen_list)
 		AeronDrawList_Destroy(cg->screen_list);
+	TieCockpitScreens_Destroy(cg->screens);
 	for (int i = 0; i < 2; ++i) {
 		if (cg->screen_rt[i])
 			Aeron_DestroyRenderTarget(cg->screen_rt[i]);
@@ -2930,8 +2933,8 @@ static bool TieCockpitRenderer_ReplayPodRecordLists(TieCockpitRenderer* cg, Aero
 
 /* ---- 3D cockpit screens ------------------------------------------------- */
 
-#define SCREEN_ATLAS_W 512
-#define SCREEN_ATLAS_H 256
+#define SCREEN_ATLAS_W TIE_COCKPIT_SCREENS_ATLAS_W
+#define SCREEN_ATLAS_H TIE_COCKPIT_SCREENS_ATLAS_H
 #define SCREEN_SLOT 256
 /* The screen shows an 89 x 88 part of the 128 x 128 scope image (OpenXWA dynamic_cockpit.c:75-76); it fills the
  * slot. A HUD unit is one image pixel and 2.25 points at 1080 (hud_fixed.c:1215), so a point is this many slot
@@ -3011,14 +3014,19 @@ static void TieCockpitRenderer_CaptureRadar(TieCockpitRenderer* cg, int idx, int
 
 /* Draws the instruments that the 3D cockpit's screens show into the atlas and gives the scene the atlas and
  * the source rectangles (as OpenXWA's dynamic_cockpit.c does). Runs after the scene's Begin and before its
- * Render. For now: the two radars. */
+ * Render. The radars fill the top left of the graphics target, the other instruments their cells (screens.c). */
 static void TieCockpitRenderer_PrepareScreens(TieCockpitRenderer* cg, AeronCommandBuffer* cmd,
 											  const TieSnapshot* snap) {
-	const uint64_t want = TieFlightCockpit3d_ScreenSources(snap) &
+	const uint64_t model_sources = TieFlightCockpit3d_ScreenSources(snap);
+	const uint64_t want = model_sources &
 						  ((1ull << TIE_SCREEN_SOURCE_LEFT_SENSOR) | (1ull << TIE_SCREEN_SOURCE_RIGHT_SENSOR));
 	AeronScene3D* scene = cg->flight_gpu ? TieFlightRenderer_Scene(cg->flight_gpu) : NULL;
-	if (!want || !scene || !TieCockpitRenderer_EnsureScreenTargets(cg))
+	if (!model_sources || !scene || !TieCockpitRenderer_EnsureScreenTargets(cg))
 		return;
+	if (!cg->screens)
+		cg->screens = TieCockpitScreens_Create();
+	/* Loads the instrument pictures and the font outside any render pass; without them the radars still show. */
+	TieCockpitScreens_Prepare(cg->screens, cmd);
 
 	AeronSceneScreenFrame frame;
 	memset(&frame, 0, sizeof frame);
@@ -3035,22 +3043,23 @@ static void TieCockpitRenderer_PrepareScreens(TieCockpitRenderer* cg, AeronComma
 		frame.source[idx][0] = (float)slot_x / SCREEN_ATLAS_W;
 		frame.source[idx][1] = 0.0f;
 		frame.source[idx][2] = (float)(slot_x + SCREEN_SLOT) / SCREEN_ATLAS_W;
-		frame.source[idx][3] = 1.0f;
+		frame.source[idx][3] = (float)SCREEN_SLOT / SCREEN_ATLAS_H;
 		frame.valid[0] |= 1u << idx;
 	}
 	cg->record_list = NULL;
+	TieCockpitScreens_RecordGraphics(cg->screens, cg->screen_list, snap, model_sources, &frame);
 	bool ok = AeronDrawList_Prepare(cg->screen_list, cmd) != 0;
 	if (ok)
 		AeronDrawList_Render(cg->screen_list, cmd);
-	/* The text layer is empty for now, but the scene wants both textures. */
 	AeronDrawList_Begin(cg->screen_list, cg->screen_rt[1], SCREEN_ATLAS_W, SCREEN_ATLAS_H, AERON_DRAWLIST2D_CLEAR,
 						clear);
+	TieCockpitScreens_RecordText(cg->screens, cg->screen_list, snap, model_sources, &frame);
 	ok = ok && AeronDrawList_Prepare(cg->screen_list, cmd) != 0;
 	if (ok)
 		AeronDrawList_Render(cg->screen_list, cmd);
 	if (!ok)
 		return;
-	frame.display_strength = SCREEN_DISPLAY_STRENGTH;
+	frame.display_strength = SCREEN_DISPLAY_STRENGTH * TieFlightCockpit3d_LightGain();
 	AeronScene_SetScreenSources(scene, Aeron_RenderTargetGetTexture(cg->screen_rt[0]),
 								Aeron_RenderTargetGetTexture(cg->screen_rt[1]), &frame);
 }

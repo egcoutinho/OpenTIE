@@ -148,6 +148,15 @@ typedef struct TieHudState {
 	 * the cumulative beam_charge bucket; the snapshot mirrors those
 	 * choices so the HD draw doesn't replicate the bucketing math. */
 	uint8_t beam_arc_led_colors[9];
+	/* The same nine segments as a fill level 0..3 (0 empty, 3 full), and whether the beam is firing. The 3D
+	 * cockpit's beam gauge draws them with the XWA pictures, which are picked by level, not by palette index. */
+	uint8_t beam_arc_levels[9];
+	uint8_t beam_firing;
+	/* Shield LEDs of the front and rear half as panel_updateshields counts them: {front lower, front upper, rear
+	 * lower, rear upper}, each 0..9, 10 while that half flashes from damage. shield_overload is 1 while the
+	 * shields are overloaded (the hull lever then shows 3). */
+	uint8_t shield_leds[4];
+	uint8_t shield_overload;
 	/* Power-distribution settings (`CraftData.laser_power` / shield_power /
 	 * beam_power, +0x0D1 / +0x0CE / shared bank). Each 0..4 with 2 the
 	 * neutral default; F8/F9/F10 cycle them. Drive the four vertical

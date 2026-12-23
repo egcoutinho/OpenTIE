@@ -26,6 +26,7 @@
 #include <SDL3/SDL_filesystem.h>
 
 #include <ctype.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,7 +43,7 @@
 /* Raise it when a change makes the same TFTC-C files give different explosion output. */
 #define TIE_REMASTER_EXPLOSIONS_VERSION 5
 /* Raise it when a change makes the same TFTC-C files give different cockpit models. */
-#define TIE_REMASTER_COCKPIT_VERSION 3
+#define TIE_REMASTER_COCKPIT_VERSION 5
 /* TFTC-C's explosion pictures play one every 64 ms, as OpenXWA's importer bakes them. */
 #define TIE_REMASTER_EXPLOSION_FPS 15.625
 /* The share of a big picture's side, from each edge, that fades out. */
@@ -565,6 +566,226 @@ static bool ImportExplosions(const char* source, const char* target, int jobs, T
 	return true;
 }
 
+/* ---- Cockpit instrument art --------------------------------------------- */
+
+/* The pictures that the 3D cockpit's instruments draw, as OpenXWA's HUD does (hud_fixed.c): images of HUD group
+ * 12000 (the DAT's image id is the image number times 100) and the craft outlines of group 26000 (image id =
+ * object type times 100). TFTC-C draws them from RESDATA.TXT's files, and for each id the first file that has it
+ * wins (OpenXWA's bake_xwau_flight.c, flight_group_images). */
+#define TIE_REMASTER_HUD_GROUP 12000
+#define TIE_REMASTER_HULL_GROUP 26000
+/* The side of an outline in the atlas: its 256 pixel picture is averaged down by 2, to keep its thin lines bright
+ * on a screen that draws it about 28 classic pixels wide. */
+#define TIE_REMASTER_HULL_SIDE 128
+#define TIE_REMASTER_HUD_ATLAS_WIDTH 1024
+#define TIE_REMASTER_HUD_MAX_DATS 64
+
+static const struct {
+	int group;
+	int id;
+} kHudPictures[] = {
+	/* The power marks (hud_fixed.c:275-306). */
+	{ 12000, 1200 }, { 12000, 1300 }, { 12000, 1400 },
+	/* The beam icon and its nine charge segments (:557-589). */
+	{ 12000, 2900 }, { 12000, 3000 }, { 12000, 3100 }, { 12000, 3200 }, { 12000, 3300 }, { 12000, 3400 },
+	{ 12000, 3500 }, { 12000, 3600 }, { 12000, 3700 }, { 12000, 3800 },
+	/* The four shield segments (:503-556). */
+	{ 12000, 3900 }, { 12000, 4000 }, { 12000, 4100 }, { 12000, 4200 },
+	/* The outlines of the craft that have a 3D cockpit: the TIE Fighter, Interceptor, Bomber, Avenger (the
+	 * TIE Advanced slot in TFTC-C), Defender, Missile Boat and Assault Gunboat. */
+	{ 26000, 500 }, { 26000, 600 }, { 26000, 700 }, { 26000, 800 }, { 26000, 900 }, { 26000, 1200 },
+	{ 26000, 1600 },
+};
+#define TIE_REMASTER_HUD_PICTURE_COUNT ((int)(sizeof kHudPictures / sizeof kHudPictures[0]))
+
+static float SrgbToLinearValue(float c) {
+	return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
+}
+
+static float LinearToSrgbValue(float c) {
+	c = c < 0.0f ? 0.0f : c > 1.0f ? 1.0f : c;
+	return c <= 0.0031308f ? c * 12.92f : 1.055f * powf(c, 1.0f / 2.4f) - 0.055f;
+}
+
+/* Premultiplies a picture in linear light, as the cockpit draws it (the atlas texture is sRGB, so the card
+ * decodes it before it blends): rgb = encode(linear(rgb) * alpha), alpha unchanged. */
+static void PremultiplyInPlace(uint8_t* rgba, size_t pixels) {
+	static float to_linear[256];
+	static bool ready = false;
+	if (!ready) {
+		for (int i = 0; i < 256; ++i)
+			to_linear[i] = SrgbToLinearValue((float)i / 255.0f);
+		ready = true;
+	}
+	for (size_t i = 0; i < pixels; ++i) {
+		uint8_t* p = rgba + 4 * i;
+		const float alpha = (float)p[3] / 255.0f;
+		for (int c = 0; c < 3; ++c)
+			p[c] = (uint8_t)(LinearToSrgbValue(to_linear[p[c]] * alpha) * 255.0f + 0.5f);
+	}
+}
+
+/* Averages a premultiplied picture `side` by `side` pixels down by `factor`, in linear light. */
+static void AverageDown(const uint8_t* source, int side, int factor, uint8_t* out) {
+	const int out_side = side / factor;
+	for (int y = 0; y < out_side; ++y) {
+		for (int x = 0; x < out_side; ++x) {
+			float sum[4] = { 0, 0, 0, 0 };
+			for (int dy = 0; dy < factor; ++dy) {
+				for (int dx = 0; dx < factor; ++dx) {
+					const uint8_t* p = source + 4 * ((size_t)(y * factor + dy) * side + (size_t)(x * factor + dx));
+					for (int c = 0; c < 3; ++c)
+						sum[c] += SrgbToLinearValue((float)p[c] / 255.0f);
+					sum[3] += (float)p[3] / 255.0f;
+				}
+			}
+			uint8_t* q = out + 4 * ((size_t)y * out_side + x);
+			const float n = (float)(factor * factor);
+			for (int c = 0; c < 3; ++c)
+				q[c] = (uint8_t)(LinearToSrgbValue(sum[c] / n) * 255.0f + 0.5f);
+			q[3] = (uint8_t)(sum[3] / n * 255.0f + 0.5f);
+		}
+	}
+}
+
+/* Opens the DATs that RESDATA.TXT lists, in order. Returns how many. */
+static int OpenResdata(const char* source, XwauDat** dats, int capacity) {
+	char list_path[TIE_REMASTER_PATH_MAX];
+	if (!Xwau_FindFile(source, "RESDATA.TXT", list_path, sizeof list_path))
+		return 0;
+	size_t size = 0;
+	char* text = ReadWholeFile(list_path, &size);
+	if (!text)
+		return 0;
+	int count = 0;
+	for (char* line = text; line && *line && count < capacity;) {
+		char* next = strchr(line, '\n');
+		if (next)
+			*next++ = '\0';
+		size_t length = strlen(line);
+		while (length > 0 && isspace((unsigned char)line[length - 1]))
+			line[--length] = '\0';
+		char path[TIE_REMASTER_PATH_MAX], error[256];
+		if (length > 0 && Xwau_FindFile(source, line, path, sizeof path)) {
+			XwauDat* dat = XwauDat_Open(path, error, sizeof error);
+			if (dat)
+				dats[count++] = dat;
+			else
+				Report(line, "%s", error);
+		}
+		line = next;
+	}
+	free(text);
+	return count;
+}
+
+/* Writes <target>/cockpits/hud/hud.rgba (the pictures of kHudPictures packed in rows into an atlas
+ * TIE_REMASTER_HUD_ATLAS_WIDTH wide, premultiplied) and hud.tsv ("<atlas width> <atlas height>", then one line
+ * "<group> <id> <x> <y> <width> <height>" for each picture). A picture that TFTC-C does not have is left out,
+ * and the instruments that need it are not drawn. *count is the number of pictures written. */
+static bool ImportCockpitHud(const char* source, const char* target, TieRemasterImportProgress* progress,
+							 int* count) {
+	char dir[TIE_REMASTER_PATH_MAX], path[TIE_REMASTER_PATH_MAX];
+	if (!PathFormat(dir, sizeof dir, "%s/cockpits/hud", target) || !MakeDirs(dir))
+		return Fail(progress, "Could not create %s. Check that the destination can be written to.", dir);
+	XwauDat* dats[TIE_REMASTER_HUD_MAX_DATS];
+	const int dat_count = OpenResdata(source, dats, TIE_REMASTER_HUD_MAX_DATS);
+	if (dat_count == 0) {
+		Report("RESDATA.TXT", "TFTC-C has no readable DAT list; the 3D cockpit's instruments stay blank.");
+		return true;
+	}
+	uint8_t* pixels[TIE_REMASTER_HUD_PICTURE_COUNT] = { NULL };
+	int width[TIE_REMASTER_HUD_PICTURE_COUNT] = { 0 }, height[TIE_REMASTER_HUD_PICTURE_COUNT] = { 0 };
+	for (int i = 0; i < TIE_REMASTER_HUD_PICTURE_COUNT; ++i) {
+		const int group = kHudPictures[i].group, id = kHudPictures[i].id;
+		for (int d = 0; d < dat_count && !pixels[i]; ++d) {
+			const int* ids;
+			const size_t n = XwauDat_ListGroup(dats[d], group, &ids);
+			bool has = false;
+			for (size_t k = 0; k < n && !has; ++k)
+				has = ids[k] == id;
+			if (!has)
+				continue;
+			XwauDatImage image;
+			char error[256];
+			if (!XwauDat_LoadImageFrom(dats[d], group, id, &image, error, sizeof error)) {
+				Report("HUD", "%s", error);
+				break;
+			}
+			const size_t texels = (size_t)image.width * image.height;
+			PremultiplyInPlace(image.rgba, texels);
+			if (image.width > TIE_REMASTER_HUD_ATLAS_WIDTH) {
+				Report("HUD", "Image %d of group %d is too wide; skipped.", id, group);
+			} else if (group == TIE_REMASTER_HULL_GROUP && image.width == image.height &&
+					   image.width >= TIE_REMASTER_HULL_SIDE && image.width % TIE_REMASTER_HULL_SIDE == 0) {
+				uint8_t* small = (uint8_t*)malloc((size_t)TIE_REMASTER_HULL_SIDE * TIE_REMASTER_HULL_SIDE * 4);
+				if (small) {
+					AverageDown(image.rgba, (int)image.width, (int)image.width / TIE_REMASTER_HULL_SIDE, small);
+					pixels[i] = small;
+					width[i] = height[i] = TIE_REMASTER_HULL_SIDE;
+				}
+			} else {
+				pixels[i] = (uint8_t*)malloc(texels * 4);
+				if (pixels[i]) {
+					memcpy(pixels[i], image.rgba, texels * 4);
+					width[i] = (int)image.width;
+					height[i] = (int)image.height;
+				}
+			}
+			XwauDat_FreeImage(&image);
+		}
+		if (!pixels[i])
+			Report("HUD", "TFTC-C has no image %d of group %d; the instruments that draw it stay blank.", id, group);
+	}
+	for (int d = 0; d < dat_count; ++d)
+		XwauDat_Close(dats[d]);
+
+	/* Rows left to right, as high as their tallest picture. */
+	int x[TIE_REMASTER_HUD_PICTURE_COUNT] = { 0 }, y[TIE_REMASTER_HUD_PICTURE_COUNT] = { 0 };
+	int row_x = 0, row_y = 0, row_h = 0, atlas_h = 0;
+	for (int i = 0; i < TIE_REMASTER_HUD_PICTURE_COUNT; ++i) {
+		if (!pixels[i])
+			continue;
+		if (row_x + width[i] > TIE_REMASTER_HUD_ATLAS_WIDTH) {
+			row_y += row_h;
+			row_x = row_h = 0;
+		}
+		x[i] = row_x;
+		y[i] = row_y;
+		row_x += width[i];
+		row_h = height[i] > row_h ? height[i] : row_h;
+		atlas_h = row_y + row_h;
+	}
+	bool ok = atlas_h > 0;
+	uint8_t* atlas = ok ? (uint8_t*)calloc((size_t)TIE_REMASTER_HUD_ATLAS_WIDTH * atlas_h, 4) : NULL;
+	char text[TIE_REMASTER_HUD_PICTURE_COUNT * 48 + 64];
+	size_t used = (size_t)snprintf(text, sizeof text, "%d %d\n", TIE_REMASTER_HUD_ATLAS_WIDTH, atlas_h);
+	int written = 0;
+	for (int i = 0; ok && atlas && i < TIE_REMASTER_HUD_PICTURE_COUNT; ++i) {
+		if (!pixels[i])
+			continue;
+		for (int row = 0; row < height[i]; ++row)
+			memcpy(atlas + 4 * ((size_t)(y[i] + row) * TIE_REMASTER_HUD_ATLAS_WIDTH + x[i]),
+				   pixels[i] + 4 * (size_t)row * width[i], 4 * (size_t)width[i]);
+		used += (size_t)snprintf(text + used, sizeof text - used, "%d %d %d %d %d %d\n", kHudPictures[i].group,
+								 kHudPictures[i].id, x[i], y[i], width[i], height[i]);
+		++written;
+	}
+	for (int i = 0; i < TIE_REMASTER_HUD_PICTURE_COUNT; ++i)
+		free(pixels[i]);
+	if (atlas) {
+		ok = PathFormat(path, sizeof path, "%s/hud.rgba", dir) &&
+			 WriteWholeFile(path, atlas, (size_t)TIE_REMASTER_HUD_ATLAS_WIDTH * atlas_h * 4);
+		if (ok)
+			ok = PathFormat(path, sizeof path, "%s/hud.tsv", dir) && WriteWholeFile(path, text, used);
+	}
+	free(atlas);
+	if (atlas_h > 0 && !ok)
+		return Fail(progress, "Could not write the instrument pictures into %s.", dir);
+	*count += written;
+	return true;
+}
+
 /* ---- Cockpits ----------------------------------------------------------- */
 
 /* The craft whose 3D cockpit is imported. Each is FlightModels/<name>.opt in TFTC-C. */
@@ -670,7 +891,7 @@ static bool ImportCockpits(const char* source, const char* target, TieRemasterIm
 						   int* count) {
 	const int total = (int)(sizeof kCockpits / sizeof kCockpits[0]);
 	char dir[TIE_REMASTER_PATH_MAX];
-	SetPhase(progress, TIE_REMASTER_PHASE_COCKPITS, total + 1);
+	SetPhase(progress, TIE_REMASTER_PHASE_COCKPITS, total + 2);
 	char glb_paths[sizeof kCockpits / sizeof kCockpits[0]][TIE_REMASTER_PATH_MAX];
 	const char* glb_list[sizeof kCockpits / sizeof kCockpits[0]];
 	size_t glb_count = 0;
@@ -707,6 +928,10 @@ static bool ImportCockpits(const char* source, const char* target, TieRemasterIm
 	if (!Cancelled(progress)) {
 		ImportCockpitEffects(source, target, glb_list, glb_count, progress);
 	}
+	Step(progress);
+	int hud_pictures = 0;
+	if (!Cancelled(progress) && !ImportCockpitHud(source, target, progress, &hud_pictures))
+		return false;
 	Step(progress);
 	return true;
 }

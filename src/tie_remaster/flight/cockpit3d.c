@@ -35,10 +35,13 @@ typedef struct TieCockpit3dEntry {
 	const char* file; /* relative to the TFRemastered cache folder */
 	int eye[3];       /* pilot eye in craft-table units (CockpitPovX/Y/Z) */
 	float fov_degrees; /* xwahacker_fov of the cockpit's .dc file */
+	int hull_icon;     /* HUD.dat group 26000 image of the craft's outline (object type * 100) */
 } TieCockpit3dEntry;
 
 static const TieCockpit3dEntry k_entries[] = {
-	{ "TIEFTR", "cockpits/TieFighterCockpit.glb", { 0, -3, 3 }, 88.0f },
+	/* The other craft's outlines (shield_silhouettes.inc, object type * 100) are 600 Interceptor, 700 Bomber,
+	 * 800 Avenger (TFTC-C's slot 8, ModCorvetteTFTC-C.ini:200), 900 Defender, 1200 Missile Boat, 1600 Gunboat. */
+	{ "TIEFTR", "cockpits/TieFighterCockpit.glb", { 0, -3, 3 }, 88.0f, 500 },
 };
 #define COCKPIT3D_ENTRY_COUNT (sizeof k_entries / sizeof k_entries[0])
 
@@ -57,6 +60,7 @@ static struct {
 	AeronEffectAtlas* atlas; /* the cockpits' effect libraries, cockpits/effects */
 	bool atlas_tried;
 	AeronScene3D* scene; /* last scene given the atlas, cleared in Release */
+	float light_gain;    /* TieFlightCockpit3d_LightGain */
 	AeronSceneMeshTable table; /* the cockpit's moving parts; the instance keeps only the pointer */
 	TieCockpit3dSlot slots[COCKPIT3D_ENTRY_COUNT];
 } g_cockpit3d;
@@ -132,6 +136,11 @@ bool TieFlightCockpit3d_Active(const TieSnapshot* snap) {
 		return false;
 	const TieCockpit3dSlot* s = &g_cockpit3d.slots[index];
 	return !s->tried || s->ready;
+}
+
+int TieFlightCockpit3d_HullIcon(const TieSnapshot* snap) {
+	const int index = TieFlightCockpit3d_FindEntry(snap);
+	return index < 0 ? 0 : k_entries[index].hull_icon;
 }
 
 bool TieFlightCockpit3d_ReadFile(const char* path, size_t max_bytes, uint8_t** bytes, size_t* size) {
@@ -329,8 +338,8 @@ static void TieFlightCockpit3d_AddLamp(AeronScene3D* scene, const TieCockpit3dSl
 	lamp.shape = AERON_FLIGHT_LIGHT_POINT;
 	const float exposure = AeronScenePresent_ExposureFromEv100(TIE_COCKPIT3D_EMISSION_EV100);
 	AeronSceneLight light;
-	if (AeronScene_FlightLight(&lamp, transform, AERON_OPT_UNITS_PER_METER, exposure / AERON_SCENE_LUMENS_PER_WATT,
-							   1.0f, &light))
+	if (AeronScene_FlightLight(&lamp, transform, AERON_OPT_UNITS_PER_METER,
+							   TieFlightCockpit3d_LightGain() * exposure / AERON_SCENE_LUMENS_PER_WATT, 1.0f, &light))
 		AeronScene_AddLight(scene, &light);
 }
 
@@ -385,7 +394,7 @@ static float TieFlightCockpit3d_ControlValue(const AeronFlightControl* control, 
  * ship_mesh_table_controls). Returns false when the model has no controls. */
 static bool TieFlightCockpit3d_BuildTable(const AeronSceneMesh* mesh, const float stick[3], float throttle,
 										  AeronSceneMeshTable* out) {
-	if (!mesh || mesh->control_count == 0 || mesh->row_count == 0)
+	if (!mesh || mesh->row_count == 0)
 		return false;
 	out->component_count = mesh->row_count;
 	for (uint32_t mi = 0; mi < out->component_count; ++mi) {
@@ -393,7 +402,7 @@ static bool TieFlightCockpit3d_BuildTable(const AeronSceneMesh* mesh, const floa
 		out->visibility_packed[mi >> 2][mi & 3] = 1.0f;
 		out->highlight_packed[mi >> 2][mi & 3] = 0.0f;
 		out->markings_packed[mi >> 2][mi & 3] = 0.0f;
-		out->emissive_packed[mi >> 2][mi & 3] = 1.0f;
+		out->emissive_packed[mi >> 2][mi & 3] = TieFlightCockpit3d_LightGain();
 	}
 	for (uint32_t k = 0; k < mesh->control_count; ++k) {
 		const AeronFlightControl* control = &mesh->controls[k];
@@ -468,6 +477,60 @@ static void TieFlightCockpit3d_Sway(const float right[3], const float forward[3]
 	out[1] = 0.0f;
 	out[2] = limit * tanhf(TIE_COCKPIT3D_SWAY_STRENGTH_M * g_sway.lag_up / limit);
 }
+
+/* OpenXWA meters its exposure from the image (config.yaml exposure: metered, resources/remaster/config.yaml:992-1019;
+ * flight.c:6678-6702) and shows the cockpit at that exposure. This renderer presents at the fixed exposure 1.0, so
+ * the meter only supplies a number: the cockpit's light is multiplied by 2^(anchor - EV), the ratio of the two
+ * exposures, and nothing else in the frame changes. The scene here is in classic units (white is 1) where OpenXWA's
+ * is 59.2056 times brighter (XwaRemaster_ClassicRadiance), so every EV of the meter moves down by log2 of that. */
+#define TIE_COCKPIT3D_CLASSIC_RADIANCE 59.2056f
+#define TIE_COCKPIT3D_GAIN_MIN 0.5f  /* the meter's own limits, max_ev100 16 */
+#define TIE_COCKPIT3D_GAIN_MAX 2.83f /* min_ev100 13.5 */
+
+void TieFlightCockpit3d_UpdateExposure(AeronScene3D* scene, const TieSnapshot* snap) {
+	if (!scene)
+		return;
+	if (!TieFlightCockpit3d_Active(snap)) {
+		/* The meter leaves the last metered exposure in the scene; a fixed exposure takes it back to 1. The gain
+		 * keeps its last value, so that coming back to the cockpit doesn't start from 1. */
+		AeronScene_SetAutoExposure(scene, NULL);
+		AeronScene_SetExposure(scene, 1.0f);
+		return;
+	}
+	const float shift = log2f(TIE_COCKPIT3D_CLASSIC_RADIANCE);
+	const float anchor = TIE_COCKPIT3D_EMISSION_EV100 - shift;
+	/* OpenXWA's values (config.yaml:992-1019), with the EVs moved to this scene's units. */
+	const AeronSceneAutoExposure meter = {
+		.ev100 = anchor,
+		.compensation = 0.0f,
+		.metering = 0.6f,
+		.min_ev100 = 13.5f - shift,
+		.max_ev100 = 16.0f - shift,
+		.brighten_speed = 1.5f,
+		.darken_speed = 1.5f,
+		.low_percent = 10.0f,
+		.high_percent = 90.0f,
+		.sky_weight = 0.02f,
+		.near_weight = 0.05f,
+		.near_distance = 5.0f,
+		.edge_weight = 0.25f,
+		.channel = AERON_SCENE_EXPOSURE_MAX,
+		.freeze = 0,
+	};
+	AeronScene_SetAutoExposure(scene, &meter);
+	/* The newest reading is a few frames old. Until there is one the gain stays where it was. */
+	AeronSceneExposureReadout reading;
+	if (!AeronScene_GetExposureReadout(scene, &reading) || !isfinite(reading.ev100))
+		return;
+	float gain = exp2f(anchor - reading.ev100);
+	if (gain < TIE_COCKPIT3D_GAIN_MIN)
+		gain = TIE_COCKPIT3D_GAIN_MIN;
+	if (gain > TIE_COCKPIT3D_GAIN_MAX)
+		gain = TIE_COCKPIT3D_GAIN_MAX;
+	g_cockpit3d.light_gain = gain;
+}
+
+float TieFlightCockpit3d_LightGain(void) { return g_cockpit3d.light_gain > 0.0f ? g_cockpit3d.light_gain : 1.0f; }
 
 void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, double animation_seconds) {
 	if (!scene)

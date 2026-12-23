@@ -1640,6 +1640,9 @@ void panel_updateshields(void) {
 	uint16_t lo_leds, hi_leds;
 	uint16_t balance_val;
 
+#ifdef TIE_MODERN
+	TieSnapshotBuilder_HudMut()->shield_overload = timers[TIMER_SHIELD_OVERLOAD] ? 1 : 0;
+#endif
 	if ((pstate.player_craft->working_subsystems & 0x20) == 0)
 		return;
 
@@ -1667,6 +1670,10 @@ void panel_updateshields(void) {
 		else
 			hi_leds = 10;
 	}
+#ifdef TIE_MODERN
+	TieSnapshotBuilder_HudMut()->shield_leds[0] = (uint8_t)lo_leds;
+	TieSnapshotBuilder_HudMut()->shield_leds[1] = (uint8_t)hi_leds;
+#endif
 	panel_updatemonolever(TIE_HUDI_SHIELD_FWD_NORMAL, (uint16_t)(uint8_t)shieldcolor[lo_leds]);
 	panel_updatemonolever(TIE_HUDI_SHIELD_FWD_OVER, (uint16_t)(uint8_t)shieldcolor[hi_leds]);
 
@@ -1694,6 +1701,10 @@ void panel_updateshields(void) {
 		else
 			hi_leds = 10;
 	}
+#ifdef TIE_MODERN
+	TieSnapshotBuilder_HudMut()->shield_leds[2] = (uint8_t)lo_leds;
+	TieSnapshotBuilder_HudMut()->shield_leds[3] = (uint8_t)hi_leds;
+#endif
 	panel_updatemonolever(TIE_HUDI_SHIELD_REAR_NORMAL, (uint16_t)(uint8_t)shieldcolor[lo_leds]);
 	panel_updatemonolever(TIE_HUDI_SHIELD_REAR_OVER, (uint16_t)(uint8_t)shieldcolor[hi_leds]);
 
@@ -1731,6 +1742,9 @@ void panel_updatebeam(void) {
 	if ((pstate.player_craft->status_flags & 0x100) == 0)
 		fire = 0;
 	panel_updatelever(TIE_HUDI_BEAM_FIRE, fire);
+#ifdef TIE_MODERN
+	TieSnapshotBuilder_HudMut()->beam_firing = (uint8_t)fire;
+#endif
 
 	if (oldinstruments[TIE_HUDI_BEAM_ARC] == beam_charge)
 		return;
@@ -1756,6 +1770,9 @@ void panel_updatebeam(void) {
 
 #ifdef TIE_MODERN
 		TieSnapshotBuilder_HudMut()->beam_arc_led_colors[i] = (uint8_t)led_color;
+		TieSnapshotBuilder_HudMut()->beam_arc_levels[i] =
+			(beam_charge > 1000 * (i + 1)) ? 3 : (beam_charge - 1000 * i < 0) ? 0
+			: (uint8_t)((beam_charge - 1000 * i > 1000 ? 1000 : beam_charge - 1000 * i) / 333);
 #endif
 
 		led_x = instruments[TIE_HUDI_BEAM_ARC].x;

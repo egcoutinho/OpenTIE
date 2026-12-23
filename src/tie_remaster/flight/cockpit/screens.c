@@ -1,0 +1,534 @@
+#include "tie_remaster/flight/cockpit/screens.h"
+
+#include "aeron/aeron.h"
+#include "aeron/log.h"
+#include "aeron/render.h"
+#include "aeron/scene/font_atlas.h"
+#include "aeron/scene/font_face.h"
+#include "tie_remaster/flight/cockpit/common.h"
+#include "tie_remaster/flight/cockpit/screen_sources.h"
+#include "tie_remaster/flight/cockpit3d.h"
+#include "tie_remaster/flight/remastered_mode.h"
+#include "tie_remaster/scene2d/srgb_math.h"
+#include "tie_runtime/snapshot/snapshot.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* ---- Layout ---------------------------------------------------------------------------------------------------
+ *
+ * Each cell holds one 128 x 128 HUD image of OpenXWA's dynamic cockpit (its anchor, dc_anchor_records) at
+ * CELL_SCALE target pixels to the classic pixel, so the rectangles of dc_sources[] apply to it as they are. A HUD
+ * picture is drawn where hud_fixed.c emits it: its centre at the emitted classic position, its classic size, which
+ * is the picture's own size. */
+
+#define CELL_SIZE 384
+#define CELL_SCALE 3.0f
+#define CELL_ROW_Y 256
+#define IMAGE_SIZE 128.0f
+
+enum { CELL_LEFT_POWER, CELL_RIGHT_POWER, CELL_SHIELDS, CELL_BEAM, CELL_COUNT };
+
+/* The classic position of each cell's anchor image: the centre of the image that dc_anchor_records names
+ * (hud_fixed.c: left scope 55,433; right scope 585,433; shield base 38,338; beam base 602,338). y counts from
+ * the bottom of the 640 x 480 HUD, as hud_fixed.c's fixed_emit takes it. */
+static const struct {
+	float x, y;
+} kAnchor[CELL_COUNT] = { { 55.0f, 433.0f }, { 585.0f, 433.0f }, { 38.0f, 338.0f }, { 602.0f, 338.0f } };
+
+/* The text cells in the text target, next to nothing of the graphics (the radar slots take x < 512 of the top half
+ * of the atlas, the graphics cells the bottom half). */
+#define TEXT_CELL_X 512
+#define TEXT_CELL_W 384
+#define TEXT_CELL_H 96
+#define TEXT_EM_PIXELS 60.0f
+#define TEXT_MARGIN 12.0f
+#define TEXT_CELLS 2
+
+/* dc_sources[] rectangles in the pixels of the 128 x 128 image of the cell (dynamic_cockpit.c:75-125). */
+typedef struct SourceRect {
+	int cell;
+	float x0, y0, x1, y1;
+} SourceRect;
+
+static const SourceRect kLaserRecharge = { CELL_LEFT_POWER, 9, 19, 15, 62 };
+static const SourceRect kShieldRecharge = { CELL_LEFT_POWER, 9, 64, 15, 107 };
+static const SourceRect kEnginePower = { CELL_RIGHT_POWER, 113, 19, 119, 62 };
+static const SourceRect kBeamRecharge = { CELL_RIGHT_POWER, 113, 64, 119, 107 };
+static const SourceRect kShields = { CELL_SHIELDS, 40.5f, 25.5f, 98.5f, 99.5f };
+static const SourceRect kBeamLevel = { CELL_BEAM, 29.5f, 25.5f, 87.5f, 99.5f };
+static const SourceRect kThrottleBar = { CELL_SHIELDS, 104, 20, 106, 108 };
+
+/* The hull outline's classic size: its 256 pixels times HullIconScale 50 of TFTC-C's Hooks.ini, over 256, over the
+ * 1080 / 600 of the HUD's height ratio. */
+#define HULL_CLASSIC_SIZE (256.0f * 50.0f / 256.0f / (1080.0f / 600.0f))
+
+#define MAX_PICTURES 64
+
+typedef struct Picture {
+	int group, id;
+	int x, y, w, h; /* in the atlas texture */
+} Picture;
+
+struct TieCockpitScreens {
+	bool tried, ready;
+	unsigned generation; /* TieRemasteredMode_Generation when the pictures were loaded */
+	AeronTexture* texture;
+	int texture_w, texture_h;
+	Picture pictures[MAX_PICTURES];
+	int picture_count;
+	AeronFontAtlas font;
+	/* The source rows that the instruments fill. */
+	int src_laser_recharge, src_shield_recharge, src_engine_power, src_beam_recharge, src_shields, src_beam_level,
+		src_throttle_bar, src_autosize_speed, src_autosize_time;
+};
+
+TieCockpitScreens* TieCockpitScreens_Create(void) {
+	return (TieCockpitScreens*)calloc(1, sizeof(TieCockpitScreens));
+}
+
+void TieCockpitScreens_Destroy(TieCockpitScreens* screens) {
+	if (!screens)
+		return;
+	if (screens->texture)
+		Aeron_DestroyTexture(screens->texture);
+	AeronFontAtlas_Release(&screens->font);
+	free(screens);
+}
+
+/* ---- Loading -------------------------------------------------------------------------------------------------- */
+
+#define HUD_ATLAS_MAX_BYTES ((size_t)64 * 1024 * 1024)
+#define FONT_MAX_BYTES ((size_t)8 * 1024 * 1024)
+#define FONT_FILE "assets/fonts/DejaVuSans.ttf"
+
+static bool LoadPictures(TieCockpitScreens* screens, AeronCommandBuffer* cmd) {
+	uint8_t *list = NULL, *pixels = NULL;
+	size_t list_size = 0, pixel_size = 0;
+	bool ok = false;
+	if (!TieFlightCockpit3d_ReadFile("cockpits/hud/hud.tsv", 1u << 16, &list, &list_size) ||
+		!TieFlightCockpit3d_ReadFile("cockpits/hud/hud.rgba", HUD_ATLAS_MAX_BYTES, &pixels, &pixel_size))
+		goto done;
+	/* The list is text without a terminator: copy it. */
+	char* text = (char*)malloc(list_size + 1);
+	if (!text)
+		goto done;
+	memcpy(text, list, list_size);
+	text[list_size] = '\0';
+	int width = 0, height = 0, used = 0;
+	if (sscanf(text, "%d %d%n", &width, &height, &used) != 2 || width <= 0 || height <= 0 ||
+		(size_t)width * (size_t)height * 4u != pixel_size) {
+		free(text);
+		goto done;
+	}
+	const char* cursor = text + used;
+	screens->picture_count = 0;
+	while (screens->picture_count < MAX_PICTURES) {
+		Picture p;
+		int consumed = 0;
+		if (sscanf(cursor, "%d %d %d %d %d %d%n", &p.group, &p.id, &p.x, &p.y, &p.w, &p.h, &consumed) != 6)
+			break;
+		cursor += consumed;
+		if (p.x < 0 || p.y < 0 || p.w <= 0 || p.h <= 0 || p.x + p.w > width || p.y + p.h > height)
+			continue;
+		screens->pictures[screens->picture_count++] = p;
+	}
+	free(text);
+	screens->texture = Aeron_CreateTexture(&(AeronTextureDesc) {
+		.width = width,
+		.height = height,
+		.mip_count = 1,
+		.format = AERON_TEXTURE_FORMAT_RGBA8_SRGB,
+		.usage = AERON_TEXTURE_USAGE_SAMPLED | AERON_TEXTURE_USAGE_TRANSFER_DST,
+	});
+	if (!screens->texture)
+		goto done;
+	screens->texture_w = width;
+	screens->texture_h = height;
+	ok = Aeron_UploadTextureDataCmd(cmd, &(AeronTextureUploadDesc) {
+											 .texture = screens->texture,
+											 .width = width,
+											 .height = height,
+											 .pixels = pixels,
+											 .pitch = (size_t)width * 4u,
+											 .pixel_format = AERON_PIXEL_FORMAT_RGBA8888,
+											 .color_space = AERON_COLOR_SPACE_SRGB,
+											 .cycle = 1,
+										 }) != 0;
+done:
+	free(list);
+	free(pixels);
+	return ok;
+}
+
+/* The digits and the colon are all that the text screens draw. */
+static bool LoadFont(TieCockpitScreens* screens, AeronCommandBuffer* cmd) {
+	AeronFontFace* face =
+		AeronFontFace_LoadVfs(Aeron_GetVfs(), AERON_VFS_ROOT_RESOURCE, FONT_FILE, FONT_MAX_BYTES);
+	if (!face)
+		return false;
+	uint32_t codepoints[11];
+	for (int i = 0; i < 11; ++i)
+		codepoints[i] = (uint32_t)('0' + i); /* '0'..'9', then ':' */
+	const AeronFontFaceAtlasDesc desc = {
+		.em_pixels = TEXT_EM_PIXELS,
+		.first_char = '0',
+		.char_count = 11,
+		.codepoints = codepoints,
+		.debug_name = "cockpit screens",
+	};
+	const bool ok = AeronFontFace_BuildAtlas(face, cmd, &desc, &screens->font) != 0;
+	AeronFontFace_Release(face);
+	return ok;
+}
+
+bool TieCockpitScreens_Prepare(TieCockpitScreens* screens, AeronCommandBuffer* cmd) {
+	if (!screens)
+		return false;
+	/* A mode switch or a new import changes what the Remastered folder holds: load again. */
+	if (screens->tried && screens->generation != TieRemasteredMode_Generation()) {
+		if (screens->texture)
+			Aeron_DestroyTexture(screens->texture);
+		AeronFontAtlas_Release(&screens->font);
+		screens->texture = NULL;
+		screens->picture_count = 0;
+		screens->tried = screens->ready = false;
+	}
+	if (screens->tried)
+		return screens->ready;
+	screens->tried = true;
+	screens->generation = TieRemasteredMode_Generation();
+	screens->src_laser_recharge = TieCockpitScreen_Find("laser_recharge");
+	screens->src_shield_recharge = TieCockpitScreen_Find("shield_recharge");
+	screens->src_engine_power = TieCockpitScreen_Find("engine_power");
+	screens->src_beam_recharge = TieCockpitScreen_Find("beam_recharge");
+	screens->src_shields = TieCockpitScreen_Find("shields");
+	screens->src_beam_level = TieCockpitScreen_Find("beam_level");
+	screens->src_throttle_bar = TieCockpitScreen_Find("throttle_bar");
+	screens->src_autosize_speed = TieCockpitScreen_Find("autosize_speed");
+	screens->src_autosize_time = TieCockpitScreen_Find("autosize_time");
+	if (screens->src_laser_recharge < 0 || screens->src_shield_recharge < 0 || screens->src_engine_power < 0 ||
+		screens->src_beam_recharge < 0 || screens->src_shields < 0 || screens->src_beam_level < 0 ||
+		screens->src_throttle_bar < 0 || screens->src_autosize_speed < 0 || screens->src_autosize_time < 0) {
+		Aeron_LogWarn("tie.cockpit3d", "the screen source names changed; the instruments stay blank");
+		return false;
+	}
+	if (!LoadPictures(screens, cmd)) {
+		Aeron_LogWarn("tie.cockpit3d",
+					  "cannot load cockpits/hud from the Remastered folder (import it again); the instruments stay blank");
+		return false;
+	}
+	if (!LoadFont(screens, cmd)) {
+		Aeron_LogWarn("tie.cockpit3d", "cannot load " FONT_FILE "; the instruments stay blank");
+		return false;
+	}
+	screens->ready = true;
+	return true;
+}
+
+/* ---- Drawing -------------------------------------------------------------------------------------------------- */
+
+static const Picture* FindPicture(const TieCockpitScreens* screens, int group, int id) {
+	for (int i = 0; i < screens->picture_count; ++i)
+		if (screens->pictures[i].group == group && screens->pictures[i].id == id)
+			return &screens->pictures[i];
+	return NULL;
+}
+
+static bool CellOrigin(int cell, float* x, float* y) {
+	if (cell < 0 || cell >= CELL_COUNT)
+		return false;
+	*x = (float)(cell * CELL_SIZE);
+	*y = (float)CELL_ROW_Y;
+	return true;
+}
+
+/* Draws a picture of the HUD where hud_fixed.c emits it: `classic_x`, `classic_y` (from the bottom, as
+ * fixed_emit takes it) is its centre; `classic_size` is its side, or 0 for its own size. `argb` is the colour
+ * that multiplies it (hud_fixed.c:1378-1381: sRGB to linear, premultiplied by alpha). */
+static void DrawHudPicture(const TieCockpitScreens* screens, AeronDrawList2D* list, int cell, int group, int id,
+						   float classic_x, float classic_y, float classic_size, uint32_t argb) {
+	const Picture* p = FindPicture(screens, group, id);
+	float cell_x, cell_y;
+	if (!p || !CellOrigin(cell, &cell_x, &cell_y))
+		return;
+	const float w = classic_size > 0.0f ? classic_size : (float)p->w;
+	const float h = classic_size > 0.0f ? classic_size : (float)p->h;
+	/* The image's pixel of the classic point: the image's centre is the anchor. */
+	const float image_x = IMAGE_SIZE * 0.5f + (classic_x - kAnchor[cell].x);
+	const float image_y = IMAGE_SIZE * 0.5f + ((480.0f - classic_y) - (480.0f - kAnchor[cell].y));
+	const float a = (float)((argb >> 24) & 255u) / 255.0f;
+	float r, g, b;
+	TieScene2dSrgb_PalToLinearRgb(argb, &r, &g, &b);
+	AeronDrawList2DSprite sprite = { 0 };
+	sprite.texture = screens->texture;
+	/* Half a texel in from the edge, so the linear filter never reads the neighbouring picture. */
+	sprite.src_u0 = ((float)p->x + 0.5f) / (float)screens->texture_w;
+	sprite.src_v0 = ((float)p->y + 0.5f) / (float)screens->texture_h;
+	sprite.src_u1 = ((float)(p->x + p->w) - 0.5f) / (float)screens->texture_w;
+	sprite.src_v1 = ((float)(p->y + p->h) - 0.5f) / (float)screens->texture_h;
+	sprite.dst_w = w * CELL_SCALE;
+	sprite.dst_h = h * CELL_SCALE;
+	sprite.dst_x = cell_x + image_x * CELL_SCALE - sprite.dst_w * 0.5f;
+	sprite.dst_y = cell_y + image_y * CELL_SCALE - sprite.dst_h * 0.5f;
+	sprite.tint[0] = r * a;
+	sprite.tint[1] = g * a;
+	sprite.tint[2] = b * a;
+	sprite.tint[3] = a;
+	sprite.blend = AERON_BLIT2D_BLEND_PMA;
+	sprite.filter = AERON_BLIT2D_FILTER_LINEAR;
+	sprite.scissor = (AeronRectI) { (int)cell_x, (int)cell_y, CELL_SIZE, CELL_SIZE };
+	AeronDrawList_AddSprite(list, &sprite);
+}
+
+#define HUD_GROUP 12000
+#define HULL_GROUP 26000
+
+/* Power marks and the reserve of power (hud_fixed.c:267-313). TIE's values are the same ones as XWA's: laser, shield
+ * and beam power 0..4, neutral 2, with the same masks (panel_updatepower, panel.c:1868-1890). */
+static void DrawPower(const TieCockpitScreens* screens, AeronDrawList2D* list, const TieHudState* hud) {
+	static const uint32_t kLaserGreen = 0xff00fc0fu, kShieldYellow = 0xffffff00u, kBeamPurple = 0xffc600d7u,
+						  kWhite = 0xffffffffu;
+	const int laser_power = hud->laser_power > 4 ? 4 : hud->laser_power;
+	const int shield_power = hud->shield_power > 4 ? 4 : hud->shield_power;
+	const int beam_power = hud->beam_power > 4 ? 4 : hud->beam_power;
+	if (hud->working_subsystems & 0x200u)
+		for (int i = 0; i < laser_power; ++i)
+			DrawHudPicture(screens, list, CELL_LEFT_POWER, HUD_GROUP, 1200, 3.0f, 442.0f + (float)i * 10.0f, 0.0f,
+						   kLaserGreen);
+	if ((hud->working_subsystems & 0x800u) && (hud->subsystem_active & 1u))
+		for (int i = 0; i < shield_power; ++i)
+			DrawHudPicture(screens, list, CELL_LEFT_POWER, HUD_GROUP, 1200, 3.0f, 397.0f + (float)i * 10.0f, 0.0f,
+						   kShieldYellow);
+	if (!(hud->working_subsystems & 0x400u))
+		return;
+	/* XWA picks the reserve's picture by whether the beam is installed (hud_fixed.c:293-309); TIE's balance counts
+	 * the beam when it is on (subsystem_active & 0x100, panel.c:1885-1910). */
+	const bool has_beam = (hud->subsystem_active & 0x100u) != 0;
+	if (has_beam && (hud->working_subsystems & 0x1000u))
+		for (int i = 0; i < beam_power; ++i)
+			DrawHudPicture(screens, list, CELL_RIGHT_POWER, HUD_GROUP, 1200, 637.0f, 397.0f + (float)i * 10.0f,
+						   0.0f, kBeamPurple);
+	/* The reserve is what TIE's balance gauge shows (panel_updatepower: 8 - laser, plus 2 - shield and 2 - beam
+	 * for the systems that are on). */
+	int reserve = 8 - laser_power;
+	if (hud->subsystem_active & 1u)
+		reserve += 2 - shield_power;
+	if (hud->subsystem_active & 0x100u)
+		reserve += 2 - beam_power;
+	if (reserve < 0)
+		reserve = 0;
+	if (reserve > 12)
+		reserve = 12;
+	for (int i = 0; i < reserve; ++i) {
+		if (has_beam)
+			DrawHudPicture(screens, list, CELL_RIGHT_POWER, HUD_GROUP, 1400, 637.0f,
+						   (float)(int)(438.0 + i * 3.33), 0.0f, kWhite);
+		else
+			DrawHudPicture(screens, list, CELL_RIGHT_POWER, HUD_GROUP, 1300, 637.0f, 439.0f + (float)i * 5.0f,
+						   0.0f, kWhite);
+	}
+}
+
+/* The hull outline and the shield segments (hud_fixed.c:491-556). */
+static void DrawShields(const TieCockpitScreens* screens, AeronDrawList2D* list, const TieHudState* hud,
+						int hull_icon) {
+	static const uint32_t kHull[4] = { 0xffff0000u, 0xffffff00u, 0xff00ff00u, 0xffffffffu };
+	static const uint32_t kSegment[11] = { 0xff000000u, 0xff700000u, 0xffc00d0du, 0xffff1111u,
+										   0xff888900u, 0xffc9b400u, 0xffffe603u, 0xff007c00u,
+										   0xff00b80au, 0xff00f40du, 0xffffffffu };
+	/* The colour by thirds of the hull, white while the shields overload (the hull lever's 3, panel.c:1702-1710). */
+	int color_index = 2;
+	if (hud->shield_overload)
+		color_index = 3;
+	else if (hud->hull_max / 3 > 0) {
+		int level = hud->hull_damage / (hud->hull_max / 3);
+		level = level < 0 ? 0 : level > 2 ? 2 : level;
+		color_index = 2 - level;
+	}
+	/* hud_fixed.c:513-516: a craft whose shield generator is off does not show its outline. */
+	const bool shield_off = (hud->subsystem_active & 1u) && !(hud->working_subsystems & 0x20u);
+	if (hull_icon > 0 && !shield_off)
+		DrawHudPicture(screens, list, CELL_SHIELDS, HULL_GROUP, hull_icon, 43.0f, 340.0f, HULL_CLASSIC_SIZE,
+					   kHull[color_index]);
+	if (!(hud->working_subsystems & 0x20u))
+		return;
+	const uint8_t* leds = hud->shield_leds; /* front lower, front upper, rear lower, rear upper */
+	if (leds[1])
+		DrawHudPicture(screens, list, CELL_SHIELDS, HUD_GROUP, 4100, 44.0f, 355.0f, 0.0f, kSegment[leds[1] > 10 ? 10 : leds[1]]);
+	if (leds[0])
+		DrawHudPicture(screens, list, CELL_SHIELDS, HUD_GROUP, 3900, 44.0f, 353.0f, 0.0f, kSegment[leds[0] > 10 ? 10 : leds[0]]);
+	if (leds[3])
+		DrawHudPicture(screens, list, CELL_SHIELDS, HUD_GROUP, 4200, 44.0f, 323.0f, 0.0f, kSegment[leds[3] > 10 ? 10 : leds[3]]);
+	if (leds[2])
+		DrawHudPicture(screens, list, CELL_SHIELDS, HUD_GROUP, 4000, 44.0f, 325.0f, 0.0f, kSegment[leds[2] > 10 ? 10 : leds[2]]);
+}
+
+/* The beam icon and its nine charge segments (hud_fixed.c:557-589), by TIE's own charge levels (panel_updatebeam). */
+static void DrawBeam(const TieCockpitScreens* screens, AeronDrawList2D* list, const TieHudState* hud) {
+	if (!(hud->working_subsystems & 0x10u))
+		return;
+	DrawHudPicture(screens, list, CELL_BEAM, HUD_GROUP, 2900, 597.0f, 339.0f, 0.0f,
+				   hud->beam_firing ? 0xffff0000u : 0xff730000u);
+	static const int kOffsets[8] = { 3, 4, 2, 3, 5, 5, 6, 7 };
+	float y = 317.0f;
+	for (int segment = 0; segment < 9; ++segment) {
+		const int level = hud->beam_arc_levels[segment];
+		if (level > 0) {
+			const uint32_t color = level == 1 ? 0xff2e13c3u : level == 2 ? 0xff557fd7u : 0xff6fb1dbu;
+			DrawHudPicture(screens, list, CELL_BEAM, HUD_GROUP, 3000 + segment * 100, 597.0f, y, 0.0f, color);
+		}
+		if (segment < 8)
+			y += (float)kOffsets[segment];
+	}
+}
+
+static void SetSource(AeronSceneScreenFrame* frame, int source, const SourceRect* rect) {
+	float cell_x, cell_y;
+	if (source < 0 || source >= AERON_GLTF_SCREEN_MAX_SOURCES || !CellOrigin(rect->cell, &cell_x, &cell_y))
+		return;
+	frame->valid[source >> 5] |= 1u << (source & 31);
+	frame->source[source][0] = (cell_x + rect->x0 * CELL_SCALE) / (float)TIE_COCKPIT_SCREENS_ATLAS_W;
+	frame->source[source][1] = (cell_y + rect->y0 * CELL_SCALE) / (float)TIE_COCKPIT_SCREENS_ATLAS_H;
+	frame->source[source][2] = (cell_x + rect->x1 * CELL_SCALE) / (float)TIE_COCKPIT_SCREENS_ATLAS_W;
+	frame->source[source][3] = (cell_y + rect->y1 * CELL_SCALE) / (float)TIE_COCKPIT_SCREENS_ATLAS_H;
+}
+
+static bool Wants(uint64_t want, int source) {
+	return source >= 0 && (want >> source) & 1u;
+}
+
+void TieCockpitScreens_RecordGraphics(TieCockpitScreens* screens, AeronDrawList2D* list,
+									  const TieSnapshot* snap, uint64_t want, AeronSceneScreenFrame* frame) {
+	if (!screens || !screens->ready || !list || !snap || !frame)
+		return;
+	const TieHudState* hud = &snap->hud;
+	const bool power = Wants(want, screens->src_laser_recharge) || Wants(want, screens->src_shield_recharge) ||
+					   Wants(want, screens->src_engine_power) || Wants(want, screens->src_beam_recharge);
+	const bool shields = Wants(want, screens->src_shields) || Wants(want, screens->src_throttle_bar);
+	if (power)
+		DrawPower(screens, list, hud);
+	if (shields)
+		DrawShields(screens, list, hud, TieFlightCockpit3d_HullIcon(snap));
+	if (Wants(want, screens->src_beam_level))
+		DrawBeam(screens, list, hud);
+
+	if (Wants(want, screens->src_laser_recharge))
+		SetSource(frame, screens->src_laser_recharge, &kLaserRecharge);
+	if (Wants(want, screens->src_shield_recharge))
+		SetSource(frame, screens->src_shield_recharge, &kShieldRecharge);
+	if (Wants(want, screens->src_engine_power))
+		SetSource(frame, screens->src_engine_power, &kEnginePower);
+	if (Wants(want, screens->src_beam_recharge))
+		SetSource(frame, screens->src_beam_recharge, &kBeamRecharge);
+	if (Wants(want, screens->src_shields))
+		SetSource(frame, screens->src_shields, &kShields);
+	if (Wants(want, screens->src_beam_level))
+		SetSource(frame, screens->src_beam_level, &kBeamLevel);
+	/* The bar is drawn by the scene from bar_level; it needs a rectangle in the shield image, the one that
+	 * OpenXWA gives it (THROTTLE_BAR_SRC). CraftData.throttleSpeed is 0..65535 (dynamic_cockpit.c:612). */
+	if (Wants(want, screens->src_throttle_bar)) {
+		SetSource(frame, screens->src_throttle_bar, &kThrottleBar);
+		/* TIE shows the throttle doubled while the slam is off, so that its maximum still reads 100
+		 * (panel_updatethrottle, panel.c:1824-1827); the bar follows the readout. */
+		const float level = (float)hud->throttle_speed * (hud->slam_active ? 1.0f : 2.0f) / 65535.0f;
+		frame->bar_level = level > 1.0f ? 1.0f : level;
+		frame->flags |= AERON_SCENE_SCREEN_BAR_VISIBLE;
+	}
+}
+
+/* Draws `text` (digits and ':') on a text cell and returns the box of its glyph cells, a glyph's advance wide and
+ * a line high, the way OpenXWA's AUTOSIZE sources are the union of the glyph cells of the pane (dc_visit_glyph,
+ * hud_text.c:903-908). Spaces take part in the layout but not in the box. */
+static bool DrawText(const TieCockpitScreens* screens, AeronDrawList2D* list, int cell_index, const char* text,
+					 const float rgb[3], float box[4]) {
+	const AeronFontAtlas* font = &screens->font;
+	const float cell_x = (float)TEXT_CELL_X, cell_y = (float)(cell_index * TEXT_CELL_H);
+	const float line_top = cell_y + TEXT_MARGIN;
+	const float baseline = line_top + (float)font->baseline;
+	float pen = cell_x + TEXT_MARGIN;
+	bool any = false;
+	for (const char* c = text; *c; ++c) {
+		const int index = (int)(unsigned char)*c - (int)font->first_char;
+		if (*c == ' ') {
+			/* A digit's advance: DejaVu's space is narrower, but the clock's leading space is only padding. */
+			continue;
+		}
+		if (index < 0 || index >= (int)font->num_chars)
+			continue;
+		const AeronFontGlyph* g = &font->glyphs[index];
+		if (g->atlas_w > 0 && g->atlas_h > 0) {
+			AeronDrawList2DSprite sprite = { 0 };
+			sprite.texture = font->texture;
+			sprite.src_u0 = (float)g->atlas_x / (float)font->atlas_w;
+			sprite.src_v0 = (float)g->atlas_y / (float)font->atlas_h;
+			sprite.src_u1 = (float)(g->atlas_x + g->atlas_w) / (float)font->atlas_w;
+			sprite.src_v1 = (float)(g->atlas_y + g->atlas_h) / (float)font->atlas_h;
+			sprite.dst_x = pen + (float)g->offset_x;
+			sprite.dst_y = baseline + (float)g->offset_y;
+			sprite.dst_w = (float)g->atlas_w;
+			sprite.dst_h = (float)g->atlas_h;
+			sprite.tint[0] = rgb[0];
+			sprite.tint[1] = rgb[1];
+			sprite.tint[2] = rgb[2];
+			sprite.tint[3] = 1.0f;
+			sprite.blend = AERON_BLIT2D_BLEND_PMA;
+			sprite.filter = AERON_BLIT2D_FILTER_LINEAR;
+			sprite.scissor = (AeronRectI) { TEXT_CELL_X, (int)cell_y, TEXT_CELL_W, TEXT_CELL_H };
+			AeronDrawList_AddSprite(list, &sprite);
+		}
+		const float x1 = pen + (float)g->advance, y1 = line_top + (float)font->cell_h;
+		if (!any) {
+			box[0] = pen;
+			box[1] = line_top;
+			box[2] = x1;
+			box[3] = y1;
+			any = true;
+		} else {
+			box[0] = fminf(box[0], pen);
+			box[1] = fminf(box[1], line_top);
+			box[2] = fmaxf(box[2], x1);
+			box[3] = fmaxf(box[3], y1);
+		}
+		pen += (float)g->advance;
+	}
+	return any;
+}
+
+static void SetTextSource(AeronSceneScreenFrame* frame, int source, const float box[4]) {
+	if (source < 0 || source >= AERON_GLTF_SCREEN_MAX_SOURCES)
+		return;
+	frame->valid[source >> 5] |= 1u << (source & 31);
+	frame->source[source][0] = box[0] / (float)TIE_COCKPIT_SCREENS_ATLAS_W;
+	frame->source[source][1] = box[1] / (float)TIE_COCKPIT_SCREENS_ATLAS_H;
+	frame->source[source][2] = box[2] / (float)TIE_COCKPIT_SCREENS_ATLAS_W;
+	frame->source[source][3] = box[3] / (float)TIE_COCKPIT_SCREENS_ATLAS_H;
+}
+
+void TieCockpitScreens_RecordText(TieCockpitScreens* screens, AeronDrawList2D* list, const TieSnapshot* snap,
+								  uint64_t want, AeronSceneScreenFrame* frame) {
+	if (!screens || !screens->ready || !list || !snap || !frame)
+		return;
+	const TieHudState* hud = &snap->hud;
+	float rgb[3], box[4];
+	/* The speed, as TIE shows it (panel_updatespeed, a percentage). OpenXWA paints all the top text in one colour,
+	 * palette 0x43 (hud.c:9338), which shows white on the screens; so does this. */
+	const TieHudInstrument* speed = &hud->instruments[TIE_HUDI_SPEED_DIGITS];
+	if (Wants(want, screens->src_autosize_speed) && TieCockpitCommon_InstrumentActive(speed) && speed->value >= 0) {
+		char text[8];
+		snprintf(text, sizeof text, "%u", (unsigned)(uint16_t)speed->value);
+		rgb[0] = rgb[1] = rgb[2] = 1.0f;
+		if (DrawText(screens, list, 0, text, rgb, box))
+			SetTextSource(frame, screens->src_autosize_speed, box);
+	}
+	/* The mission clock (panel_updateclock), "MM:SS". */
+	const TieHudInstrument* clock = &hud->instruments[TIE_HUDI_CLOCK_DIGITS];
+	if (Wants(want, screens->src_autosize_time) && TieCockpitCommon_InstrumentActive(clock) &&
+		hud->mission_clock_text[0]) {
+		rgb[0] = rgb[1] = rgb[2] = 1.0f;
+		if (DrawText(screens, list, 1, hud->mission_clock_text, rgb, box))
+			SetTextSource(frame, screens->src_autosize_time, box);
+	}
+}

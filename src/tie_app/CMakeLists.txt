@@ -123,6 +123,8 @@ if(APPLE)
         MACOSX_PACKAGE_LOCATION Resources/resources/flight)
 
     set(TIE_MACOS_FONT_RESOURCE_FILES
+        "${CMAKE_SOURCE_DIR}/resources/assets/fonts/DejaVu-LICENSE.txt"
+        "${CMAKE_SOURCE_DIR}/resources/assets/fonts/DejaVuSans.ttf"
         "${CMAKE_SOURCE_DIR}/resources/assets/fonts/menu.fnt"
         "${CMAKE_SOURCE_DIR}/resources/assets/fonts/menu.png")
     target_sources(tie PRIVATE ${TIE_MACOS_FONT_RESOURCE_FILES})
