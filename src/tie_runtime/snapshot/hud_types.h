@@ -145,6 +145,9 @@ typedef struct TieHudState {
 	/* Where each laser group's hardpoint is in the craft: side (x), up (y), in classic units
 	 * (spec_data hp[g]). Only the first weapon_group_cnt entries mean anything. */
 	int16_t laser_hardpoint[TIE_MAX_WEAPON_GROUPS][2];
+	/* The charge of each laser as the engine keeps it (weapon_slots[g].charge): a signed byte, 0..127, where
+	 * 64 or more fires the stronger shot. 0 past weapon_group_cnt. */
+	uint8_t laser_charge[TIE_MAX_WEAPON_GROUPS];
 	/* Hardpoints painted by panel_updateweapons: 0, 2, or 4, from the craft spec. */
 	uint8_t missile_hardpoint_count;
 	uint8_t beam_type;

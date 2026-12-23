@@ -43,7 +43,7 @@
 /* Raise it when a change makes the same TFTC-C files give different explosion output. */
 #define TIE_REMASTER_EXPLOSIONS_VERSION 5
 /* Raise it when a change makes the same TFTC-C files give different cockpit models. */
-#define TIE_REMASTER_COCKPIT_VERSION 6
+#define TIE_REMASTER_COCKPIT_VERSION 7
 /* TFTC-C's explosion pictures play one every 64 ms, as OpenXWA's importer bakes them. */
 #define TIE_REMASTER_EXPLOSION_FPS 15.625
 /* The share of a big picture's side, from each edge, that fades out. */
@@ -591,6 +591,8 @@ static const struct {
 	{ 12000, 3500 }, { 12000, 3600 }, { 12000, 3700 }, { 12000, 3800 },
 	/* The four shield segments (:503-556). */
 	{ 12000, 3900 }, { 12000, 4000 }, { 12000, 4100 }, { 12000, 4200 },
+	/* One segment of a laser's charge bar (:419-475). */
+	{ 12000, 2400 },
 	/* The reticle's ring, in-range ring, ready dot and pip ring: TieFighter.ini [Reticle] 5, 6, 9 and 10 name the
 	 * frames 65, 66, 69 and 70, and a frame number above 64 is the picture's ordinal in the group, not frame * 100
 	 * (the ids are read from Hud_XWAU.dat). */

@@ -173,6 +173,7 @@ static void TieHudSnapshot_CaptureHud(void) {
 			const HardpointPos* hp = &spec_data[pstate.player_spec_num].hp[g];
 			hud->laser_hardpoint[g][0] = g < pc->weapon_group_cnt ? hp->x : 0;
 			hud->laser_hardpoint[g][1] = g < pc->weapon_group_cnt ? hp->y : 0;
+			hud->laser_charge[g] = g < pc->weapon_group_cnt ? pc->weapon_slots[g].charge : 0;
 		}
 		if (spec_data[pstate.player_spec_num].missile_count[0] +
 				spec_data[pstate.player_spec_num].missile_count[1] !=
