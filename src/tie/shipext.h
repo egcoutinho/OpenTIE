@@ -392,6 +392,10 @@ void shipext_Get_Mission_Path(char* out);
 LandruFile* shipext_Open_Mission_File(const char* filename);
 void shipext_Set_Mission_Cutscenes(void);
 void shipext_Find_Mission_Ship(void);
+#ifdef TIE_MODERN
+/* PORT: picks a battle or combat chamber mission by name for the test pilot. */
+bool shipext_Select_Test_Mission(const char* name);
+#endif
 
 /* --- Medal state --- */
 void shipext_Set_TOD_Medal(int16_t val);

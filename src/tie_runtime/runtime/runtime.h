@@ -12,6 +12,7 @@ typedef struct TieRuntimeConfig {
 	TieFrontendProfileId frontend_profile;
 	TieFlightProfile flight_profile;
 	TieAudioConfig audio;
+	const char* start_mission; /* NULL plays the introduction. */
 } TieRuntimeConfig;
 
 bool TieRuntime_Init(const TieRuntimeConfig* config, char* error, size_t error_capacity);

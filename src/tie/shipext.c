@@ -1994,3 +1994,63 @@ void shipext_Find_Mission_Ship(void) {
 
 	xfile_Close_File(fp);
 }
+
+#ifdef TIE_MODERN
+/* --- Test missions (PORT) --- */
+
+/* "b12m1" and "b12m1am" both name the mission b12m1am. Only the craft letters may be left out. */
+static bool shipext_Is_Mission_Named(const char* mission_str, const char* name) {
+	while (*name && tolower((unsigned char)*name) == tolower((unsigned char)*mission_str)) {
+		name++;
+		mission_str++;
+	}
+	return !*name && !strpbrk(mission_str, "0123456789");
+}
+
+bool shipext_Select_Test_Mission(const char* name) {
+	static const char pilot[] = "TESTER";
+	char mission_str[20];
+	int16_t slot, index = 0, battle, count, para;
+	bool found = false;
+
+	/* Slots are the combat chamber's: its ships first, then the battles. */
+	for (slot = 0; slot < SHIP_INFO_SIZE; slot++) {
+		if (!ship_info[slot])
+			continue;
+		para = slot < NUM_SHIPS ? 5 : 3;
+		count = xparagrp_Count_Paragraph_Strings(ship_info[slot], para);
+		for (index = 0; index < count; index++) {
+			xparagrp_Get_Paragraph_String(ship_info[slot], mission_str, para, index);
+			found = shipext_Is_Mission_Named(mission_str, name);
+			if (found)
+				break;
+		}
+		if (found)
+			break;
+	}
+	if (!found)
+		return false;
+
+	/* A pilot of its own, so that a test never touches the player's progress. */
+	if (!shipext_Load_Pilot(pilot))
+		shipext_Init_Pilot();
+	shipext_Set_Pilot_Name(pilot);
+
+	/* Every battle complete: the combat chamber then offers all of their missions. */
+	for (battle = 0; battle < NUM_BATTLES; battle++) {
+		if (!ship_info[battle + NUM_SHIPS])
+			continue;
+		pilot_record.battle_status[battle] = 3;
+		pilot_record.battle_cursor[battle] = (uint8_t)shipext_Get_Tour_Battle_Size(battle);
+	}
+
+	/* The flight reads the choice back from the pilot's file. */
+	pilot_record.cur_combat_ship = (uint8_t)slot;
+	pilot_record.combat_course_cursor[slot] = (uint8_t)index;
+	shipext_Update_Pilot();
+
+	shipext_Set_Mission_Name(mission_str);
+	shipext_Find_Mission_Ship();
+	return true;
+}
+#endif
