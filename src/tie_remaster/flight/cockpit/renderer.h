@@ -51,6 +51,9 @@ void TieCockpitRenderer_RequestReload(void);
 bool TieCockpitRenderer_Prepare(TieCockpitRenderer* cg, struct AeronCommandBuffer* cmd,
 								const struct TieSnapshot* snap);
 
+/* A value that changes when the floating message of Remastered mode does, or 0 when the messages show in the bar. */
+uint64_t TieCockpitRenderer_FloatingMessageHash(const TieCockpitRenderer* cg, const struct TieSnapshot* snap);
+
 void TieCockpitRenderer_RenderInPass(TieCockpitRenderer* cg, struct AeronCommandBuffer* cmd,
 									 struct AeronRenderPass* pass, struct AeronRenderTarget* target,
 									 struct AeronScene3D* scene, const struct TieSnapshot* snap);

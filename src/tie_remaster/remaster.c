@@ -114,6 +114,8 @@ typedef struct TieRemasterFlight {
 	uint8_t last_flight_screen;
 	uint8_t last_replay_mode;
 	uint64_t last_replay_pod_hash;
+	uint64_t last_message_hash;
+	unsigned last_mode_generation;
 	bool rendered;
 	bool force_render;
 	bool render_suspended;
@@ -837,7 +839,11 @@ static bool TieRemaster_FlightRenderDue(const TieSnapshot* snapshot) {
 		   flight->last_camera_valid != (uint8_t)camera_valid || training_bonus_changed ||
 		   flight->last_flight_screen != snapshot->flight_screen ||
 		   flight->last_replay_mode != snapshot->replay_mode ||
-		   flight->last_replay_pod_hash != TieRemaster_ReplayPodHash(snapshot);
+		   flight->last_replay_pod_hash != TieRemaster_ReplayPodHash(snapshot) ||
+		   /* While the flight is paused, a floating message (the pause's own) and the Classic/Remastered switch still
+		    * change the picture. */
+		   flight->last_message_hash != TieCockpitRenderer_FloatingMessageHash(flight->cockpit, snapshot) ||
+		   flight->last_mode_generation != TieRemasteredMode_Generation();
 }
 
 static void TieRemaster_FlightRenderCommitted(const TieSnapshot* snapshot) {
@@ -855,6 +861,8 @@ static void TieRemaster_FlightRenderCommitted(const TieSnapshot* snapshot) {
 	flight->last_flight_screen = snapshot->flight_screen;
 	flight->last_replay_mode = snapshot->replay_mode;
 	flight->last_replay_pod_hash = TieRemaster_ReplayPodHash(snapshot);
+	flight->last_message_hash = TieCockpitRenderer_FloatingMessageHash(flight->cockpit, snapshot);
+	flight->last_mode_generation = TieRemasteredMode_Generation();
 }
 
 static void TieRemaster_SubmitFlightLayer(float alpha) {

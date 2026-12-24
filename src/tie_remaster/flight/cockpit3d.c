@@ -36,13 +36,15 @@ typedef struct TieCockpit3dEntry {
 	const char* file; /* relative to the TFRemastered cache folder */
 	int eye[3];       /* pilot eye in craft-table units (CockpitPovX/Y/Z) */
 	float fov_degrees; /* xwahacker_fov of the cockpit's .dc file */
+	float gunsight_y;  /* where the forward axis crosses the screen, as a fraction of its height from the top */
 	int hull_icon;     /* HUD.dat group 26000 image of the craft's outline (object type * 100) */
 } TieCockpit3dEntry;
 
 static const TieCockpit3dEntry k_entries[] = {
 	/* The other craft's outlines (shield_silhouettes.inc, object type * 100) are 600 Interceptor, 700 Bomber,
 	 * 800 Avenger (TFTC-C's slot 8, ModCorvetteTFTC-C.ini:200), 900 Defender, 1200 Missile Boat, 1600 Gunboat. */
-	{ "TIEFTR", "cockpits/TieFighterCockpit.glb", { 0, -3, 3 }, 88.0f, 500 },
+	/* The gunsight is OpenXWA's: 76 of 1080 lines above the middle (gunsightOffsetY, model_def_static_data.inc:9). */
+	{ "TIEFTR", "cockpits/TieFighterCockpit.glb", { 0, -3, 3 }, 88.0f, (540.0f - 76.0f) / 1080.0f, 500 },
 };
 #define COCKPIT3D_ENTRY_COUNT (sizeof k_entries / sizeof k_entries[0])
 
@@ -129,8 +131,10 @@ void TieFlightCockpit3d_Configure(bool enabled, const char* cache_dir) {
 	Aeron_LogInfo("tie.cockpit3d", "3D cockpit enabled, cache folder %s", cache_dir);
 }
 
+bool TieFlightCockpit3d_Enabled(void) { return g_cockpit3d.enabled && TieRemasteredMode_Active(); }
+
 bool TieFlightCockpit3d_Active(const TieSnapshot* snap) {
-	if (!g_cockpit3d.enabled || !TieRemasteredMode_Active())
+	if (!TieFlightCockpit3d_Enabled())
 		return false;
 	const int index = TieFlightCockpit3d_FindEntry(snap);
 	if (index < 0)
@@ -243,7 +247,7 @@ static void TieFlightCockpit3d_EyeFromTable(TieCockpit3dSlot* s, const float eye
 }
 
 /* While the 3D cockpit is drawn, the camera keeps the engine's aperture and
- * horizon offset and takes the cockpit's own field of view. The vertical
+ * takes the cockpit's own field of view and gunsight height. The vertical
  * angle follows OpenXWA (XwauModel_VerticalFov); the horizontal one is set
  * so BuildCamera gives square pixels. */
 void TieFlightCockpit3d_AdjustCamera(const TieSnapshot* snap, TieCameraState* camera) {
@@ -253,13 +257,16 @@ void TieFlightCockpit3d_AdjustCamera(const TieSnapshot* snap, TieCameraState* ca
 	if (index < 0)
 		return;
 	const float half = k_entries[index].fov_degrees * (3.14159265f / 360.0f);
-	/* Like OpenXWA's cockpit view: the engine keeps its aperture and its
-	 * horizon offset, and the craft's field of view sets the focal length. */
+	/* Like OpenXWA's cockpit view: the engine keeps its aperture, and the
+	 * craft's field of view sets the focal length. */
 	const float tan_v = tanf(half) * 0.5f;
 	const float frac_w = camera->viewport_frac_w > 0.0f ? camera->viewport_frac_w : 1.0f;
 	const float frac_h = camera->viewport_frac_h > 0.0f ? camera->viewport_frac_h : 1.0f;
 	camera->fov_v_half_rad = atanf(tan_v * frac_h);
 	camera->fov_h_half_rad = atanf(tan_v * (4.0f / 3.0f) * frac_w);
+	/* The offset is from the middle of the aperture, in half apertures, downwards (TieFlightRenderer_ReticleProjYOffset). */
+	const float frac_y = camera->viewport_frac_h > 0.0f ? camera->viewport_frac_y : 0.0f;
+	camera->screen_y_offset_ndc = (k_entries[index].gunsight_y - frac_y) / (frac_h * 0.5f) - 1.0f;
 }
 
 void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap) {

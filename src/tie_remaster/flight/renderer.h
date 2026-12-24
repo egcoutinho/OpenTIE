@@ -105,6 +105,9 @@ typedef struct TieFlightRendererBloomParams {
 
 void TieFlightRenderer_BloomParams(const TieFlightRenderer* g, TieFlightRendererBloomParams* out);
 
+/* Tells the bloom whether this frame draws the message bar. The cockpit renderer sets it in its Prepare. */
+void TieFlightRenderer_SetMessageBarHidden(TieFlightRenderer* g, bool hidden);
+
 /* Flight color-RT pixel dimensions. Used by the cockpit overlay to size
  * its chrome-cache RT at the same full render resolution. */
 void TieFlightRenderer_GetRtDims(const TieFlightRenderer* g, int* out_w, int* out_h);

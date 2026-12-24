@@ -107,8 +107,8 @@ static int TieCockpitText_BuildTrainingBonusValues(const TieSnapshot* snap, TieU
  *   type 0..7 : fontcolorconvert[type], body from byte 1
  *               (type 1 + body[1] in '0'..'3' → radiosidecolors,
  *                consumes byte 1; type 2 → eventsidecolors[side]) */
-static uint8_t TieCockpitText_PickMsgBaseColor(const char* body, uint8_t msg_type, uint16_t side,
-											   int* out_body_start) {
+uint8_t TieCockpitText_PickMsgBaseColor(const char* body, uint8_t msg_type, uint16_t side,
+										int* out_body_start) {
 	const uint8_t type_byte = (uint8_t)body[0];
 	if (type_byte >= 8) {
 		*out_body_start = 0;
@@ -137,8 +137,8 @@ static uint8_t TieCockpitText_PickMsgBaseColor(const char* body, uint8_t msg_typ
  * printable glyphs (engine's chars_out < 0x46 gate). Auto-appends
  * '.' when the last printable isn't '?', '!', ':' or ' ' (templates
  * are authored without the trailing period). */
-static int TieCockpitText_BuildMsgBodyWithColors(const char* body, int start, uint8_t base_color, char* out,
-												 int out_cap) {
+int TieCockpitText_BuildMsgBodyWithColors(const char* body, int start, uint8_t base_color, char* out,
+										  int out_cap) {
 	int n = 0;
 	int printed = 0;
 	uint8_t cur = base_color;

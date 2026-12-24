@@ -24,6 +24,7 @@
 #include "tie_remaster/flight/cockpit/common.h"
 #include "tie_remaster/flight/cockpit/layout.h"
 #include "tie_remaster/flight/cockpit/screen_sources.h"
+#include "tie_remaster/flight/cockpit/messages.h"
 #include "tie_remaster/flight/cockpit/reticle.h"
 #include "tie_remaster/flight/cockpit/screens.h"
 #include "tie_remaster/flight/cockpit/text.h"
@@ -171,6 +172,8 @@ struct TieCockpitRenderer {
 	AeronRenderTarget* screen_rt[2];
 	AeronDrawList2D* screen_list;
 	TieCockpitScreens* screens; /* the instruments on those screens (screens.c) */
+	TieCockpitMessages* messages; /* the floating messages of Remastered mode (messages.c) */
+	bool messages_float;		  /* this frame's messages float; the message bar isn't drawn */
 	struct {
 		const TieCockpitRendererEntry* entry;
 		uint16_t view_idx;
@@ -547,6 +550,7 @@ void TieCockpitRenderer_Shutdown(TieCockpitRenderer* cg) {
 	if (cg->screen_list)
 		AeronDrawList_Destroy(cg->screen_list);
 	TieCockpitScreens_Destroy(cg->screens);
+	TieCockpitMessages_Destroy(cg->messages);
 	for (int i = 0; i < 2; ++i) {
 		if (cg->screen_rt[i])
 			Aeron_DestroyRenderTarget(cg->screen_rt[i]);
@@ -2827,6 +2831,14 @@ static bool TieCockpitRenderer_PrepareReplayPod(TieCockpitRenderer* cg, AeronCom
 	TieCockpitRenderer_ResolveCoordFrame(entry, snap, &coord_w, &coord_h);
 	cg->pending_entry = entry;
 	cg->pending_space = TieCockpitRenderer_CockpitDrawSpace(coord_w, coord_h, rt_w, rt_h);
+	/* The pod's art ends where the message bar starts. Without the bar, the whole pod grows by those 5% in height, so
+	 * that no strip of space shows under it. */
+	if (cg->messages_float && entry->base_w > 0 && entry->base_h > 0) {
+		const float art_h = entry->original_assets ? (float)entry->base_h * (float)coord_w / (float)entry->base_w
+												   : (float)((coord_h * 19) / 20);
+		if (art_h < (float)coord_h)
+			cg->pending_space.scale_y *= (float)coord_h / art_h;
+	}
 	cg->pending_ready = TieCockpitRenderer_ReplayPodRecordLists(cg, cmd, rt_w, rt_h, snap);
 	return cg->pending_ready;
 }
@@ -2885,6 +2897,8 @@ static bool TieCockpitRenderer_ReplayPodRecordLists(TieCockpitRenderer* cg, Aero
 			const TieReplayPodText* t = &pod->text[i];
 			if (!t->active || t->right <= t->left || t->bottom <= t->top)
 				continue;
+			if (i == TIE_REPLAY_POD_TEXT_MESSAGE && cg->messages_float)
+				continue; /* it floats, below */
 			float r, g, b;
 			TieCockpitRenderer_MsgColorToTint(snap, t->bg, &r, &g, &b);
 			const float fill[4] = { r, g, b, 1.0f };
@@ -2922,6 +2936,8 @@ static bool TieCockpitRenderer_ReplayPodRecordLists(TieCockpitRenderer* cg, Aero
 														space->target_w, space->target_h);
 		}
 	}
+	if (cg->messages_float)
+		TieCockpitMessages_Record(cg->messages, cg->after_pip_list, snap, rt_w, rt_h);
 
 	cg->record_list = NULL;
 	bool ok = AeronDrawList_Prepare(cg->before_pip_list, cmd) != 0;
@@ -3065,11 +3081,17 @@ static void TieCockpitRenderer_PrepareScreens(TieCockpitRenderer* cg, AeronComma
 								Aeron_RenderTargetGetTexture(cg->screen_rt[1]), &frame);
 }
 
+uint64_t TieCockpitRenderer_FloatingMessageHash(const TieCockpitRenderer* cg, const TieSnapshot* snap) {
+	return cg ? TieCockpitMessages_Hash(cg->messages, snap) : 0;
+}
+
 bool TieCockpitRenderer_Prepare(TieCockpitRenderer* cg, AeronCommandBuffer* cmd, const TieSnapshot* snap) {
 	if (!cg)
 		return false;
 	cg->pending_ready = false;
 	cg->pending_entry = NULL;
+	cg->messages_float = false;
+	TieFlightRenderer_SetMessageBarHidden(cg->flight_gpu, false);
 
 	/* Consume a debug-UI reload request before the entry lookup so the
 	 * active cockpit re-loads from disk this frame (others lazily). */
@@ -3099,6 +3121,13 @@ bool TieCockpitRenderer_Prepare(TieCockpitRenderer* cg, AeronCommandBuffer* cmd,
 		Aeron_RequestFatalRendererError("flight HUD render-target dimensions");
 		return false;
 	}
+
+	/* Remastered mode's messages float instead of showing in the bar. */
+	if (!cg->messages)
+		cg->messages = TieCockpitMessages_Create();
+	TieCockpitMessages_Prepare(cg->messages, cmd, rt_w, rt_h);
+	cg->messages_float = TieCockpitMessages_Floating(cg->messages, snap);
+	TieFlightRenderer_SetMessageBarHidden(cg->flight_gpu, cg->messages_float);
 
 	/* The in-game replay pod replaces the ship cockpit and its HUD. */
 	if (snap->replay_pod.active)
@@ -3174,8 +3203,11 @@ static bool TieCockpitRenderer_FlightHudRecordLists(TieCockpitRenderer* cg, Aero
 	}
 
 	cg->record_list = cg->after_pip_list;
-	TIE_GPU_MARKER(cmd, "Flight message bar");
-	TieCockpitRenderer_DrawMessageBar(cg, cmd, NULL, snap);
+	TIE_GPU_MARKER(cmd, "Flight messages");
+	if (cg->messages_float)
+		TieCockpitMessages_Record(cg->messages, cg->after_pip_list, snap, rt_w, rt_h);
+	else
+		TieCockpitRenderer_DrawMessageBar(cg, cmd, NULL, snap);
 	cg->record_list = NULL;
 
 	bool ok = AeronDrawList_Prepare(cg->before_pip_list, cmd) != 0;

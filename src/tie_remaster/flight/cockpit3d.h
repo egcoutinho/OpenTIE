@@ -28,6 +28,9 @@ extern "C" {
 /* Called once at startup. `cache_dir` is the TFRemastered cache folder. */
 void TieFlightCockpit3d_Configure(bool enabled, const char* cache_dir);
 
+/* True in Remastered mode with the 3D cockpit option on, whatever the view or the craft. */
+bool TieFlightCockpit3d_Enabled(void);
+
 /* True when this frame's cockpit view is drawn in 3D instead of as 2D art. */
 bool TieFlightCockpit3d_Active(const struct TieSnapshot* snap);
 
@@ -39,7 +42,8 @@ bool TieFlightCockpit3d_EyeMeters(const struct TieSnapshot* snap, float eye[3]);
 float TieFlightCockpit3d_ExtentUnits(const struct TieSnapshot* snap);
 
 /* While the 3D cockpit is drawn, makes `camera` look through the whole output
- * with the cockpit's own field of view instead of the classic cockpit window.
+ * with the cockpit's own field of view instead of the classic cockpit window,
+ * with the forward axis at the height where OpenXWA has it.
  * Call it on a copy of the snapshot's camera, before TieRenderMath_BuildCamera. */
 void TieFlightCockpit3d_AdjustCamera(const struct TieSnapshot* snap, struct TieCameraState* camera);
 

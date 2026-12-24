@@ -819,10 +819,15 @@ AeronRenderTarget* TieFlightRenderer_SceneRt(const TieFlightRenderer* g) {
 
 AeronTexture* TieFlightRenderer_PipTexture(const TieFlightRenderer* g) { return g ? g->pip_texture : NULL; }
 
+void TieFlightRenderer_SetMessageBarHidden(TieFlightRenderer* g, bool hidden) {
+	if (g)
+		g->message_bar_hidden = hidden;
+}
+
 /* Return the first flight-RT row occupied by the global message bar. */
 static int TieFlightRenderer_BloomMessageBarTopRt(const TieFlightRenderer* g, const TieSnapshot* snap) {
 	TieFlightHudMessageBarGeometry geometry;
-	if (!TieFlightHud_MessageBarGeometry(snap, g->rt_w, g->rt_h, &geometry))
+	if (g->message_bar_hidden || !TieFlightHud_MessageBarGeometry(snap, g->rt_w, g->rt_h, &geometry))
 		return g->rt_h;
 	int bar_top_rt = (int)geometry.separator_y;
 	if (bar_top_rt < 0)

@@ -33,6 +33,14 @@ uint8_t TieCockpitText_RemapColor(uint8_t logical_color);
 bool TieCockpitText_Push(TieUIText* buf, int* cnt, int cap, int16_t x, int16_t y, const char* s,
 						 uint8_t color);
 
+/* The logical colour of a message and, in `*out_body_start`, the index of its first character to show (after its type
+ * and side). */
+uint8_t TieCockpitText_PickMsgBaseColor(const char* body, uint8_t msg_type, uint16_t side, int* out_body_start);
+
+/* Writes a message's text from `start` on, with its '[' and ']' colour marks as 0xFE escapes and the final full stop
+ * that the game adds. `base_color` and the escapes' colours are palette indices. Returns the length. */
+int TieCockpitText_BuildMsgBodyWithColors(const char* body, int start, uint8_t base_color, char* out, int out_cap);
+
 /* Compose the message bar's text records (body line, time-warp "T:Nx"
  * readout, and active training timer/bonus values). Returns the count
  * of records appended.

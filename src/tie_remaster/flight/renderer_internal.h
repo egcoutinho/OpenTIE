@@ -281,6 +281,10 @@ struct TieFlightRenderer {
 	 * Defaults to 1.0 (no exclusion). */
 	float last_bloom_bar_y_uv;
 
+	/* The messages float over the view this frame, so there is no bar to
+	 * keep the bloom off (TieFlightRenderer_SetMessageBarHidden). */
+	bool message_bar_hidden;
+
 	/* Per-species mesh caches. Both indexed on species_idx (the
 	 * snapshot's ship_idx), so the per-craft loop dispatches between
 	 * them without translation. Most slots are unused for any given
