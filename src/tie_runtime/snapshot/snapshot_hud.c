@@ -4,10 +4,12 @@
 #include "tie/fediskio.h"
 #include "tie/festring.h"
 #include "tie/gate.h"
+#include "tie/goals.h"
 #include "tie/laser.h"
 #include "tie/logbuf2.h"
 #include "tie/modelmesh.h"
 #include "tie/msg.h"
+#include "tie/msgroom.h"
 #include "tie/pai.h"
 #include "tie/panel.h"
 #include "tie/render_scene_tie98.h"
@@ -23,6 +25,9 @@
 #include "tie_runtime/runtime/profile.h"
 #include "tie_runtime/snapshot/snapshot_internal.h"
 #include "tie_runtime/snapshot/snapshot_replay.h"
+#include "tie_runtime/storage/string_table.h"
+
+#include <landru/memhdl.h>
 
 #include <math.h>
 #include <stdbool.h>
@@ -799,6 +804,81 @@ static void TieHudSnapshot_CaptureCockpit(void) {
 	}
 }
 
+static uint32_t TieHudSnapshot_MessageTime(const MsgHistoryEntry* message) {
+	return (message->hours * 60u + message->minutes) * 60u + message->seconds;
+}
+
+/* The newest messages of the log. As in OpenXWA, one that still waits for its turn on the screen isn't in the log yet
+ * (hud.c, Mfd_DrawMessageLogPage). */
+static void TieHudSnapshot_CaptureRadioLog(TieHudState* hud, bool in_flight) {
+	hud->radio_log.count = 0;
+	if (!in_flight || replayviewmode || !numhistorymsgs || lasthistorymsg < 0 || lasthistorymsg >= MSG_HISTORY_SLOTS)
+		return;
+	const MsgHistoryEntry* log = (const MsgHistoryEntry*)xmemhdl_Lock_Handle(messageloghandle);
+	if (!log)
+		return;
+	/* The notices of the game itself (type 6: a pause, the replay) can carry no time, and nothing waits for them. */
+	const MsgHistoryEntry* shown = &messagequeue[0];
+	bool waiting = shown->template_idx != 0xFFFF && shown->msg_type != 6;
+	int left = numhistorymsgs < MSG_HISTORY_SLOTS ? numhistorymsgs : MSG_HISTORY_SLOTS;
+	for (int slot = lasthistorymsg; left > 0 && hud->radio_log.count < TIE_HUD_RADIO_MESSAGES; --left) {
+		const MsgHistoryEntry* entry = &log[slot];
+		slot = slot ? slot - 1 : MSG_HISTORY_SLOTS - 1;
+		if (waiting && TieHudSnapshot_MessageTime(entry) > TieHudSnapshot_MessageTime(shown))
+			continue;
+		waiting = false;
+		TieHudRadioMessage* message = &hud->radio_log.messages[hud->radio_log.count++];
+		message->hours = entry->hours;
+		message->minutes = entry->minutes;
+		message->seconds = entry->seconds;
+		message->msg_type = entry->msg_type;
+		message->side = entry->side;
+		memcpy(message->body, entry->body, sizeof entry->body);
+		message->body[sizeof message->body - 1] = '\0';
+	}
+	xmemhdl_Unlock_Handle(messageloghandle);
+}
+
+/* The goals' text changes slowly and takes a check of every goal, so it is made again only every so many captures. */
+#define GOALS_REFRESH 30
+static unsigned s_goals_age;
+static uint16_t s_goals_scroll_steps;
+static uint32_t s_goals_mission = 1;
+
+void TieHudSnapshot_ScrollGoals(int lines) { s_goals_scroll_steps = (uint16_t)(s_goals_scroll_steps + lines); }
+
+static void TieHudSnapshot_CaptureGoals(TieHudState* hud, bool in_flight) {
+	hud->goals.scroll_steps = s_goals_scroll_steps;
+	hud->goals.outcome = mission.primary_complete;
+	/* Between missions the strings and the fonts are gone, though their pointers stay. */
+	if (!in_flight || replayviewmode || mission.train_craft_type || !pstate.player_craft || !fontptrtiny ||
+		TieStringTable_Count() <= 0) {
+		if (!in_flight || (replayviewmode && !maingameflag)) /* loading, or the film room, which can go on to fly */
+			++s_goals_mission;
+		s_goals_age = 0;
+		hud->goals.mission = s_goals_mission;
+		hud->goals.count = 0;
+		return;
+	}
+	hud->goals.mission = s_goals_mission;
+	/* The hyperspace scene empties the list of flight groups until it ends: the text stays as it was. */
+	if (hyperspaceflag >= 2) {
+		s_goals_age = 0;
+		return;
+	}
+	if (s_goals_age++ % GOALS_REFRESH)
+		return; /* the lines are the previous snapshot's */
+	static FestringCaptureLine lines[TIE_HUD_GOAL_LINES];
+	const int count = goals_capturegoals(lines, TIE_HUD_GOAL_LINES);
+	hud->goals.count = (uint8_t)count;
+	for (int i = 0; i < count; ++i) {
+		TieHudGoalLine* line = &hud->goals.lines[i];
+		line->centered = lines[i].x != GOALS_LINE_X;
+		line->color = lines[i].color;
+		snprintf(line->text, sizeof line->text, "%s", lines[i].text);
+	}
+}
+
 /* In-game replay: the pod (CAMERA.LFD frame, camerap.PNL buttons) takes the
  * place of the ship's cockpit. Reuses the cockpit state so the HD renderer
  * loads the pod art through the same path as a cockpit view. */
@@ -837,6 +917,10 @@ static void TieHudSnapshot_CaptureReplayPod(void) {
 void TieHudSnapshot_Capture(void) {
 	TieHudSnapshot_CaptureHud();
 	TieHudSnapshot_CaptureCockpit();
+	TieHudState* hud = TieSnapshotBuilder_HudMut();
+	const bool in_flight = TieSnapshotBuilder_GetSceneKind() == TIE_SCENE_FLIGHT;
+	TieHudSnapshot_CaptureRadioLog(hud, in_flight);
+	TieHudSnapshot_CaptureGoals(hud, in_flight);
 	TieHudSnapshot_CaptureReplayPod();
 }
 

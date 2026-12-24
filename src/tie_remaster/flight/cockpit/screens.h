@@ -21,10 +21,11 @@ extern "C" {
 #endif
 
 /* Both render targets are this size, because a source's rectangle applies to both of them. The radar slots take
- * the top left of the graphics target (renderer.c); the instruments' cells are below them, and the targeting
- * computer's is at the bottom (target_screen.h). */
+ * the top left of the graphics target (renderer.c); below them are the instruments' cells, then the targeting
+ * computer's (target_screen.h), then the side screens' (text_screens.h). An instrument's screen shows both targets,
+ * so the text cells can't share the instruments' place. */
 #define TIE_COCKPIT_SCREENS_ATLAS_W 1536
-#define TIE_COCKPIT_SCREENS_ATLAS_H 1152
+#define TIE_COCKPIT_SCREENS_ATLAS_H 1568
 
 typedef struct TieCockpitScreens TieCockpitScreens;
 

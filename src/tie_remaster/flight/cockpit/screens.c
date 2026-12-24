@@ -8,6 +8,7 @@
 #include "tie_remaster/flight/cockpit/common.h"
 #include "tie_remaster/flight/cockpit/screen_sources.h"
 #include "tie_remaster/flight/cockpit/target_screen.h"
+#include "tie_remaster/flight/cockpit/text_screens.h"
 #include "tie_remaster/flight/cockpit3d.h"
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/scene2d/srgb_math.h"
@@ -99,14 +100,17 @@ struct TieCockpitScreens {
 	/* The source rows that the instruments fill. */
 	int src_laser_recharge, src_shield_recharge, src_engine_power, src_beam_recharge, src_shields, src_beam_level,
 		src_throttle_bar, src_dual_lasers_left, src_dual_lasers_right, src_autosize_speed, src_autosize_time,
-		src_targeting_computer;
+		src_targeting_computer, src_text_screens[TIE_TEXT_SCREEN_COUNT];
 	TieTargetScreen* target_screen;
+	TieTextScreens* text_screens;
 };
 
 TieCockpitScreens* TieCockpitScreens_Create(void) {
 	TieCockpitScreens* screens = (TieCockpitScreens*)calloc(1, sizeof(TieCockpitScreens));
-	if (screens)
+	if (screens) {
 		screens->target_screen = TieTargetScreen_Create();
+		screens->text_screens = TieTextScreens_Create();
+	}
 	return screens;
 }
 
@@ -117,6 +121,7 @@ void TieCockpitScreens_Destroy(TieCockpitScreens* screens) {
 		Aeron_DestroyTexture(screens->texture);
 	AeronFontAtlas_Release(&screens->font);
 	TieTargetScreen_Destroy(screens->target_screen);
+	TieTextScreens_Destroy(screens->text_screens);
 	free(screens);
 }
 
@@ -192,7 +197,7 @@ static const Picture* FindPicture(const TieCockpitScreens* screens, int group, i
 	return NULL;
 }
 
-/* The digits and the colon are all that the speed and the clock draw; the targeting computer has its own sizes. */
+/* The digits and the colon are all that the speed and the clock draw; the other screens have their own sizes. */
 static bool LoadFont(TieCockpitScreens* screens, AeronCommandBuffer* cmd) {
 	AeronFontFace* face =
 		AeronFontFace_LoadVfs(Aeron_GetVfs(), AERON_VFS_ROOT_RESOURCE, FONT_FILE, FONT_MAX_BYTES);
@@ -211,6 +216,8 @@ static bool LoadFont(TieCockpitScreens* screens, AeronCommandBuffer* cmd) {
 	const bool ok = AeronFontFace_BuildAtlas(face, cmd, &desc, &screens->font) != 0;
 	if (ok && !TieTargetScreen_LoadFont(screens->target_screen, face, cmd))
 		Aeron_LogWarn("tie.cockpit3d", "cannot make the targeting computer's text; it stays blank");
+	if (ok && !TieTextScreens_LoadFont(screens->text_screens, face, cmd))
+		Aeron_LogWarn("tie.cockpit3d", "cannot make the side screens' text; they stay blank");
 	AeronFontFace_Release(face);
 	return ok;
 }
@@ -243,10 +250,13 @@ bool TieCockpitScreens_Prepare(TieCockpitScreens* screens, AeronCommandBuffer* c
 	screens->src_autosize_speed = TieCockpitScreen_Find("autosize_speed");
 	screens->src_autosize_time = TieCockpitScreen_Find("autosize_time");
 	screens->src_targeting_computer = TieCockpitScreen_Find("targeting_computer");
+	screens->src_text_screens[TIE_TEXT_SCREEN_LEFT] = TieCockpitScreen_Find("left_text_box");
+	screens->src_text_screens[TIE_TEXT_SCREEN_RIGHT] = TieCockpitScreen_Find("right_text_box");
 	if (screens->src_laser_recharge < 0 || screens->src_shield_recharge < 0 || screens->src_engine_power < 0 ||
 		screens->src_beam_recharge < 0 || screens->src_shields < 0 || screens->src_beam_level < 0 ||
 		screens->src_throttle_bar < 0 || screens->src_dual_lasers_left < 0 || screens->src_dual_lasers_right < 0 ||
-		screens->src_autosize_speed < 0 || screens->src_autosize_time < 0 || screens->src_targeting_computer < 0) {
+		screens->src_autosize_speed < 0 || screens->src_autosize_time < 0 || screens->src_targeting_computer < 0 ||
+		screens->src_text_screens[TIE_TEXT_SCREEN_LEFT] < 0 || screens->src_text_screens[TIE_TEXT_SCREEN_RIGHT] < 0) {
 		Aeron_LogWarn("tie.cockpit3d", "the screen source names changed; the instruments stay blank");
 		return false;
 	}
@@ -593,6 +603,14 @@ void TieCockpitScreens_RecordText(TieCockpitScreens* screens, AeronDrawList2D* l
 	float rgb[3], box[4];
 	if (Wants(want, screens->src_targeting_computer))
 		TieTargetScreen_RecordText(screens->target_screen, list, snap);
+	for (int side = 0; side < TIE_TEXT_SCREEN_COUNT; ++side) {
+		const int source = screens->src_text_screens[side];
+		if (!Wants(want, source))
+			continue;
+		TieTextScreens_Record(screens->text_screens, (TieTextScreenSide)side, list, snap);
+		TieTextScreens_SourceRect((TieTextScreenSide)side, box);
+		SetPixelSource(frame, source, box);
+	}
 	/* The speed, as TIE shows it (panel_updatespeed, a percentage). OpenXWA paints all the top text in one colour,
 	 * palette 0x43 (hud.c:9338), which shows white on the screens; so does this. */
 	const TieHudInstrument* speed = &hud->instruments[TIE_HUDI_SPEED_DIGITS];

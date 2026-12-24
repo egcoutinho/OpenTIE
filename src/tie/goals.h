@@ -16,6 +16,7 @@
  * titles and each qualifying subcondition via goals_outputgoal.
  */
 
+#include "tie/festring.h"
 #include "tie/score.h" /* GoalTargetType enum (shared with SCORE) */
 
 #include <stdint.h>
@@ -80,6 +81,15 @@ extern void* goalgenusstrings;    /* const char *[16] genus-category      */
 extern void* goalallfgstring;     /* const char *     "all FG"            */
 
 int32_t goals_missiongoalsroom(void);
+
+#ifdef TIE_MODERN
+/* The x of a goal's line in the capture; the titles and the "or" between two goals are centred, far from it. */
+#define GOALS_LINE_X 6
+
+/* Records the text of the goals room, one line for each title and goal, without drawing it. Returns the number of
+ * lines. The string table and the flight fonts must be loaded. */
+int goals_capturegoals(FestringCaptureLine* lines, int capacity);
+#endif
 
 #ifdef __cplusplus
 }

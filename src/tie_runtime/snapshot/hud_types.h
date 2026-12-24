@@ -5,6 +5,8 @@
 
 #define TIE_MAX_HUD_INSTRUMENTS 95
 #define TIE_MAX_RADAR_BLIPS 48
+#define TIE_HUD_RADIO_MESSAGES 12 /* as many as the 3D cockpit's screen has rows */
+#define TIE_HUD_GOAL_LINES 96
 
 /* Semantic IDs for the fixed 95-entry cockpit geometry table. */
 typedef enum TieHudInstrumentId {
@@ -119,6 +121,21 @@ typedef struct TieHudInstrument {
 } TieHudInstrument;
 
 #define TIE_MAX_WEAPON_GROUPS 12
+
+/* A message of the log (the messages room), verbatim: body as in TieHudState.msg_bar. */
+typedef struct TieHudRadioMessage {
+	uint8_t hours, minutes, seconds; /* the mission clock when it arrived */
+	uint8_t msg_type;
+	uint16_t side;
+	char body[71];
+} TieHudRadioMessage;
+
+/* A line of the goals room, whole: a title or a goal. The colours, also in the 0xFE escapes, are palette indices. */
+typedef struct TieHudGoalLine {
+	uint8_t centered;
+	uint8_t color;
+	char text[160];
+} TieHudGoalLine;
 
 typedef struct TieHudState {
 	/* Player-craft summary. */
@@ -330,6 +347,19 @@ typedef struct TieHudState {
 		 * at line_right. 1 = normal speed; 2..N = accelerated. */
 		uint8_t accelerated_time;
 	} msg_bar;
+
+	/* The side screens of the Remastered 3D cockpit. */
+	struct {
+		uint8_t count;
+		TieHudRadioMessage messages[TIE_HUD_RADIO_MESSAGES]; /* the newest first */
+	} radio_log;
+	struct {
+		uint8_t outcome; /* mission.primary_complete: 0 unresolved, 1 complete, 2 failed */
+		uint8_t count;
+		uint16_t scroll_steps; /* lines scrolled down less lines scrolled up; it wraps around */
+		uint32_t mission;      /* changes with each mission */
+		TieHudGoalLine lines[TIE_HUD_GOAL_LINES];
+	} goals;
 } TieHudState;
 
 #endif

@@ -198,6 +198,10 @@ uint64_t TieFlightCockpit3d_ScreenSources(const TieSnapshot* snap) {
 	return s && s->ready ? s->mesh->screen_source_mask : 0;
 }
 
+/* How far up the side screens' text goes from where TFTC has it, in the screen's height. There the last rows fall below
+ * the window's edge while the top of the screen is empty. */
+#define COCKPIT3D_TEXT_BOX_RAISE 0.07f
+
 /* Gives each screen rectangle the index of its source, as OpenXWA does after loading a model
  * (XwaRenderModel_ResolveScreens). It must run before the mesh is made. */
 static void TieFlightCockpit3d_ResolveScreens(AeronGltfModel* render, const char* path) {
@@ -212,6 +216,10 @@ static void TieFlightCockpit3d_ResolveScreens(AeronGltfModel* render, const char
 			continue;
 		}
 		rect->source = (uint32_t)source;
+		if (strcmp(rect->source_name, "left_text_box") == 0 || strcmp(rect->source_name, "right_text_box") == 0) {
+			rect->dst[1] += COCKPIT3D_TEXT_BOX_RAISE;
+			rect->dst[3] += COCKPIT3D_TEXT_BOX_RAISE;
+		}
 	}
 }
 

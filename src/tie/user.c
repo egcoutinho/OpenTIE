@@ -33,6 +33,7 @@
 #include "tie_runtime/runtime/profile.h"
 #include "tie_runtime/runtime/replay_format.h"
 #include "tie_runtime/runtime/runtime.h"
+#include "tie_runtime/snapshot/snapshot_hud.h"
 #include "tie_runtime/storage/storage.h"
 #include "tie_runtime/timing/flight_timing_state.h"
 #include "tie_runtime/timing/user_timing.h"
@@ -2126,6 +2127,14 @@ void user_inputforplane(void) {
 				objects[pstate.object_idx].roll -= roll;
 				break;
 			}
+#ifdef TIE_MODERN
+			/* Up/down arrow: scroll the goals on the 3D cockpit's screen. */
+			case KEY_UP_ARROW:
+			case KEY_DOWN_ARROW:
+				if (!replayviewmode)
+					TieHudSnapshot_ScrollGoals((uint16_t)inputkey == KEY_UP_ARROW ? -1 : 1);
+				break;
+#endif
 		}
 #ifdef TIE_MODERN
 		/* PORT: info rooms never return here in the modern build, so the

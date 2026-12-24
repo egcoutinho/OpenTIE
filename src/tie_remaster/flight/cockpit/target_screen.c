@@ -1,12 +1,12 @@
 #include "tie_remaster/flight/cockpit/target_screen.h"
 
+#include "tie_remaster/flight/cockpit/screen_text.h"
 #include "tie_remaster/flight/cockpit/text.h"
 #include "tie_remaster/flight/target_display.h"
 #include "tie_remaster/scene2d/srgb_math.h"
 #include "tie_runtime/runtime/exports.h"
 #include "tie_runtime/snapshot/snapshot.h"
 
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,8 +18,7 @@
  * of 345 x 180 pixels, at 1.44 pixels to the image's one, whose corner is at (8, 1) in the image; the text's
  * positions below are its positions in that pane (hud.c:2716-2771). */
 
-#define IMAGE_SCALE 3.0f
-#define PANE_SCALE 1.44f
+#define IMAGE_SCALE TIE_SCREEN_TEXT_IMAGE_SCALE
 #define PANE_X 8.0f
 #define PANE_Y 1.0f
 #define PANE_W 345
@@ -65,179 +64,75 @@ enum { COLOR_NAME = 0x43, COLOR_VALUE = 0x46, COLOR_ORDER = 0x4E, COLOR_COMPONEN
 
 /* ---- Text ----------------------------------------------------------------------------------------------------- */
 
-#define FIRST_CHAR 32
-#define CHAR_COUNT 95 /* the printable ASCII characters */
-#define BASELINE 0.928f /* from the top of a line to its baseline, in em: DejaVu Sans's ascent */
-
-/* A text size: the glyphs, and each character's advance in whole pane pixels, as the game's fonts have them. */
-typedef struct TextSize {
-	int size; /* the em in pane pixels */
-	AeronFontAtlas atlas;
-	uint8_t advance[CHAR_COUNT];
-} TextSize;
-
 struct TieTargetScreen {
-	TextSize large, small; /* the name; everything else */
+	TieScreenFont large, small; /* the name; everything else */
 	bool ready;
 };
-
-/* What the text functions draw to. */
-typedef struct TextOutput {
-	AeronDrawList2D* list;
-	const TieSnapshot* snap;
-} TextOutput;
 
 TieTargetScreen* TieTargetScreen_Create(void) { return (TieTargetScreen*)calloc(1, sizeof(TieTargetScreen)); }
 
 void TieTargetScreen_Destroy(TieTargetScreen* screen) {
 	if (!screen)
 		return;
-	AeronFontAtlas_Release(&screen->large.atlas);
-	AeronFontAtlas_Release(&screen->small.atlas);
+	TieScreenFont_Release(&screen->large);
+	TieScreenFont_Release(&screen->small);
 	free(screen);
-}
-
-static bool LoadSize(TextSize* out, int size, const AeronFontFace* face, AeronCommandBuffer* cmd) {
-	uint32_t codepoints[CHAR_COUNT];
-	for (int i = 0; i < CHAR_COUNT; ++i) {
-		float advance = 0.0f;
-		codepoints[i] = (uint32_t)(FIRST_CHAR + i);
-		(void)AeronFontFace_Advance(face, codepoints[i], &advance);
-		out->advance[i] = (uint8_t)floorf(advance * (float)size + 1e-3f);
-	}
-	out->size = size;
-	AeronFontAtlas_Release(&out->atlas);
-	const AeronFontFaceAtlasDesc desc = {
-		.em_pixels = (float)size / PANE_SCALE * IMAGE_SCALE,
-		.first_char = FIRST_CHAR,
-		.char_count = CHAR_COUNT,
-		.codepoints = codepoints,
-		.debug_name = "targeting computer",
-	};
-	return AeronFontFace_BuildAtlas(face, cmd, &desc, &out->atlas) != 0;
 }
 
 bool TieTargetScreen_LoadFont(TieTargetScreen* screen, const AeronFontFace* face, AeronCommandBuffer* cmd) {
 	if (!screen)
 		return false;
-	screen->ready = LoadSize(&screen->large, 16, face, cmd) && LoadSize(&screen->small, 12, face, cmd);
+	screen->ready = TieScreenFont_Load(&screen->large, 16, face, cmd, "targeting computer") &&
+					TieScreenFont_Load(&screen->small, 12, face, cmd, "targeting computer");
 	return screen->ready;
 }
 
-/* A control character counts as a space, and one that the font's range doesn't have shows as a question mark. */
-static int CharIndex(char c) {
-	const unsigned char u = (unsigned char)c;
-	if (u < FIRST_CHAR)
-		return 0;
-	return u < FIRST_CHAR + CHAR_COUNT ? u - FIRST_CHAR : '?' - FIRST_CHAR;
-}
-
-/* The width of a text in pane pixels. 0xFE and the byte after it are a colour, not characters. */
-static int TextWidth(const TextSize* font, const char* text) {
-	int width = 0;
-	for (const char* c = text; *c; ++c) {
-		if ((unsigned char)*c == 0xFEu) {
-			if (!*++c)
-				break;
-			continue;
-		}
-		width += font->advance[CharIndex(*c)];
-	}
-	return width;
-}
-
-/* Draws a text whose first character starts at (x, y) in the pane, y being the top of the line. `color` is a palette
- * index, and so are the colours of the text's 0xFE escapes. Returns the x after the last character. */
-static int DrawText(const TextOutput* out, const TextSize* font, int x, int y, const char* text, uint8_t color) {
-	const AeronFontAtlas* atlas = &font->atlas;
-	const float to_atlas = IMAGE_SCALE / PANE_SCALE;
-	const float baseline = (float)TIE_TARGET_SCREEN_Y + PANE_Y * IMAGE_SCALE +
-						   ((float)y + BASELINE * (float)font->size) * to_atlas;
-	float r, g, b;
-	TieScene2dSrgb_PalToLinearRgb(out->snap->palette[color], &r, &g, &b);
-	for (const char* c = text; *c; ++c) {
-		if ((unsigned char)*c == 0xFEu) {
-			if (!*++c)
-				break;
-			TieScene2dSrgb_PalToLinearRgb(out->snap->palette[(unsigned char)*c], &r, &g, &b);
-			continue;
-		}
-		const int index = CharIndex(*c);
-		const AeronFontGlyph* glyph = &atlas->glyphs[index];
-		const int advance = font->advance[index];
-		if (glyph->atlas_w > 0 && glyph->atlas_h > 0) {
-			/* The glyph sits in the middle of its whole advance. */
-			const float pen = (float)TIE_TARGET_SCREEN_X + PANE_X * IMAGE_SCALE + (float)x * to_atlas +
-							  ((float)advance * to_atlas - (float)glyph->advance) * 0.5f;
-			AeronDrawList2DSprite sprite = { 0 };
-			sprite.texture = atlas->texture;
-			sprite.src_u0 = (float)glyph->atlas_x / (float)atlas->atlas_w;
-			sprite.src_v0 = (float)glyph->atlas_y / (float)atlas->atlas_h;
-			sprite.src_u1 = (float)(glyph->atlas_x + glyph->atlas_w) / (float)atlas->atlas_w;
-			sprite.src_v1 = (float)(glyph->atlas_y + glyph->atlas_h) / (float)atlas->atlas_h;
-			sprite.dst_x = pen + (float)glyph->offset_x;
-			sprite.dst_y = baseline + (float)glyph->offset_y;
-			sprite.dst_w = (float)glyph->atlas_w;
-			sprite.dst_h = (float)glyph->atlas_h;
-			sprite.tint[0] = r;
-			sprite.tint[1] = g;
-			sprite.tint[2] = b;
-			sprite.tint[3] = 1.0f;
-			sprite.blend = AERON_BLIT2D_BLEND_PMA;
-			sprite.filter = AERON_BLIT2D_FILTER_LINEAR;
-			sprite.scissor = (AeronRectI) { TIE_TARGET_SCREEN_X, TIE_TARGET_SCREEN_Y, TIE_TARGET_SCREEN_W,
-											TIE_TARGET_SCREEN_H };
-			AeronDrawList_AddSprite(out->list, &sprite);
-		}
-		x += advance;
-	}
-	return x;
-}
-
 /* A percentage, three characters wide. The game hasn't painted the value yet when it is negative. */
-static void DrawPercent(const TextOutput* out, const TextSize* font, int x, int y, int instrument, uint8_t color) {
+static void DrawPercent(const TieScreenTextOutput* out, const TieScreenFont* font, int x, int y, int instrument,
+						uint8_t color) {
 	const int value = out->snap->hud.instruments[instrument].value;
 	char text[8];
 	if (value < 0)
 		return;
 	snprintf(text, sizeof text, "%3d", value > 999 ? 999 : value);
-	DrawText(out, font, x, y, text, color);
+	TieScreenText_Draw(out, font, x, y, text, color);
 }
 
 /* The order line, centred the way hud.c does it: each part gives up its own half, and the number counts as "0:00"
  * whatever it is. */
-static void DrawOrder(const TextOutput* out, const TextSize* font, uint8_t color) {
+static void DrawOrder(const TieScreenTextOutput* out, const TieScreenFont* font, uint8_t color) {
 	const TieHudState* hud = &out->snap->hud;
 	if (!hud->target_order_line[0])
 		return;
-	int x = PANE_W / 2 - TextWidth(font, hud->target_order_line) / 2;
+	int x = PANE_W / 2 - TieScreenText_Width(font, hud->target_order_line) / 2;
 	if (hud->target_order_suffix[0])
-		x -= TextWidth(font, " - 0:00") / 2;
-	x = DrawText(out, font, x, ORDER_Y, hud->target_order_line, color);
+		x -= TieScreenText_Width(font, " - 0:00") / 2;
+	x = TieScreenText_Draw(out, font, x, ORDER_Y, hud->target_order_line, color);
 	if (hud->target_order_suffix[0]) {
-		x = DrawText(out, font, x, ORDER_Y, " -", color);
-		DrawText(out, font, x, ORDER_Y, hud->target_order_suffix, color);
+		x = TieScreenText_Draw(out, font, x, ORDER_Y, " -", color);
+		TieScreenText_Draw(out, font, x, ORDER_Y, hud->target_order_suffix, color);
 	}
 }
 
 /* The component at the right end of the bottom line; the percent has room for "100% " (hud.c:13310-13330). */
-static void DrawComponent(const TextOutput* out, const TextSize* font, uint8_t color) {
+static void DrawComponent(const TieScreenTextOutput* out, const TieScreenFont* font, uint8_t color) {
 	const TieHudState* hud = &out->snap->hud;
 	if (!hud->target_component_line[0])
 		return;
-	int x = RIGHT_X - TextWidth(font, hud->target_component_line);
+	int x = RIGHT_X - TieScreenText_Width(font, hud->target_component_line);
 	if (hud->target_component_percent == 0xFFu) {
-		DrawText(out, font, x, CARGO_Y, hud->target_component_line, color);
+		TieScreenText_Draw(out, font, x, CARGO_Y, hud->target_component_line, color);
 		return;
 	}
 	char percent[8];
 	snprintf(percent, sizeof percent, " %3u%%", (unsigned)hud->target_component_percent);
-	x = DrawText(out, font, x - TextWidth(font, "100% "), CARGO_Y, hud->target_component_line, color);
-	DrawText(out, font, x, CARGO_Y, percent, color);
+	x -= TieScreenText_Width(font, "100% ");
+	x = TieScreenText_Draw(out, font, x, CARGO_Y, hud->target_component_line, color);
+	TieScreenText_Draw(out, font, x, CARGO_Y, percent, color);
 }
 
 /* A training course shows its counters in place of the target (gate_trainingupdatecrt; the colours are its own). */
-static void DrawTraining(const TextOutput* out, const TextSize* font) {
+static void DrawTraining(const TieScreenTextOutput* out, const TieScreenFont* font) {
 	const TieHudState* hud = &out->snap->hud;
 	const struct {
 		uint8_t label_color, value_color;
@@ -256,9 +151,9 @@ static void DrawTraining(const TextOutput* out, const TextSize* font) {
 		char value[16];
 		snprintf(value, sizeof value, i == 0 ? "%0*u" : "%*u", rows[i].digits, rows[i].value);
 		if (label)
-			DrawText(out, font, TRAINING_X, y, label, TieCockpitText_RemapColor(rows[i].label_color));
-		DrawText(out, font, PANE_W - TRAINING_X - TextWidth(font, value), y, value,
-				 TieCockpitText_RemapColor(rows[i].value_color));
+			TieScreenText_Draw(out, font, TRAINING_X, y, label, TieCockpitText_RemapColor(rows[i].label_color));
+		TieScreenText_Draw(out, font, PANE_W - TRAINING_X - TieScreenText_Width(font, value), y, value,
+						   TieCockpitText_RemapColor(rows[i].value_color));
 	}
 }
 
@@ -266,8 +161,14 @@ void TieTargetScreen_RecordText(const TieTargetScreen* screen, AeronDrawList2D* 
 	if (!screen || !screen->ready || !list || !snap)
 		return;
 	const TieHudState* hud = &snap->hud;
-	const TextOutput out = { list, snap };
-	const TextSize *large = &screen->large, *small = &screen->small;
+	const TieScreenTextOutput out = {
+		.list = list,
+		.snap = snap,
+		.x = (float)TIE_TARGET_SCREEN_X + PANE_X * IMAGE_SCALE,
+		.y = (float)TIE_TARGET_SCREEN_Y + PANE_Y * IMAGE_SCALE,
+		.area = { TIE_TARGET_SCREEN_X, TIE_TARGET_SCREEN_Y, TIE_TARGET_SCREEN_W, TIE_TARGET_SCREEN_H },
+	};
+	const TieScreenFont *large = &screen->large, *small = &screen->small;
 	if (hud->training.active) {
 		DrawTraining(&out, small);
 		return;
@@ -275,31 +176,31 @@ void TieTargetScreen_RecordText(const TieTargetScreen* screen, AeronDrawList2D* 
 	if (!TieFlightTargetDisplay_Visible(snap))
 		return;
 	const uint8_t value_color = TieCockpitText_RemapColor(COLOR_VALUE);
-	DrawText(&out, large, (PANE_W - TextWidth(large, hud->target_name)) / 2, NAME_Y, hud->target_name,
-			 TieCockpitText_RemapColor(COLOR_NAME));
+	TieScreenText_Draw(&out, large, (PANE_W - TieScreenText_Width(large, hud->target_name)) / 2, NAME_Y,
+					   hud->target_name, TieCockpitText_RemapColor(COLOR_NAME));
 	DrawOrder(&out, small, TieCockpitText_RemapColor(COLOR_ORDER));
 
-	DrawText(&out, small, SHIELD_X, UPPER_Y, LABEL_SHIELDS, value_color);
+	TieScreenText_Draw(&out, small, SHIELD_X, UPPER_Y, LABEL_SHIELDS, value_color);
 	DrawPercent(&out, small, SHIELD_VALUE_X, UPPER_Y + VALUE_DY, TIE_HUDI_TARGET_SHIELD_PCT, value_color);
-	DrawText(&out, small, HULL_X, LOWER_Y, LABEL_HULL, value_color);
+	TieScreenText_Draw(&out, small, HULL_X, LOWER_Y, LABEL_HULL, value_color);
 	DrawPercent(&out, small, HULL_VALUE_X, LOWER_Y + VALUE_DY, TIE_HUDI_TARGET_HULL_PCT, value_color);
-	DrawText(&out, small, SYSTEMS_X, UPPER_Y, LABEL_SYSTEMS, value_color);
+	TieScreenText_Draw(&out, small, SYSTEMS_X, UPPER_Y, LABEL_SYSTEMS, value_color);
 	DrawPercent(&out, small, SYSTEMS_VALUE_X, UPPER_Y + VALUE_DY, TIE_HUDI_TARGET_SUBSYSTEM_PCT, value_color);
 
-	DrawText(&out, small, DISTANCE_X, LOWER_Y, LABEL_DISTANCE, value_color);
+	TieScreenText_Draw(&out, small, DISTANCE_X, LOWER_Y, LABEL_DISTANCE, value_color);
 	const int whole = hud->instruments[TIE_HUDI_TARGET_DIST_KM_INT].value;
 	const int fraction = hud->instruments[TIE_HUDI_TARGET_DIST_KM_FRAC].value;
 	if (whole >= 0 && whole <= 99 && fraction >= 0 && fraction <= 99) {
 		char text[8];
 		const int y = LOWER_Y + VALUE_DY;
 		snprintf(text, sizeof text, "%2d", whole);
-		DrawText(&out, small, DISTANCE_VALUE_X, y, text, value_color);
-		DrawText(&out, small, DISTANCE_VALUE_X + DISTANCE_POINT_DX, y, ".", value_color);
+		TieScreenText_Draw(&out, small, DISTANCE_VALUE_X, y, text, value_color);
+		TieScreenText_Draw(&out, small, DISTANCE_VALUE_X + DISTANCE_POINT_DX, y, ".", value_color);
 		snprintf(text, sizeof text, "%02d", fraction);
-		DrawText(&out, small, DISTANCE_VALUE_X + DISTANCE_FRACTION_DX, y, text, value_color);
+		TieScreenText_Draw(&out, small, DISTANCE_VALUE_X + DISTANCE_FRACTION_DX, y, text, value_color);
 	}
 
-	DrawText(&out, small, CARGO_X, CARGO_Y, hud->target_cargo, value_color);
+	TieScreenText_Draw(&out, small, CARGO_X, CARGO_Y, hud->target_cargo, value_color);
 	DrawComponent(&out, small, TieCockpitText_RemapColor(COLOR_COMPONENT));
 }
 

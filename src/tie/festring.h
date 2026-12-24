@@ -32,6 +32,22 @@ void festring_clearscreen(void);
 void festring_hidescreen(void);
 void festring_showscreen(void);
 
+#ifdef TIE_MODERN
+/* A run of captured text: where it started, and its characters, with a 0xFE + colour escape where the text's colour
+ * changes. The colours are remapped palette indices. */
+typedef struct FestringCaptureLine {
+	int16_t x, y;
+	uint8_t color;
+	char text[160];
+} FestringCaptureLine;
+
+/* Until festring_captureend, the characters sent through outchar are recorded into `lines` instead of drawn.
+ * festring_captureend puts festring's state (cursor, colours, margins, wrap, font) back as it was, and returns the
+ * number of lines recorded. */
+void festring_capturebegin(FestringCaptureLine* lines, int capacity);
+int festring_captureend(void);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

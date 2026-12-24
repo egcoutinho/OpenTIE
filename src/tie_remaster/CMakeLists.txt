@@ -4,8 +4,10 @@ add_library(tie_remaster STATIC
     flight/cockpit/renderer.c
     flight/cockpit/messages.c
     flight/cockpit/reticle.c
+    flight/cockpit/screen_text.c
     flight/cockpit/screens.c
     flight/cockpit/target_screen.c
+    flight/cockpit/text_screens.c
     flight/cockpit/layout.c
     flight/cockpit/text.c
     flight/backdrops.c
