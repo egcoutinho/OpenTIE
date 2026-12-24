@@ -15,6 +15,7 @@
 #include "aeron/vfs.h"
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/flight/render_math.h"
+#include "tie_remaster/flight/target_display.h"
 #include "tie_runtime/snapshot/snapshot.h"
 
 #include <math.h>
@@ -541,6 +542,64 @@ void TieFlightCockpit3d_UpdateExposure(AeronScene3D* scene, const TieSnapshot* s
 
 float TieFlightCockpit3d_LightGain(void) { return g_cockpit3d.light_gain > 0.0f ? g_cockpit3d.light_gain : 1.0f; }
 
+/* The states of the cockpit's animated materials that the targeting computer sets (material_anim_layout.hlsli). */
+enum { STATE_BROKEN_CMD = 13, STATE_LASER_LOCK = 26, STATE_TARGET = 30 };
+
+/* The frame of the laser lever of a gun that is cooling down, and of one that is ready (panel.c:1496-1525). */
+enum { LEVER_COOLDOWN = 2, LEVER_READY = 3 };
+
+/* Whether the lasers have the target in range. The engine drops its lock while the guns cool down after a shot
+ * (panel_updatelasers); OpenXWA doesn't, so the lock is kept through the cooldown as long as the target is the same. */
+static bool TieFlightCockpit3d_LaserLock(const TieHudState* hud) {
+	static uint16_t locked_target = 0xFFFF;
+	bool lock = hud->weapon_mode == 0 && hud->lock_present;
+	if (!lock && hud->weapon_mode == 0 && locked_target == hud->target_obj_slot) {
+		bool cooldown = false, ready = false;
+		for (int i = TIE_HUDI_WEAPON_FIRE_FIRST;
+			 i <= TIE_HUDI_WEAPON_FIRE_LAST && i < TIE_HUDI_WEAPON_FIRE_FIRST + hud->weapon_group_cnt; ++i) {
+			cooldown = cooldown || hud->instruments[i].value == LEVER_COOLDOWN;
+			ready = ready || hud->instruments[i].value == LEVER_READY;
+		}
+		lock = cooldown && !ready;
+	}
+	locked_target = lock ? hud->target_obj_slot : 0xFFFF;
+	return lock;
+}
+
+/* The state of the cockpit's animated materials: the targeting computer's cover opens with a target, shows the lock,
+ * and shows static when it is broken (OpenXWA's fl_update_material_states, flight.c). */
+static const AeronSceneMaterialAnim* TieFlightCockpit3d_MaterialAnim(const TieSnapshot* snap,
+																	 double animation_seconds) {
+	static AeronSceneMaterialAnim anim;
+	static double last_seconds;
+	static bool was_selected;
+	if (animation_seconds < last_seconds) { /* a new mission: the clock starts over */
+		memset(&anim, 0, sizeof anim);
+		was_selected = false;
+	}
+	last_seconds = animation_seconds;
+	const TieHudState* hud = &snap->hud;
+	const bool visible = TieFlightTargetDisplay_Visible(snap);
+	const bool lock = visible && TieFlightCockpit3d_LaserLock(hud);
+	uint32_t states = 0;
+	if ((hud->installed_subsystems & 1u) && !(hud->working_subsystems & 1u))
+		states |= 1u << STATE_BROKEN_CMD;
+	else if (visible || hud->training.active)
+		states |= 1u << STATE_TARGET;
+	if (lock)
+		states |= 1u << STATE_LASER_LOCK;
+	for (int i = 0; i < 32; ++i)
+		if ((states & ~anim.state_mask) >> i & 1u)
+			anim.onset[i] = (float)animation_seconds;
+	/* The target's animation also starts again when a lock ends. */
+	const bool selected = (states >> STATE_TARGET & 1u) && !lock;
+	if (selected && !was_selected)
+		anim.onset[STATE_TARGET] = (float)animation_seconds;
+	was_selected = selected;
+	anim.state_mask = states;
+	return &anim;
+}
+
 void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, double animation_seconds) {
 	if (!scene)
 		return;
@@ -577,6 +636,7 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, dou
 	 * shadow the world outside. */
 	in.zero_velocity = 1;
 	in.shadow_flags = AERON_SCENE_INSTANCE_NO_CAST_SHADOW;
+	in.anim = TieFlightCockpit3d_MaterialAnim(snap, animation_seconds);
 
 	const float origin[3] = { 0.0f, 0.0f, 0.0f };
 	TieRenderMath_Mat4FromQuaternionTranslation(in.transform, fl->ori, origin, AERON_OPT_UNITS_PER_METER);

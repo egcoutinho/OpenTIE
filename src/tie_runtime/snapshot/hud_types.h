@@ -238,6 +238,16 @@ typedef struct TieHudState {
 	int32_t target_subsystem_offset[3];
 	uint8_t target_subsystem_box_engine_ok;
 
+	/* The targeting computer's two TFTC lines that the classic one doesn't have (snapshot_hud.c), for the
+	 * Remastered 3D cockpit. 0xFE escapes carry palette indices, as in target_name. Empty = no text.
+	 *   order:     what the target is doing and to whom, and the distance or time left ("1.23", "0:45").
+	 *   component: the selected component, or what a warhead is homing on, and the component's health in
+	 *              percent, 0xFF when it has none. */
+	char target_order_line[88];
+	char target_order_suffix[8];
+	char target_component_line[40];
+	uint8_t target_component_percent;
+
 	/* Resolved string painted into instrument[63]. Empty = no text. */
 	char target_cargo[24];
 	/* Cargo painted by panel_updatethreatname at instrument 70. */

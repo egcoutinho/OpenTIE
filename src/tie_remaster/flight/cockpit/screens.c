@@ -7,6 +7,7 @@
 #include "aeron/scene/font_face.h"
 #include "tie_remaster/flight/cockpit/common.h"
 #include "tie_remaster/flight/cockpit/screen_sources.h"
+#include "tie_remaster/flight/cockpit/target_screen.h"
 #include "tie_remaster/flight/cockpit3d.h"
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/scene2d/srgb_math.h"
@@ -46,8 +47,8 @@ static const Cell kCells[CELL_COUNT] = {
 	[CELL_LASERS] = { 320.0f, 62.0f, 256.0f, 128.0f, -138.0f, 736.0f, { 0, 640, 512, 128 } },
 };
 
-/* The text cells in the text target, next to nothing of the graphics (the radar slots take x < 512 of the top half
- * of the atlas, the graphics cells the bottom half). */
+/* The text cells in the text target, next to nothing of the graphics (the radar slots take x < 512 of the atlas's
+ * top 256 pixels, the graphics cells are below them). */
 #define TEXT_CELL_X 512
 #define TEXT_CELL_W 384
 #define TEXT_CELL_H 96
@@ -97,11 +98,16 @@ struct TieCockpitScreens {
 	AeronFontAtlas font;
 	/* The source rows that the instruments fill. */
 	int src_laser_recharge, src_shield_recharge, src_engine_power, src_beam_recharge, src_shields, src_beam_level,
-		src_throttle_bar, src_dual_lasers_left, src_dual_lasers_right, src_autosize_speed, src_autosize_time;
+		src_throttle_bar, src_dual_lasers_left, src_dual_lasers_right, src_autosize_speed, src_autosize_time,
+		src_targeting_computer;
+	TieTargetScreen* target_screen;
 };
 
 TieCockpitScreens* TieCockpitScreens_Create(void) {
-	return (TieCockpitScreens*)calloc(1, sizeof(TieCockpitScreens));
+	TieCockpitScreens* screens = (TieCockpitScreens*)calloc(1, sizeof(TieCockpitScreens));
+	if (screens)
+		screens->target_screen = TieTargetScreen_Create();
+	return screens;
 }
 
 void TieCockpitScreens_Destroy(TieCockpitScreens* screens) {
@@ -110,6 +116,7 @@ void TieCockpitScreens_Destroy(TieCockpitScreens* screens) {
 	if (screens->texture)
 		Aeron_DestroyTexture(screens->texture);
 	AeronFontAtlas_Release(&screens->font);
+	TieTargetScreen_Destroy(screens->target_screen);
 	free(screens);
 }
 
@@ -185,7 +192,7 @@ static const Picture* FindPicture(const TieCockpitScreens* screens, int group, i
 	return NULL;
 }
 
-/* The digits and the colon are all that the text screens draw. */
+/* The digits and the colon are all that the speed and the clock draw; the targeting computer has its own sizes. */
 static bool LoadFont(TieCockpitScreens* screens, AeronCommandBuffer* cmd) {
 	AeronFontFace* face =
 		AeronFontFace_LoadVfs(Aeron_GetVfs(), AERON_VFS_ROOT_RESOURCE, FONT_FILE, FONT_MAX_BYTES);
@@ -202,6 +209,8 @@ static bool LoadFont(TieCockpitScreens* screens, AeronCommandBuffer* cmd) {
 		.debug_name = "cockpit screens",
 	};
 	const bool ok = AeronFontFace_BuildAtlas(face, cmd, &desc, &screens->font) != 0;
+	if (ok && !TieTargetScreen_LoadFont(screens->target_screen, face, cmd))
+		Aeron_LogWarn("tie.cockpit3d", "cannot make the targeting computer's text; it stays blank");
 	AeronFontFace_Release(face);
 	return ok;
 }
@@ -233,10 +242,11 @@ bool TieCockpitScreens_Prepare(TieCockpitScreens* screens, AeronCommandBuffer* c
 	screens->src_dual_lasers_right = TieCockpitScreen_Find("dual_lasers_right");
 	screens->src_autosize_speed = TieCockpitScreen_Find("autosize_speed");
 	screens->src_autosize_time = TieCockpitScreen_Find("autosize_time");
+	screens->src_targeting_computer = TieCockpitScreen_Find("targeting_computer");
 	if (screens->src_laser_recharge < 0 || screens->src_shield_recharge < 0 || screens->src_engine_power < 0 ||
 		screens->src_beam_recharge < 0 || screens->src_shields < 0 || screens->src_beam_level < 0 ||
 		screens->src_throttle_bar < 0 || screens->src_dual_lasers_left < 0 || screens->src_dual_lasers_right < 0 ||
-		screens->src_autosize_speed < 0 || screens->src_autosize_time < 0) {
+		screens->src_autosize_speed < 0 || screens->src_autosize_time < 0 || screens->src_targeting_computer < 0) {
 		Aeron_LogWarn("tie.cockpit3d", "the screen source names changed; the instruments stay blank");
 		return false;
 	}
@@ -440,6 +450,17 @@ static void DrawLasers(const TieCockpitScreens* screens, AeronDrawList2D* list, 
 	}
 }
 
+/* Sets a source to a rectangle of the atlas in pixels: x0, y0, x1, y1. */
+static void SetPixelSource(AeronSceneScreenFrame* frame, int source, const float rect[4]) {
+	if (source < 0 || source >= AERON_GLTF_SCREEN_MAX_SOURCES)
+		return;
+	frame->valid[source >> 5] |= 1u << (source & 31);
+	frame->source[source][0] = rect[0] / (float)TIE_COCKPIT_SCREENS_ATLAS_W;
+	frame->source[source][1] = rect[1] / (float)TIE_COCKPIT_SCREENS_ATLAS_H;
+	frame->source[source][2] = rect[2] / (float)TIE_COCKPIT_SCREENS_ATLAS_W;
+	frame->source[source][3] = rect[3] / (float)TIE_COCKPIT_SCREENS_ATLAS_H;
+}
+
 static void SetSource(AeronSceneScreenFrame* frame, int source, const SourceRect* rect) {
 	if (source < 0 || source >= AERON_GLTF_SCREEN_MAX_SOURCES)
 		return;
@@ -488,6 +509,12 @@ void TieCockpitScreens_RecordGraphics(TieCockpitScreens* screens, AeronDrawList2
 		SetSource(frame, screens->src_dual_lasers_left, &kDualLasersLeft);
 	if (Wants(want, screens->src_dual_lasers_right))
 		SetSource(frame, screens->src_dual_lasers_right, &kDualLasersRight);
+	if (Wants(want, screens->src_targeting_computer)) {
+		float rect[4];
+		TieTargetScreen_RecordGraphics(screens->target_screen, list, snap);
+		TieTargetScreen_SourceRect(rect);
+		SetPixelSource(frame, screens->src_targeting_computer, rect);
+	}
 	/* The bar is drawn by the scene from bar_level; it needs a rectangle in the shield image, the one that
 	 * OpenXWA gives it (THROTTLE_BAR_SRC). CraftData.throttleSpeed is 0..65535 (dynamic_cockpit.c:612). */
 	if (Wants(want, screens->src_throttle_bar)) {
@@ -558,22 +585,14 @@ static bool DrawText(const TieCockpitScreens* screens, AeronDrawList2D* list, in
 	return any;
 }
 
-static void SetTextSource(AeronSceneScreenFrame* frame, int source, const float box[4]) {
-	if (source < 0 || source >= AERON_GLTF_SCREEN_MAX_SOURCES)
-		return;
-	frame->valid[source >> 5] |= 1u << (source & 31);
-	frame->source[source][0] = box[0] / (float)TIE_COCKPIT_SCREENS_ATLAS_W;
-	frame->source[source][1] = box[1] / (float)TIE_COCKPIT_SCREENS_ATLAS_H;
-	frame->source[source][2] = box[2] / (float)TIE_COCKPIT_SCREENS_ATLAS_W;
-	frame->source[source][3] = box[3] / (float)TIE_COCKPIT_SCREENS_ATLAS_H;
-}
-
 void TieCockpitScreens_RecordText(TieCockpitScreens* screens, AeronDrawList2D* list, const TieSnapshot* snap,
 								  uint64_t want, AeronSceneScreenFrame* frame) {
 	if (!screens || !screens->ready || !list || !snap || !frame)
 		return;
 	const TieHudState* hud = &snap->hud;
 	float rgb[3], box[4];
+	if (Wants(want, screens->src_targeting_computer))
+		TieTargetScreen_RecordText(screens->target_screen, list, snap);
 	/* The speed, as TIE shows it (panel_updatespeed, a percentage). OpenXWA paints all the top text in one colour,
 	 * palette 0x43 (hud.c:9338), which shows white on the screens; so does this. */
 	const TieHudInstrument* speed = &hud->instruments[TIE_HUDI_SPEED_DIGITS];
@@ -582,7 +601,7 @@ void TieCockpitScreens_RecordText(TieCockpitScreens* screens, AeronDrawList2D* l
 		snprintf(text, sizeof text, "%u", (unsigned)(uint16_t)speed->value);
 		rgb[0] = rgb[1] = rgb[2] = 1.0f;
 		if (DrawText(screens, list, 0, text, rgb, box))
-			SetTextSource(frame, screens->src_autosize_speed, box);
+			SetPixelSource(frame, screens->src_autosize_speed, box);
 	}
 	/* The mission clock (panel_updateclock), "MM:SS". */
 	const TieHudInstrument* clock = &hud->instruments[TIE_HUDI_CLOCK_DIGITS];
@@ -590,6 +609,6 @@ void TieCockpitScreens_RecordText(TieCockpitScreens* screens, AeronDrawList2D* l
 		hud->mission_clock_text[0]) {
 		rgb[0] = rgb[1] = rgb[2] = 1.0f;
 		if (DrawText(screens, list, 1, hud->mission_clock_text, rgb, box))
-			SetTextSource(frame, screens->src_autosize_time, box);
+			SetPixelSource(frame, screens->src_autosize_time, box);
 	}
 }

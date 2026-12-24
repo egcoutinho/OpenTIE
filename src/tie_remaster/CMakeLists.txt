@@ -4,6 +4,7 @@ add_library(tie_remaster STATIC
     flight/cockpit/renderer.c
     flight/cockpit/reticle.c
     flight/cockpit/screens.c
+    flight/cockpit/target_screen.c
     flight/cockpit/layout.c
     flight/cockpit/text.c
     flight/backdrops.c
@@ -28,6 +29,7 @@ add_library(tie_remaster STATIC
     flight/point_lights.c
     flight/sprite_cache.c
     flight/stars.c
+    flight/target_display.c
     flight/world_ambient.c
     integration/snapshot_adapter.c
 )

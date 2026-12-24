@@ -30,6 +30,7 @@
 #include "tie_remaster/flight/renderer_internal.h"
 #include "tie_remaster/flight/sprite_cache.h"
 #include "tie_remaster/flight/stars.h"
+#include "tie_remaster/flight/target_display.h"
 #include "tie_remaster/gpu_debug.h"
 #include "tie_runtime/audio/config.h"
 #include "tie_runtime/diagnostics/diagnostics.h"
@@ -441,6 +442,7 @@ void TieFlightRenderer_Shutdown(TieFlightRenderer* g) {
 	if (g->swapchain_present_chain)
 		AeronScenePresentChain_Destroy(g->swapchain_present_chain);
 	TieFlightPbr_Shutdown();
+	TieFlightTargetDisplay_Release();
 	if (g->mesh_vs)
 		Aeron_DestroyShader(g->mesh_vs);
 	if (g->mesh_classic_lut_ps)

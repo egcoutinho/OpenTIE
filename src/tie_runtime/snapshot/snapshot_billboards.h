@@ -54,6 +54,10 @@ void TieBillboardCapture_Lightning(uint16_t craft_slot, uint16_t op, uint16_t pi
 void TieBillboardCapture_ExplosionSource(uint16_t slot, uint16_t idnumber, uint32_t extent);
 uint32_t TieBillboardCapture_ExplosionSourceFor(uint16_t slot, uint16_t idnumber);
 
+/* Whether the last rendered tick had an explosion of species `ship_idx` in the slot, drawn or not. An explosion that
+ * the engine makes after rendering has no valid previous position until the next tick moves it. */
+bool TieBillboardCapture_HadExplosion(uint16_t slot, uint8_t ship_idx);
+
 /* Drain accessors used by tie_snap_emit_billboards. */
 const TieBillboardCaptureFlight* TieBillboardCapture_FlightSlot(uint16_t obj_slot);
 const TieBillboardCaptureLightning* TieBillboardCapture_LightningSlot(uint16_t craft_slot);

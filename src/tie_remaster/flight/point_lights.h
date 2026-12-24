@@ -52,6 +52,11 @@ void TieFlightPointLights_GetDefaultParams(TieFlightPointLightParams* out);
 
 void TieFlightPointLights_Derive(TieFlightPointLightFrame* frame, const struct TieSnapshot* snapshot,
 								 const int32_t origin_world[3]);
+/* The same for the targeting computer: every explosion, but only the shots of the craft in the slots `target_slot`
+ * and `player_slot`, which are the shots that it draws. */
+void TieFlightPointLights_DeriveTarget(TieFlightPointLightFrame* frame, const struct TieSnapshot* snapshot,
+									   const int32_t origin_world[3], uint16_t target_slot,
+									   uint16_t player_slot);
 /* Primary-view derivation also inserts main-scene-only light sources before
  * transient scene effects so they retain priority under candidate overflow. */
 void TieFlightPointLights_DerivePrimaryView(TieFlightPointLightFrame* frame,

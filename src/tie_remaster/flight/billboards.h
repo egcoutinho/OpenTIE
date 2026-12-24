@@ -43,6 +43,20 @@ bool TieFlightBillboards_Submit(TieFlightBillboards*, AeronScene3D* scene, Aeron
 								const struct TieFlightMotionBlurPrevious* mb,
 								TieFlightLegacyRenderConvention convention, uint64_t clock_us);
 
+/* Queues the Remastered explosions that are playing, and their puffs of fire, in the scene of the targeting
+ * computer, which has its own camera: `origin_world` is the point of the world at the scene's origin, `cam_pos` the
+ * camera in the scene and `cam_rows` its axes (right, down, forward). It changes no explosion's state, so call it
+ * after TieFlightBillboards_Submit of the same frame. */
+void TieFlightBillboards_SubmitTarget(const TieFlightBillboards*, AeronScene3D* scene, const int32_t origin_world[3],
+									  const float cam_pos[3], const float cam_rows[9]);
+
+/* Adds the light of the Remastered big explosions that are playing, as OpenXWA's (effects.yaml): it swells and fades
+ * with the clip. `origin_world` is the point of the world at the scene's origin. `cockpit_eye` is the eye in the scene
+ * while a 3D cockpit is drawn, or NULL: an explosion next to it gives almost no light, which would wash out the
+ * cockpit. Call it after TieFlightBillboards_Submit of the same frame. */
+void TieFlightBillboards_AddLights(const TieFlightBillboards*, AeronScene3D* scene, const int32_t origin_world[3],
+								   const float cockpit_eye[3]);
+
 /* Forgets the Remastered explosions that are playing. Called when a mission or Remastered mode changes. */
 void TieFlightBillboards_ResetExplosions(TieFlightBillboards*);
 

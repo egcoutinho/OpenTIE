@@ -22,6 +22,9 @@ static struct {
 	uint32_t extent;
 } s_explosion_source[NUM_OBJECTS];
 
+/* The species of the explosion that each slot had when the tick was rendered; 0 = none. */
+static uint8_t s_rendered_explosion[NUM_OBJECTS];
+
 void TieBillboardCapture_ExplosionSource(uint16_t slot, uint16_t idnumber, uint32_t extent) {
 	if (slot >= NUM_OBJECTS)
 		return;
@@ -38,6 +41,12 @@ uint32_t TieBillboardCapture_ExplosionSourceFor(uint16_t slot, uint16_t idnumber
 void TieBillboardCapture_BeginTick(void) {
 	memset(s_flight_capture, 0, sizeof s_flight_capture);
 	memset(s_lightning_capture, 0, sizeof s_lightning_capture);
+	for (uint16_t i = 0; i < NUM_OBJECTS; ++i)
+		s_rendered_explosion[i] = objects[i].genus == GENUS_EXPLOSION ? objects[i].ship_idx : 0;
+}
+
+bool TieBillboardCapture_HadExplosion(uint16_t slot, uint8_t ship_idx) {
+	return slot < NUM_OBJECTS && ship_idx != 0 && s_rendered_explosion[slot] == ship_idx;
 }
 
 void TieBillboardCapture_Flight(uint16_t obj_slot, uint16_t op, int32_t eye_depth, uint16_t scale_q8,

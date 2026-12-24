@@ -252,6 +252,8 @@ typedef struct TieFlightObjectState {
 	 *   Other genera: whatever the engine stashed there (animation
 	 *     phase counter, mostly). */
 	uint8_t anim_frame;
+	/* A projectile's shooter: its FlightObject slot. 0xFFFF for everything else. */
+	uint16_t source_slot;
 	/* Indices into TieSnapshot.flight_components[] for this craft's
 	 * articulated mesh state. component_count == 0 means no
 	 * components (debris, lasers, missiles). When >0 the renderer
@@ -327,6 +329,9 @@ typedef struct TieBillboardState {
 					* parent_kind == TIE_BILLBOARD_LIGHTNING). */
 	uint16_t death_ticks; /* the parent object's remaining death_timer, in 1/236 s;
 						   * 0 = none (lightning captures, or no timer running). */
+	uint8_t drawn; /* 0 = an explosion that the engine didn't draw in this tick, because it is outside the pilot's
+					* view. pixel_scale_q8 then holds the sprite's scale before the distance (256 = its own size),
+					* and rotation_bam is 0. */
 	uint32_t source_extent; /* an explosion's source: the longest side of the model that blew up, in raw model
 							 * units; 0 = not known (not a craft or static, or not an explosion).
 							 * For a laser hit spark (species 131): bit 24 = the hit opened a surviving craft's

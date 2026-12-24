@@ -2,6 +2,7 @@
 
 #include "aeron/asset/opt_model.h"
 #include "aeron/scene/world.h"
+#include "tie_remaster/flight/remastered_explosions.h"
 #include "tie_remaster/flight/render_math.h"
 #include "tie_remaster/scene2d/srgb_math.h"
 #include "tie_runtime/snapshot/snapshot.h"
@@ -193,12 +194,19 @@ static bool TieFlightPointLights_PrepareFrame(TieFlightPointLightFrame* frame, c
 	return g_point_lights.live.enabled && snapshot && origin_world;
 }
 
+/* `shooters`: NULL for the shots of every craft, or the two slots whose shots count. */
 static void TieFlightPointLights_AppendDynamicSources(TieFlightPointLightFrame* frame,
 													  const TieSnapshot* snapshot,
-													  const int32_t origin_world[3]) {
+													  const int32_t origin_world[3],
+													  const uint16_t* shooters) {
 	for (uint16_t i = 0; i < snapshot->flight_count; ++i) {
 		const TieFlightObjectState* flight = &snapshot->flights[i];
 		if (flight->genus == TIE_GENUS_EXPLOSION) {
+			float scale;
+			/* A Remastered big explosion has the light of its clip (TieFlightBillboards_AddLights). */
+			if (flight->ship_idx >= TIE_SPECIES_BIG_EXPLOSION_1 && flight->ship_idx <= TIE_SPECIES_BIG_EXPLOSION_4 &&
+				TieRemasteredExplosions_Flipbook(flight->ship_idx, &scale) >= 0)
+				continue;
 			const float intensity = TieFlightPointLights_SourceexplosionIntensity(
 										flight->ship_idx, flight->anim_frame, flight->damage_state) *
 									(float)TIE98_EXPLOSION_LIGHT_MULTIPLIER;
@@ -208,6 +216,8 @@ static void TieFlightPointLights_AppendDynamicSources(TieFlightPointLightFrame* 
 			continue;
 		}
 		if (flight->genus != TIE_GENUS_PROJECTILE_PLAYER && flight->genus != TIE_GENUS_PROJECTILE_NPC)
+			continue;
+		if (shooters && flight->source_slot != shooters[0] && flight->source_slot != shooters[1])
 			continue;
 		const TieProjectileLightSource* source = TiePointLights_ProjectileSource(flight->ship_idx);
 		if (source)
@@ -219,7 +229,16 @@ void TieFlightPointLights_Derive(TieFlightPointLightFrame* frame, const TieSnaps
 								 const int32_t origin_world[3]) {
 	if (!TieFlightPointLights_PrepareFrame(frame, snapshot, origin_world))
 		return;
-	TieFlightPointLights_AppendDynamicSources(frame, snapshot, origin_world);
+	TieFlightPointLights_AppendDynamicSources(frame, snapshot, origin_world, NULL);
+}
+
+void TieFlightPointLights_DeriveTarget(TieFlightPointLightFrame* frame, const TieSnapshot* snapshot,
+									   const int32_t origin_world[3], uint16_t target_slot,
+									   uint16_t player_slot) {
+	if (!TieFlightPointLights_PrepareFrame(frame, snapshot, origin_world))
+		return;
+	const uint16_t shooters[2] = { target_slot, player_slot };
+	TieFlightPointLights_AppendDynamicSources(frame, snapshot, origin_world, shooters);
 }
 
 void TieFlightPointLights_DerivePrimaryView(TieFlightPointLightFrame* frame, const TieSnapshot* snapshot,
@@ -230,7 +249,7 @@ void TieFlightPointLights_DerivePrimaryView(TieFlightPointLightFrame* frame, con
 	/* The remaster-only training aid is inserted first so scene-effect
 	 * overflow cannot discard the light needed to navigate the course. */
 	TieFlightPointLights_AppendTrainingHeadlight(frame, snapshot, origin_world);
-	TieFlightPointLights_AppendDynamicSources(frame, snapshot, origin_world);
+	TieFlightPointLights_AppendDynamicSources(frame, snapshot, origin_world, NULL);
 }
 
 /* Aeron's point lights are physical: color / max(d, source_radius)^2, with

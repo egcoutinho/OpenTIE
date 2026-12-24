@@ -496,6 +496,13 @@ bool TieFlightRenderer_SceneAddPipInstance(struct TieFlightRenderer* g, AeronSce
 										   const struct TieFlightObjectState* fl, const float view_proj[16],
 										   const float cam_pos[3]);
 
+/* Adds a shot to a scene other than the main one: `origin_world` is the point of the world at that scene's origin,
+ * and the camera is given in the scene's frame. `target_w` and `target_h` are the scene's size in pixels. A shot
+ * whose model isn't ready is left out. */
+void TieFlightRenderer_SceneAddShot(struct TieFlightRenderer* g, AeronScene3D* scene,
+									const struct TieFlightObjectState* shot, const int32_t origin_world[3],
+									const float view_proj[16], const float cam_pos[3], int target_w, int target_h);
+
 /* Frustum-cull helpers shared by the classic and scene-model passes. */
 typedef struct TieFlightFrustumPlanes {
 	float p[4][4]; /* (nx, ny, nz, d), normalised — 4 side planes */

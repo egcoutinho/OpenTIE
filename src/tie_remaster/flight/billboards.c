@@ -27,9 +27,12 @@
 #include "aeron/render.h"
 #include "aeron/scene/billboard.h"
 #include "aeron/scene/flipbook_pool.h"
+#include "aeron/scene/present.h"
 #include "aeron/scene/sprites.h"
 #include "aeron/scene/world.h"
 
+#include "tie_remaster/flight/cockpit3d.h"
+#include "tie_remaster/flight/point_lights.h"
 #include "tie_remaster/flight/remastered_explosions.h"
 #include "tie_remaster/flight/render_math.h"
 #include "tie_remaster/flight/renderer_internal.h"
@@ -100,6 +103,7 @@ typedef struct TieExplosionState {
 	uint8_t species, parent_kind, last_idx;
 	uint16_t parent_slot;
 	bool sized;               /* its size comes from the craft that blew up, fixed at its start */
+	float light_scale;        /* how many times brighter a large craft's explosion is */
 	bool ember;               /* a flying burning fragment: its clip spans its life and it has no ghost */
 	float life_s;             /* an ember's life from its first sight, in seconds */
 	uint16_t last_ticks;      /* an ember's death_ticks at the last sighting */
@@ -127,7 +131,7 @@ typedef struct TieExplosionState {
 
 /* An explosion queued for this frame. */
 typedef struct TieExplosionDraw {
-	TieExplosionState* s;
+	const TieExplosionState* s;
 	float z, t, pos[3];
 	float burn; /* 0..1 along an ember's life; 0 for the others */
 } TieExplosionDraw;
@@ -227,6 +231,18 @@ static TieExplosionState* TieExplosion_StateFor(TieFlightBillboards* fb, const T
 
 static void TieJet_Begin(TieFlightBillboards* fb, TieExplosionState* s, const TieSnapshot* snap, uint32_t packed);
 
+/* How many times brighter the engine makes the light of a large explosion (TIE98's local lights, tie.c:2622). */
+static float TieExplosion_LightScale(const TieSnapshot* snap, const TieBillboardState* b) {
+	if (b->parent_kind != TIE_BILLBOARD_FLIGHT)
+		return 1.0f;
+	for (uint16_t i = 0; i < snap->flight_count; ++i) {
+		const TieFlightObjectState* flight = &snap->flights[i];
+		if (flight->slot == b->parent_slot)
+			return flight->damage_state >= 4 ? (float)((flight->damage_state + 4) >> 2) : 1.0f;
+	}
+	return 1.0f;
+}
+
 /* Called for each big-explosion or sparks billboard of the snapshot that has a flipbook, in place of queueing it. */
 static void TieExplosion_Touch(TieFlightBillboards* fb, const TieSnapshot* snap, const TieBillboardState* b,
 							   int flipbook, float scale, const TieFlightSpriteEntry* entry, float kx, float ky,
@@ -241,6 +257,7 @@ static void TieExplosion_Touch(TieFlightBillboards* fb, const TieSnapshot* snap,
 		s->parent_slot = b->parent_slot;
 		s->ember = TieExplosion_IsEmber(b->species_idx);
 		s->life_s = b->death_ticks ? (float)b->death_ticks / TIE_ENGINE_TICKS_PER_S : TIE_EMBER_DEFAULT_LIFE_S;
+		s->light_scale = TieExplosion_LightScale(snap, b);
 		s->start_us = fb->clock_us;
 		s->pos_us = fb->clock_us;
 		memcpy(s->pos, b->world_pos, sizeof s->pos);
@@ -276,7 +293,8 @@ static void TieExplosion_Touch(TieFlightBillboards* fb, const TieSnapshot* snap,
 	s->flipbook = flipbook;
 	s->last_idx = b->bitmap_idx;
 	s->last_ticks = b->death_ticks;
-	s->rotation_bam = b->rotation_bam;
+	if (b->drawn) /* outside the view the engine gives no roll: keep the last one */
+		s->rotation_bam = b->rotation_bam;
 	s->bias_world = bias_world;
 	if (!s->sized) {
 		s->kx = kx;
@@ -487,9 +505,78 @@ static int TieEmitter_Emit(TieFlightBillboards* fb, const TieEmitterParams* p, f
 	return n;
 }
 
+/* Where an explosion is in a scene whose origin is `origin`: its last position, moved on at its last velocity since
+ * the engine stopped drawing it. */
+static void TieExplosion_Position(const TieFlightBillboards* fb, const TieExplosionState* s, bool live,
+								  const int32_t origin[3], float out[3]) {
+	AeronWorld_LocalI32(origin, s->pos, out);
+	if (!live) {
+		const float age = (float)(fb->clock_us - s->seen_us) * 1e-6f;
+		for (int j = 0; j < 3; ++j)
+			out[j] += s->vel[j] * age;
+	}
+}
+
+/* Its position and its depth for the camera. False when it is behind the camera. */
+static bool TieExplosion_Place(const TieFlightBillboards* fb, const TieExplosionState* s, bool live,
+							   const int32_t origin[3], const float cam_rows[9], const float* campos,
+							   TieExplosionDraw* out) {
+	TieExplosion_Position(fb, s, live, origin, out->pos);
+	const float dp[3] = { out->pos[0] - campos[0], out->pos[1] - campos[1], out->pos[2] - campos[2] };
+	out->z = cam_rows[6] * dp[0] + cam_rows[7] * dp[1] + cam_rows[8] * dp[2];
+	return out->z > 1e-4f;
+}
+
+/* Adds the queued explosions to the scene as flat sprites. They draw in the order they are added, so they go
+ * farthest first. `emissive` is how bright their pictures are. Returns how many were added. */
+static int TieExplosion_AddSprites(AeronScene3D* scene, const AeronFlipbookPool* pool, TieExplosionDraw* q, int n,
+								   const float cam_rows[9], float emissive) {
+	for (int a = 1; a < n; ++a) { /* insertion sort, farthest first */
+		const TieExplosionDraw key = q[a];
+		int b = a - 1;
+		while (b >= 0 && q[b].z < key.z) {
+			q[b + 1] = q[b];
+			--b;
+		}
+		q[b + 1] = key;
+	}
+	int added = 0;
+	for (int i = 0; i < n; ++i) {
+		AeronSceneFlatSpriteDesc d;
+		memset(&d, 0, sizeof d);
+		d.pool = pool;
+		d.flipbook = q[i].s->flipbook;
+		d.time = q[i].t;
+		d.view_mask = 0; /* every view */
+		/* An ember goes from yellow-orange to black over its life, like OpenXWA's burning_fragment. */
+		const float e = emissive * (1.0f - q[i].burn);
+		d.color[0] = e;
+		d.color[1] = q[i].s->ember ? e * 0.7f : e;
+		d.color[2] = q[i].s->ember ? 0.0f : e;
+		d.color[3] = 1.0f;
+		TieExplosion_Corners(q[i].s, q[i].pos, q[i].z, cam_rows, d.corners);
+		added += AeronScene_AddFlatSprite(scene, &d) ? 1 : 0;
+	}
+	return added;
+}
+
+/* The moment of its clip that an explosion shows. Returns false when the clip is over. */
+static bool TieExplosion_ClipTime(const TieFlightBillboards* fb, const TieExplosionState* s,
+								  const AeronFlipbookPool* pool, float* t, float* burn) {
+	const float elapsed = (float)(fb->clock_us - s->start_us) * 1e-6f;
+	const float duration = AeronFlipbookPool_Duration(pool, s->flipbook);
+	*burn = 0.0f;
+	if (s->ember) { /* the whole clip plays across the ember's life, then holds its last picture */
+		*burn = fminf(elapsed / s->life_s, 1.0f);
+		*t = fminf(*burn, 0.999f) * duration;
+		return true;
+	}
+	*t = elapsed + TieExplosion_StartOffset(s->species); /* skips the first picture of a big explosion */
+	return *t < duration;
+}
+
 /* Queues every active explosion: those the engine drew this frame at their position, the others (ghosts) at
- * their last position moved on at their last velocity. Flat sprites draw in the order they are added, so they
- * go farthest first. Returns how many were queued. */
+ * their last position moved on at their last velocity. Returns how many were queued. */
 static int TieExplosion_SubmitAll(TieFlightBillboards* fb, const TieSnapshot* snap, AeronScene3D* scene,
 								  const float cam_rows[9], const float* campos, const int32_t origin[3]) {
 	const AeronFlipbookPool* pool = TieRemasteredExplosions_Pool();
@@ -524,19 +611,11 @@ static int TieExplosion_SubmitAll(TieFlightBillboards* fb, const TieSnapshot* sn
 		if (s->jet && !craft)
 			s->jet = false; /* the craft is gone: the jet ends here */
 		const float elapsed = (float)(fb->clock_us - s->start_us) * 1e-6f;
-		const float duration = AeronFlipbookPool_Duration(pool, s->flipbook);
-		float t = elapsed, burn = 0.0f;
-		bool clip_over = false; /* only a jet outlives its clip */
-		if (s->ember) { /* the whole clip plays across the ember's life, then holds its last picture */
-			burn = fminf(elapsed / s->life_s, 1.0f);
-			t = fminf(burn, 0.999f) * duration;
-		} else {
-			t = elapsed + TieExplosion_StartOffset(s->species); /* skips the first picture of a big explosion */
-			clip_over = t >= duration;
-			if (clip_over && !(s->jet && elapsed < s->jet_emit_s)) { /* the clip and the jet are over */
-				s->active = false;
-				continue;
-			}
+		float t, burn;
+		const bool clip_over = !TieExplosion_ClipTime(fb, s, pool, &t, &burn); /* only a jet outlives its clip */
+		if (clip_over && !(s->jet && elapsed < s->jet_emit_s)) { /* the clip and the jet are over */
+			s->active = false;
+			continue;
 		}
 		const double edt = fmin(dt_s, (double)elapsed); /* a young ember has no puffs from before it existed */
 		const TieEmitterParams* ep = NULL; /* what this state emits, if anything */
@@ -568,50 +647,14 @@ static int TieExplosion_SubmitAll(TieFlightBillboards* fb, const TieSnapshot* sn
 		}
 		if (clip_over)
 			continue; /* only the jet is left */
-		float pw[3];
-		AeronWorld_LocalI32(origin, s->pos, pw);
-		if (!live) {
-			const float age = (float)(fb->clock_us - s->seen_us) * 1e-6f;
-			for (int j = 0; j < 3; ++j)
-				pw[j] += s->vel[j] * age;
-		}
-		const float dp[3] = { pw[0] - campos[0], pw[1] - campos[1], pw[2] - campos[2] };
-		const float z = cam_rows[6] * dp[0] + cam_rows[7] * dp[1] + cam_rows[8] * dp[2];
-		if (z <= 1e-4f)
+		if (!TieExplosion_Place(fb, s, live, origin, cam_rows, campos, &q[n]))
 			continue; /* behind the camera */
 		q[n].s = s;
-		q[n].z = z;
 		q[n].t = t;
 		q[n].burn = burn;
-		memcpy(q[n].pos, pw, sizeof pw);
 		++n;
 	}
-	for (int a = 1; a < n; ++a) { /* insertion sort, farthest first */
-		const TieExplosionDraw key = q[a];
-		int b = a - 1;
-		while (b >= 0 && q[b].z < key.z) {
-			q[b + 1] = q[b];
-			--b;
-		}
-		q[b + 1] = key;
-	}
-	int added = 0;
-	for (int i = 0; i < n; ++i) {
-		AeronSceneFlatSpriteDesc d;
-		memset(&d, 0, sizeof d);
-		d.pool = pool;
-		d.flipbook = q[i].s->flipbook;
-		d.time = q[i].t;
-		d.view_mask = 0; /* every view */
-		/* An ember goes from yellow-orange to black over its life, like OpenXWA's burning_fragment. */
-		const float e = TIE_EXPLOSION_EMISSIVE * (1.0f - q[i].burn);
-		d.color[0] = e;
-		d.color[1] = q[i].s->ember ? e * 0.7f : e;
-		d.color[2] = q[i].s->ember ? 0.0f : e;
-		d.color[3] = 1.0f;
-		TieExplosion_Corners(q[i].s, q[i].pos, q[i].z, cam_rows, d.corners);
-		added += AeronScene_AddFlatSprite(scene, &d) ? 1 : 0;
-	}
+	int added = TieExplosion_AddSprites(scene, pool, q, n, cam_rows, TIE_EXPLOSION_EMISSIVE);
 	if (ring && fb->trail_anchored) {
 		for (int a = 1; a < nb; ++a) { /* insertion sort by birth time: the puffs of several embers interleave */
 			const AeronParticleBirth key = births[a];
@@ -636,6 +679,181 @@ static int TieExplosion_SubmitAll(TieFlightBillboards* fb, const TieSnapshot* sn
 	}
 	fb->trail_prev_s = now_s;
 	return added;
+}
+
+/* ---- The light of the big explosions ---------------------------------------------------------------------------
+ *
+ * OpenXWA's (effects.yaml): a curve over the clip, in the classic game's light units, plus a part that grows with
+ * the picture. The engine's own light (point_lights.c) steps through the 11 pictures of the original sprite in a
+ * third of a second, while the clip lasts 3 seconds: next to the clip it looks like a strobe. */
+
+typedef struct TieExplosionLightPoint {
+	float ms, intensity;
+} TieExplosionLightPoint;
+
+#define TIE_LIGHT_POINTS 12
+
+/* The light of the picture group that each species shows (explosions.tsv): 2000, 2001, 2005 and 2002. The colours
+ * are linear. */
+static const struct {
+	float color[3];
+	TieExplosionLightPoint curve[TIE_LIGHT_POINTS];
+} kExplosionLights[4] = {
+#define TIE_LIGHT_CURVE_FIGHTER                                                                                       \
+	{                                                                                                                 \
+		{ 0, 60 }, { 64, 400 }, { 128, 1000 }, { 192, 1200 }, { 384, 1200 }, { 448, 1000 }, { 512, 800 },             \
+			{ 576, 600 }, { 640, 300 }, { 704, 100 }, { 768, 100 }, { 768, 0 }                                        \
+	}
+	{ { 1.0f, 0.132868f, 0.0f }, TIE_LIGHT_CURVE_FIGHTER },
+	{ { 1.0f, 0.132868f, 0.0100228f }, TIE_LIGHT_CURVE_FIGHTER },
+	{ { 0.603827f, 0.100482f, 0.0331048f },
+	  { { 0, 60 }, { 64, 400 }, { 128, 1000 }, { 192, 1400 }, { 384, 1400 }, { 448, 1200 }, { 512, 1280 },
+		{ 576, 1000 }, { 640, 768 }, { 704, 384 }, { 768, 192 }, { 832, 192 } } },
+	{ { 0.787412f, 0.132868f, 0.0331048f }, TIE_LIGHT_CURVE_FIGHTER },
+#undef TIE_LIGHT_CURVE_FIGHTER
+};
+
+/* The intensity per metre of the picture's width: power_w_per_m for a picture 512 pixels wide. */
+#define TIE_LIGHT_PER_METRE 1.44f
+/* A classic light of intensity 1, 27.5 m away, lights as a classic directional light of brightness 0.5 / distance
+ * (point_lights.match_distance_m), and brightness 1 is 300 W/m2 (classic_lighting.illuminance), at the fixed exposure
+ * that this renderer's units have. */
+#define TIE_LIGHT_MATCH_M 27.5f
+#define TIE_LIGHT_ILLUMINANCE 300.0f
+#define TIE_LIGHT_EV100 15.0f
+#define TIE_LIGHT_SOURCE_RADIUS_M 0.25f
+/* point_lights.cockpit_explosion_light_scale and cockpit_explosion_distance_m */
+#define TIE_LIGHT_COCKPIT_SCALE 0.02f
+#define TIE_LIGHT_COCKPIT_DISTANCE_M 10.0f
+/* The cabin gets the light of the explosions this many times stronger, up to this illuminance (4 times the sun's), or
+ * it would hardly show. It comes from a light of its own, this far from the eye toward the explosion, whose range ends
+ * before anything else. */
+#define TIE_LIGHT_CABIN_BOOST 40.0f
+#define TIE_LIGHT_CABIN_MAX (4.0f * 3.14159265f)
+#define TIE_LIGHT_CABIN_AT_M 12.0f
+#define TIE_LIGHT_CABIN_RANGE_M 20.0f
+
+/* The curve's intensity `ms` after the clip's start, between its points; 0 past the last one. */
+static float TieExplosion_CurveAt(const TieExplosionLightPoint* curve, float ms) {
+	for (int i = 1; i < TIE_LIGHT_POINTS; ++i) {
+		const float span = curve[i].ms - curve[i - 1].ms;
+		if (ms < curve[i].ms)
+			return curve[i - 1].intensity + (curve[i].intensity - curve[i - 1].intensity) * (ms - curve[i - 1].ms) / span;
+	}
+	return 0.0f;
+}
+
+/* How much of its light an explosion gives while the cockpit is drawn: little up to 10 m from the eye, and all of it
+ * from 20 m (OpenXWA's fl_cockpit_explosion_light_scale). */
+static float TieExplosion_CockpitScale(const float eye[3], const float pos[3]) {
+	const float d[3] = { pos[0] - eye[0], pos[1] - eye[1], pos[2] - eye[2] };
+	const float metres = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) * AERON_OPT_METERS_PER_UNIT;
+	const float s = fminf(fmaxf(metres / TIE_LIGHT_COCKPIT_DISTANCE_M - 1.0f, 0.0f), 1.0f);
+	return TIE_LIGHT_COCKPIT_SCALE + (1.0f - TIE_LIGHT_COCKPIT_SCALE) * s;
+}
+
+/* Adds the light of `source`, an explosion, for the cabin around `eye`, multiplied by `scale`. */
+static void TieExplosion_AddCabinLight(AeronScene3D* scene, const AeronSceneLight* source, const float eye[3],
+									   float scale) {
+	const float d[3] = { source->pos[0] - eye[0], source->pos[1] - eye[1], source->pos[2] - eye[2] };
+	const float distance = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+	const float peak = fmaxf(source->color[0], fmaxf(source->color[1], source->color[2]));
+	if (!(distance > 1.0f) || !(peak > 0.0f))
+		return;
+	const float illuminance = fminf(TIE_LIGHT_CABIN_BOOST * peak / (distance * distance), TIE_LIGHT_CABIN_MAX);
+	const float at = TIE_LIGHT_CABIN_AT_M * AERON_OPT_UNITS_PER_METER;
+	/* A light fades toward the end of its range by 1 - (distance / range)^4: this gives `illuminance` at the eye. */
+	const float reach = TIE_LIGHT_CABIN_AT_M / TIE_LIGHT_CABIN_RANGE_M;
+	const float strength = scale * illuminance * at * at / (1.0f - reach * reach * reach * reach);
+	AeronSceneLight light;
+	memset(&light, 0, sizeof light);
+	for (int i = 0; i < 3; ++i) {
+		light.pos[i] = eye[i] + d[i] / distance * at;
+		light.color[i] = source->color[i] / peak * strength;
+	}
+	light.source_radius = TIE_LIGHT_SOURCE_RADIUS_M * AERON_OPT_UNITS_PER_METER;
+	light.radius = TIE_LIGHT_CABIN_RANGE_M * AERON_OPT_UNITS_PER_METER;
+	(void)AeronScene_AddLight(scene, &light);
+}
+
+void TieFlightBillboards_AddLights(const TieFlightBillboards* fb, AeronScene3D* scene, const int32_t origin_world[3],
+								   const float cockpit_eye[3]) {
+	const AeronFlipbookPool* pool = TieRemasteredExplosions_Pool();
+	TieFlightPointLightParams params;
+	TieFlightPointLights_GetParams(&params);
+	if (!fb || !scene || !pool || !params.enabled)
+		return;
+	const float unit = 0.5f * TIE_LIGHT_MATCH_M * AERON_OPT_UNITS_PER_METER * TIE_LIGHT_ILLUMINANCE *
+					   AeronScenePresent_ExposureFromEv100(TIE_LIGHT_EV100) * params.scale;
+	/* The cabin's lamp and screens are shown at the metered exposure, so this light is too. */
+	const float gain = cockpit_eye ? TieFlightCockpit3d_LightGain() : 1.0f;
+	for (int i = 0; i < TIE_EXPLOSION_STATES; ++i) {
+		const TieExplosionState* s = &fb->explosions[i];
+		float t, burn;
+		if (!s->active || s->species < TIE_SPECIES_BIG_EXPLOSION_1 || s->species > TIE_SPECIES_BIG_EXPLOSION_4 ||
+			!TieExplosion_ClipTime(fb, s, pool, &t, &burn))
+			continue;
+		const int kind = s->species - TIE_SPECIES_BIG_EXPLOSION_1;
+		float intensity = TieExplosion_CurveAt(kExplosionLights[kind].curve, t * 1000.0f);
+		if (!(intensity > 0.0f))
+			continue; /* the light ends before the clip */
+		intensity *= s->light_scale;
+		intensity += TIE_LIGHT_PER_METRE * s->quad_w * s->kx * AERON_OPT_METERS_PER_UNIT;
+		AeronSceneLight light;
+		memset(&light, 0, sizeof light);
+		TieExplosion_Position(fb, s, s->attached, origin_world, light.pos);
+		float peak = 0.0f;
+		for (int c = 0; c < 3; ++c) {
+			light.color[c] = kExplosionLights[kind].color[c] * intensity * unit;
+			peak = fmaxf(peak, light.color[c]);
+		}
+		light.source_radius = TIE_LIGHT_SOURCE_RADIUS_M * AERON_OPT_UNITS_PER_METER;
+		/* A large explosion is a large source, which lights nothing more than the sun does (point_lights.contrib_cap). */
+		if (s->light_scale > 1.0f)
+			light.source_radius = fmaxf(light.source_radius, sqrtf(peak / 3.14159265f));
+		float scale = gain;
+		if (cockpit_eye) {
+			scale *= TieExplosion_CockpitScale(cockpit_eye, light.pos);
+			TieExplosion_AddCabinLight(scene, &light, cockpit_eye, scale);
+		}
+		for (int c = 0; c < 3; ++c)
+			light.color[c] *= scale;
+		peak *= scale;
+		light.radius = sqrtf(peak / AERON_SCENE_LIGHT_CUTOFF) * params.range_scale;
+		if (light.radius > light.source_radius)
+			(void)AeronScene_AddLight(scene, &light);
+	}
+}
+
+void TieFlightBillboards_SubmitTarget(const TieFlightBillboards* fb, AeronScene3D* scene,
+									  const int32_t origin_world[3], const float cam_pos[3],
+									  const float cam_rows[9]) {
+	const AeronFlipbookPool* pool = TieRemasteredExplosions_Pool();
+	if (!fb || !scene || !pool)
+		return;
+	TieExplosionDraw q[TIE_EXPLOSION_STATES];
+	int n = 0;
+	for (int i = 0; i < TIE_EXPLOSION_STATES; ++i) {
+		const TieExplosionState* s = &fb->explosions[i];
+		if (!s->active || !TieExplosion_ClipTime(fb, s, pool, &q[n].t, &q[n].burn) ||
+			!TieExplosion_Place(fb, s, s->attached, origin_world, cam_rows, cam_pos, &q[n]))
+			continue;
+		q[n++].s = s;
+	}
+	/* OpenXWA's targeting computer draws the effects' pictures no brighter than they are (hud_cmd.c,
+	 * cmd_effect_color). */
+	TieExplosion_AddSprites(scene, pool, q, n, cam_rows, 1.0f);
+	AeronParticleRing* ring = TieRemasteredExplosions_TrailRing();
+	const double now_s = (double)fb->clock_us * 1e-6;
+	if (!ring || !fb->trail_anchored || AeronParticleRing_Count(ring, now_s) == 0)
+		return;
+	AeronSceneParticlesDesc d;
+	memset(&d, 0, sizeof d);
+	d.ring = ring;
+	d.time = now_s;
+	d.prev_time = now_s;
+	AeronWorld_LocalI32(origin_world, fb->trail_anchor, d.origin);
+	AeronScene_AddParticles(scene, &d);
 }
 
 bool TieFlightBillboards_Submit(TieFlightBillboards* fb, AeronScene3D* scene, AeronCommandBuffer* cmd,
@@ -714,6 +932,25 @@ bool TieFlightBillboards_Submit(TieFlightBillboards* fb, AeronScene3D* scene, Ae
 		const TieBillboardState* b = &snap->billboards[sorted_idx[k]];
 		if (b->species_idx == 0)
 			continue;
+
+		/* An explosion outside the view: only the Remastered ones have a state, which starts now, so that the
+		 * targeting computer shows it too and its clip is at the right moment when the pilot turns to it. The size
+		 * in the scene is the one that the drawn sprites get below, with the distance cancelled out. */
+		if (!b->drawn) {
+			float scale = 1.0f;
+			const int flipbook = b->species_idx >= TIE_SPECIES_FIRST_EFFECT && b->species_idx <= TIE_SPECIES_LAST_EFFECT
+									 ? TieRemasteredExplosions_Flipbook(b->species_idx, &scale)
+									 : -1;
+			const TieFlightSpriteEntry* sprite =
+				flipbook >= 0 ? TieFlightSpriteCache_Resolve(fb->sprites, b->species_idx) : NULL;
+			if (sprite) {
+				const float size = (float)b->pixel_scale_q8 * (float)b->bound_hwidth * 2.0f / 256.0f;
+				TieExplosion_Touch(fb, snap, b, flipbook, scale, sprite, size * tan_h_classic / classic_viewport_w,
+								   size * tan_v_classic / classic_viewport_h,
+								   (float)b->bound_hwidth * TIE_CLASSIC_VERTEX_TO_WORLD_UNITS);
+			}
+			continue;
+		}
 
 		const TieFlightSpriteEntry* cache = TieFlightSpriteCache_Resolve(fb->sprites, b->species_idx);
 		if (!cache)

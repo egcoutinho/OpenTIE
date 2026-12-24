@@ -1,8 +1,10 @@
 #include "tie_runtime/snapshot/snapshot_hud.h"
 
+#include "tie/create.h"
 #include "tie/fediskio.h"
 #include "tie/festring.h"
 #include "tie/gate.h"
+#include "tie/laser.h"
 #include "tie/logbuf2.h"
 #include "tie/modelmesh.h"
 #include "tie/msg.h"
@@ -15,6 +17,7 @@
 #include "tie/static.h"
 #include "tie/tie.h"
 #include "tie/transfm2.h"
+#include "tie/trig2.h"
 #include "tie/user.h"
 #include "tie_runtime/runtime/bonus_countdown_task.h"
 #include "tie_runtime/runtime/profile.h"
@@ -153,6 +156,130 @@ static int32_t TieHudSnapshot_TargetBoxGeometry(FlightObject* object, int mesh_i
 	return modelmesh_getcomponentmaxextent(object->ship_idx, mesh_index);
 }
 
+/* The orders of planptrs[] (pai.c) that the target's order line treats apart. */
+enum {
+	ORDER_LAST_STATIONARY = 2, /* 0 to 2: holding steady */
+	ORDER_BOARDING = 35,       /* board2plan */
+	ORDER_DISABLED = 42,
+	ORDER_FLY_HOME_FIRST = 45, /* flying home, the hangar and hyperspace */
+	ORDER_FLY_HOME_LAST = 54,
+	ORDER_WAITING = 66, /* waitplan */
+	ORDER_COUNT = 69
+};
+
+/* The target's order, as OpenXWA's targeting computer writes it (Hud_DrawCmdTargetOrderLine, hud.c), from the values
+ * that the classic threat view shows (panel_updatethreatname). */
+static void TieHudSnapshot_CaptureTargetOrder(TieHudState* hud, uint16_t slot) {
+	const FlightObject* object = &objects[slot];
+	const CraftData* craft = object->craft_ptr;
+	const bool stopped = object->current_speed == 0;
+	uint16_t order = craft->current_order;
+	uint16_t link = craft->ai_target_ref;
+	if (!craft->status_flags) {
+		order = ORDER_DISABLED;
+		link = 0xFFFF;
+	} else if (stopped && order >= ORDER_FLY_HOME_FIRST && order <= ORDER_FLY_HOME_LAST) {
+		order = ORDER_WAITING;
+	}
+	if (order == ORDER_WAITING)
+		link = 0xFFFF;
+	if (order >= ORDER_COUNT || !messagetable || !messagetable[convertmessage[order]])
+		return;
+
+	/* The order, then the name of the craft or static object it is about, then back to the line's colour. */
+	const char* text = messagetable[convertmessage[order]];
+	const uint8_t color = color_remap_table[0x4E];
+	const bool craft_link = link < NUM_OBJECTS && objects[link].ship_idx != 0 &&
+							objects[link].genus != GENUS_EXPLOSION && objects[link].craft_ptr != NULL;
+	const bool static_link = link >= OBJ_REF_STATIC_BASE && link < OBJ_REF_STATIC_BASE + NUM_STATIC_OBJECTS;
+	const bool named = craft_link || static_link;
+	char name[40] = "";
+	if (named) {
+		panel_buildobjectname(link, 3);
+		TieHudSnapshot_CopyFestringRemapped(name, sizeof name, (const uint8_t*)tempstring);
+	}
+	snprintf(hud->target_order_line, sizeof hud->target_order_line, "%s%s%s%c%c", text, named ? " " : "", name,
+			 (char)0xFE, (char)color);
+
+	if (stopped) {
+		/* Boarding and waiting count down; a craft that holds its place has no number. */
+		if (craft->current_order <= ORDER_LAST_STATIONARY)
+			return;
+		const bool counting = craft->current_order == ORDER_BOARDING || craft->current_order == ORDER_WAITING;
+		int32_t seconds = counting && craft->maneuver_timer > 0 ? craft->maneuver_timer / 236 : 0;
+		if (seconds > 99 * 60 + 59)
+			seconds = 99 * 60 + 59;
+		snprintf(hud->target_order_suffix, sizeof hud->target_order_suffix, "%2d:%02d", (int)(seconds / 60),
+				 (int)(seconds % 60));
+		return;
+	}
+	/* The distance to where it is going, which a craft in formation takes from its leader. The engine keeps its last
+	 * polar result in globals, so they go back to what they were. */
+	const CraftData* route = craft;
+	if (craft->mode_byte == 10 && craft->leader_obj_idx < NUM_CRAFTS && objects[craft->leader_obj_idx].craft_ptr)
+		route = objects[craft->leader_obj_idx].craft_ptr;
+	const int32_t kept_distance = trig2_polardistance;
+	const int16_t kept_xy = trig2_xyangle, kept_z = trig2_zangle;
+	trig2_ctop(route->waypoint_x_cache - object->world_x, route->waypoint_y_cache - object->world_y,
+			   route->waypoint_z_cache - object->world_z);
+	uint16_t distance = (uint16_t)(((uint32_t)trig2_polardistance * 161u) >> 16);
+	trig2_polardistance = kept_distance;
+	trig2_xyangle = kept_xy;
+	trig2_zangle = kept_z;
+	if (distance >= 10000)
+		distance = 9999;
+	snprintf(hud->target_order_suffix, sizeof hud->target_order_suffix, "%2u.%02u", (unsigned)(distance / 100),
+			 (unsigned)(distance % 100));
+}
+
+/* The selected component and its health, as OpenXWA's targeting computer writes them
+ * (Hud_DrawCmdTargetComponentLine, hud.c): nothing for a fighter, and no percent for the hull and the wings. */
+static void TieHudSnapshot_CaptureTargetComponent(TieHudState* hud, uint16_t slot) {
+	const FlightObject* object = &objects[slot];
+	char** names = (char**)componentnames;
+	if (object->genus == GENUS_FIGHTER || !names)
+		return;
+	const uint16_t mesh = pstate.radar_target1;
+	int type = 32;
+	if (TieProfile_UsesTie98Logic() && mesh < modelmesh_getcount(object->ship_idx) && mesh < 40) {
+		type = modelmesh_gettype(object->ship_idx, mesh);
+		const uint8_t health = object->craft_ptr->mesh_component_hp[mesh];
+		if (type != TIE_MESH_MAIN_HULL && type != TIE_MESH_FUSELAGE && type != TIE_MESH_MISC_HULL &&
+			type != TIE_MESH_WING && type >= 0 && type < 32 && health != 0xFF &&
+			modelmesh_isobjecttypemeshdamageable(object->ship_idx, mesh)) {
+			const int strength = initialdamagestate[type] ? initialdamagestate[type] : 1;
+			const int percent = 100 * health / strength;
+			hud->target_component_percent = (uint8_t)(percent > 100 ? 100 : percent);
+		}
+		if (type < 0 || type > 32)
+			type = 32;
+	}
+	if (names[type])
+		TieHudSnapshot_CopyText(hud->target_component_line, sizeof hud->target_component_line,
+								(const uint8_t*)names[type]);
+}
+
+/* What a homing warhead is after, as the classic targeting computer shows it (panel_updatecmd). */
+static void TieHudSnapshot_CaptureTargetWarhead(TieHudState* hud, uint16_t slot) {
+	const uint16_t type = (uint16_t)(objects[slot].ship_idx - WEAPON_SPECIES_BASE);
+	const WarheadRecord* warhead = (const WarheadRecord*)objects[slot].craft_ptr;
+	if (type >= WARHEAD_TYPE_COUNT || !projectile_is_warhead_type[type] || !warhead->homing_tier)
+		return;
+	if (warhead->target_obj == pstate.object_idx) {
+		if (ourstring)
+			TieHudSnapshot_CopyText(hud->target_component_line, sizeof hud->target_component_line,
+									(const uint8_t*)ourstring);
+	} else if ((warhead->target_obj < NUM_OBJECTS && objects[warhead->target_obj].ship_idx != 0 &&
+				objects[warhead->target_obj].genus != GENUS_EXPLOSION &&
+				objects[warhead->target_obj].craft_ptr != NULL) ||
+			   (warhead->target_obj >= OBJ_REF_STATIC_BASE &&
+				warhead->target_obj < OBJ_REF_STATIC_BASE + NUM_STATIC_OBJECTS)) {
+		panel_buildobjectname(warhead->target_obj, 2);
+		TieHudSnapshot_CopyFestringRemapped(hud->target_component_line, sizeof hud->target_component_line,
+											(const uint8_t*)tempstring);
+	}
+}
+
 static void TieHudSnapshot_CaptureHud(void) {
 	TieHudState* hud = TieSnapshotBuilder_HudMut();
 
@@ -199,6 +326,10 @@ static void TieHudSnapshot_CaptureHud(void) {
 	const uint16_t tslot = pstate.target_obj_idx;
 	hud->target_obj_slot = tslot;
 	hud->target_name[0] = '\0';
+	hud->target_order_line[0] = '\0';
+	hud->target_order_suffix[0] = '\0';
+	hud->target_component_line[0] = '\0';
+	hud->target_component_percent = 0xFFu;
 	/* Eligibility is current-frame state; the HUD payload otherwise persists. */
 	hud->target_box_engine_ok = 0;
 	hud->target_box_inputs_ok = 0;
@@ -293,6 +424,12 @@ static void TieHudSnapshot_CaptureHud(void) {
 
 		if (tslot < NUM_OBJECTS) {
 			hud->target_status = panel_getcraftstatus(tslot);
+		}
+		if (tslot < NUM_CRAFTS) {
+			TieHudSnapshot_CaptureTargetOrder(hud, tslot);
+			TieHudSnapshot_CaptureTargetComponent(hud, tslot);
+		} else if (tslot < WARHEAD_SLOT_END) {
+			TieHudSnapshot_CaptureTargetWarhead(hud, tslot);
 		}
 	}
 

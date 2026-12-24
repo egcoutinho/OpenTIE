@@ -17,6 +17,7 @@
 #include "tie_remaster/flight/renderer_internal.h"
 #include "tie_remaster/flight/sprite_cache.h"
 #include "tie_remaster/flight/stars.h"
+#include "tie_remaster/flight/target_display.h"
 #include "tie_remaster/gpu_debug.h"
 #include "tie_remaster/scene2d/srgb_math.h"
 
@@ -531,6 +532,13 @@ static bool TieFlightRenderer_PreparePip(TieFlightRenderer* g, AeronCommandBuffe
 	if (!TieFlightRenderer_PrepareClassicMeshTables(g, cmd, snap, fl))
 		return false;
 
+	/* The 3D cockpit's targeting computer has a picture of its own, and nothing else shows the classic one. */
+	if (TieFlightCockpit3d_Active(snap)) {
+		TieFlightTargetDisplay_Prepare(g, cmd, snap, fl);
+		return true;
+	}
+	TieFlightTargetDisplay_Clear();
+
 	float h_half = snap->cockpit.pip_fov_h_half_rad;
 	float v_half = snap->cockpit.pip_fov_v_half_rad;
 	if (h_half <= 0.0f || v_half <= 0.0f) {
@@ -1033,6 +1041,9 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	if (g->scene_model_backend)
 		TieFlightCockpit3d_Submit(g->scene, curr, (double)g->explosion_clock_us * 1.0e-6);
 	TieFlightPointLights_Submit(g->scene, &point_frame, true);
+	if (g->billboards && g->scene_model_backend)
+		TieFlightBillboards_AddLights(g->billboards, g->scene, fcam.origin_world,
+									  TieFlightCockpit3d_Active(curr) ? fcam.camera.pos : NULL);
 	if (!TieFlightPointLights_ConfigureScene(g->scene))
 		return false;
 	TieFlightPbrAoParams frame_ao = {

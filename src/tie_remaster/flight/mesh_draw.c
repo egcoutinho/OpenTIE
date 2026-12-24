@@ -469,3 +469,22 @@ bool TieFlightRenderer_SceneAddPipInstance(TieFlightRenderer* g, AeronScene3D* s
 	AeronScene_AddMeshInstance(scene, &in);
 	return true;
 }
+
+void TieFlightRenderer_SceneAddShot(TieFlightRenderer* g, AeronScene3D* scene, const TieFlightObjectState* shot,
+									const int32_t origin_world[3], const float view_proj[16],
+									const float cam_pos[3], int target_w, int target_h) {
+	if (!g || !scene || !shot || !g->scene_model_backend || shot->ship_idx >= TIE_FLIGHT_MAX_SPECIES ||
+		!g->scene_ships[shot->ship_idx].ready)
+		return;
+	const TieFlightSpeciesSceneShip* s = &g->scene_ships[shot->ship_idx];
+	AeronSceneMeshInstance in;
+	TieFlightRenderer_BuildInstance(g, &in, s, shot, view_proj, cam_pos, origin_world, /*mb=*/NULL,
+									/*curr_index=*/0, /*is_static=*/false, /*table=*/NULL);
+	/* BuildInstance keeps a shot's minimum width for the main scene's size: this scene has its own. */
+	float position[3];
+	AeronWorld_LocalI32(origin_world, shot->world_pos, position);
+	TieFlightRenderer_BuildProjectileAxialC2w(shot, position, cam_pos, view_proj, s->mesh->bound_min,
+											  s->mesh->bound_max, target_w, target_h, in.transform);
+	memcpy(in.prev_transform, in.transform, sizeof in.prev_transform);
+	AeronScene_AddMeshInstance(scene, &in);
+}

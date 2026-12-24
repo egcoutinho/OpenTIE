@@ -324,6 +324,7 @@ static void TieFlightSnapshot_EmitBillboards(void) {
 		out->pixel_scale_q8 = cap->pixel_scale_q8;
 		out->bound_hwidth = cap->bound_hwidth;
 		out->rotation_bam = cap->rotation_bam;
+		out->drawn = 1;
 		out->genus = obj->genus;
 		out->death_ticks = obj->death_timer > 0 ? (uint16_t)obj->death_timer : 0;
 		out->source_extent = TieBillboardCapture_ExplosionSourceFor(i, obj->idnumber);
@@ -352,12 +353,59 @@ static void TieFlightSnapshot_EmitBillboards(void) {
 		out->pixel_scale_q8 = cap->pixel_scale_q8;
 		out->bound_hwidth = cap->bound_hwidth;
 		out->rotation_bam = cap->rotation_bam;
+		out->drawn = 1;
 		/* Parent's genus is the host craft's (FIGHTER, etc.) — not
 		 * informative for emissive classification. Renderer uses
 		 * parent_kind == TIE_BILLBOARD_LIGHTNING instead. */
 		out->genus = 0;
 		out->death_ticks = 0;
 		out->source_extent = 0;
+	}
+
+	/* The explosions outside the pilot's view, which the engine doesn't draw. The targeting computer of the
+	 * Remastered 3D cockpit has its own camera and shows them. They come last, so that they never take the
+	 * place of a drawn sprite. The objects that the engine leaves out on purpose stay out: the one that the camera is
+	 * in, and the debris when it is off (tie.c and tie_render_tie98.c). So do the explosions made after this tick was
+	 * rendered: their previous position is still the one of whatever was in the slot before. */
+	const bool debris = drawdebrisflag && !hyperspaceflag && mission.train_craft_type == 0;
+	for (uint16_t i = 0; i < (debris ? NUM_OBJECTS : DEBRIS_FIRST_SLOT); ++i) {
+		const FlightObject* obj = &objects[i];
+		if (i == camera.view_target_obj && !camera.view_zoom_flag && !replayviewmode)
+			continue;
+		const TieBillboardCaptureFlight* cap = TieBillboardCapture_FlightSlot(i);
+		if (obj->genus != GENUS_EXPLOSION || obj->ship_idx == 0 || obj->ship_idx == 89 ||
+			(cap && cap->species_idx != 0) || !TieBillboardCapture_HadExplosion(i, obj->ship_idx))
+			continue;
+		const AnimOp* frames = (const AnimOp*)species_table[obj->ship_idx].draw_data;
+		if (!frames || !animop_is_bitmap(frames[obj->anim_frame]))
+			continue;
+		const uint8_t species = animop_bitmap_species(frames[obj->anim_frame]);
+		if (species == 0)
+			continue;
+		TieBillboardState* out = TieSnapshotBuilder_AllocBillboard();
+		if (!out)
+			return;
+		out->world_pos[0] = obj->world_x_prev;
+		out->world_pos[1] = obj->world_y_prev;
+		out->world_pos[2] = obj->world_z_prev;
+		out->parent_slot = i;
+		out->parent_kind = TIE_BILLBOARD_FLIGHT;
+		out->species_idx = species;
+		out->bitmap_idx = animop_bitmap_index(frames[obj->anim_frame]);
+		/* The engine's scale from the damage state (anim_drawverysimpleobject_tie98). */
+		uint16_t scale = 256;
+		if (obj->damage_state != 0) {
+			scale = (uint16_t)(obj->damage_state << 6);
+			if (scale >= 256)
+				scale = (uint16_t)(scale + 256);
+		}
+		out->pixel_scale_q8 = scale;
+		out->bound_hwidth = species_table[species].bound_hwidth;
+		out->rotation_bam = 0;
+		out->drawn = 0;
+		out->genus = obj->genus;
+		out->death_ticks = obj->death_timer > 0 ? (uint16_t)obj->death_timer : 0;
+		out->source_extent = TieBillboardCapture_ExplosionSourceFor(i, obj->idnumber);
 	}
 }
 
@@ -640,6 +688,9 @@ static void TieFlightSnapshot_CaptureWorld(void) {
 								 ? ((species_table[obj->ship_idx].side & 0x40) ? obj->decal_color : 0)
 								 : obj->decal_color;
 		out->anim_frame = obj->anim_frame;
+		out->source_slot = obj->genus == GENUS_PROJECTILE_PLAYER || obj->genus == GENUS_PROJECTILE_NPC
+							   ? (uint16_t)obj->self_idx
+							   : 0xFFFFu;
 		/* Components follow the parent record. */
 		out->component_start = TieSnapshotBuilder_FlightComponentCount();
 		out->component_count = TieFlightSnapshot_EmitComponents(obj, i, out->highlight);

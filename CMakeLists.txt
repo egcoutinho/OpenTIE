@@ -672,6 +672,8 @@ tie_add_shaders(flight_shaders
     # cockpit_gpu shares the flight shader build target.
     cockpit_pip_compose.vert.hlsl
     cockpit_pip_compose.frag.hlsl
+    # The targeting computer's picture in the 3D cockpit.
+    target_display_edges.frag.hlsl
 )
 
 # Builds KTX2 cubemaps from explicit SOURCES or every PNG/HDR in INPUT_DIR.
