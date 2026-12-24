@@ -9,6 +9,7 @@
 #include "tie/gamesnd.h"
 #include "tie/panel.h"
 #include "tie/shell.h"
+#include "tie/shipext.h"
 #include "tie/textext.h"
 #include "tie/tie.h"
 #include "tie/tielogo.h"
@@ -121,7 +122,21 @@ bool TieRuntime_Init(const TieRuntimeConfig* config, char* error, size_t error_c
 	g_playerEngineSoundUpdateEnabled = TieProfile_Flight()->player_engine_sound_enabled ? 1 : 0;
 	strcpy(resourcedir, "RESOURCE/");
 
-	TieShell_Begin(6, 1);
+	if (!config->start_mission) {
+		TieShell_Begin(6, 1);
+		return true;
+	}
+
+	/* TieShell_Begin loads the mission lists; the flight itself begins on the first tick. */
+	TieShell_Begin(SCENE_FLIGHT_COMBAT, 1);
+	if (!shipext_Select_Test_Mission(config->start_mission)) {
+		if (error && error_capacity)
+			snprintf(error, error_capacity,
+					 "There is no mission named \"%s\". Use a name such as b12m1 (battle 12, mission 1).",
+					 config->start_mission);
+		TieRuntime_Shutdown();
+		return false;
+	}
 	return true;
 }
 

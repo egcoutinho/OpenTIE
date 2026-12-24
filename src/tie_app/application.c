@@ -431,6 +431,7 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 			.music_ducking_volume_percent = app_config.requested.music_ducking_volume_percent,
 			.midi_level_db = app_config.requested.midi_level_db,
 		},
+		.start_mission = launch->mission,
 	};
 	AeronDx5_Configure(&(AeronDx5Config) {
 		.presentation_rect = TieApplication_Dx5PresentationRect,
