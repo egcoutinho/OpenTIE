@@ -9,12 +9,13 @@
 
 #include <math.h>
 
-/* The pictures of TieFighter.ini [Reticle] (Reticle_5 .. Reticle_10), ids in group 12000 of Hud_XWAU.dat. */
+/* The pictures of TieFighter.ini [Reticle] (Reticle_5 .. Reticle_18), ids in group 12000 of Hud_XWAU.dat. */
 #define HUD_GROUP 12000
 #define RETICLE_RING 5265
 #define RETICLE_IN_RANGE 5266
 #define RETICLE_PIP_READY 5269
 #define RETICLE_PIP_RING 5270
+#define RETICLE_THREAT_FIRST 5271 /* four plates: outer left, inner left, inner right, outer right */
 
 /* HUDInnerColor = 0.2, 0.2, 0.22 of TieFighter.ini, as ARGB (craft_hud.c:425). The ring and the pip ring are
  * drawn with it, the in-range ring and the ready dot as they are (hud.c, hud_fixed.c:1004-1100). */
@@ -26,6 +27,12 @@
  * height over 600 and width over 800 (hud_layout.c:70, 150-154). */
 #define RETICLE_RING_WIDTH 64.0f
 #define RETICLE_PIP_WIDTH 8.0f
+#define RETICLE_THREAT_WIDTH 16.0f /* the stock slots 15 to 18 */
+
+/* The colours of a threat plate that is on (hud_fixed.c:1108-1114); off, it has the inner colour. */
+#define RETICLE_THREAT_COLOR 0xff10bc00u  /* green */
+#define RETICLE_LOCKING_COLOR 0xfffcd400u /* yellow */
+#define RETICLE_LOCKED_COLOR 0xffff0000u  /* red */
 
 /* Where the pips sit: 40 reference pixels at the game's 1.44 scale on a 1080 pixel high screen, from the centre
  * (hud.c: g_reticleAimPointDistanceBias, g_flightHudScaleFactor). */
@@ -37,29 +44,23 @@
 #define LASER_LEVER_WAITING 1
 #define LASER_LEVER_COOLDOWN 2
 #define LASER_LEVER_READY 3
-/* The orange and blue lamps are the green dot drawn in one colour (monochrome): the shader gives every texel's
- * brightest channel (217 of 255 for the green dot, in sRGB) times the tint, and this list blends sRGB values
- * (scene_blit.frag.hlsl). The colours below are what the lamp shows on screen; the tint is divided by the dot's
- * 217/255 peak to get them. Both are the pixel of the TIE98 pip in a screenshot: blue (51, 165, 214), and the cooldown lamp (214, 186, 17). */
-#define RETICLE_DOT_PEAK (217.0f / 255.0f)
-#define RETICLE_COOLDOWN_COLOR 0xffd6ba11u /* (214, 186, 17) */
-#define RETICLE_WAITING_COLOR 0xff33a5d6u /* blue */
+/* The orange and blue pips are the green dot drawn in one colour (monochrome): the shader multiplies the tint by
+ * every texel's brightest channel, which is 217 at most in the green dot. All of it is linear light, because the
+ * reticle is drawn into the HDR scene. */
+#define RETICLE_DOT_PEAK 217
+/* The light of the lamp next to the laser bars (picture 1-23 of TieFighterCockpit.dat, the mean of the round part
+ * that the lamp shows) at a light gain of 1. The pip gets the same light, so both have the same orange. */
+static const float k_cooldown_light[3] = { 1.025f, 0.101f, 0.0f };
+#define RETICLE_WAITING_COLOR 0xff33a5d6u /* the blue pip of TIE98 */
 
-static void DrawPicture(const TieCockpitScreens* screens, AeronDrawList2D* list, int id, float cx, float cy,
-						float width, uint32_t argb, float monochrome) {
+/* Draws a picture centred on (cx, cy), multiplied by a linear colour. With `monochrome` 1 the picture only gives
+ * the brightness, and the colour is `rgb`. */
+static void DrawTinted(const TieCockpitScreens* screens, AeronDrawList2D* list, int id, float cx, float cy,
+					   float width, const float rgb[3], float monochrome) {
 	AeronTexture* texture;
 	float uv[4];
 	if (!TieCockpitScreens_GetPicture(screens, HUD_GROUP, id, &texture, uv))
 		return;
-	float r, g, b;
-	if (monochrome > 0.0f) {
-		r = (float)((argb >> 16) & 255u) / 255.0f / RETICLE_DOT_PEAK;
-		g = (float)((argb >> 8) & 255u) / 255.0f / RETICLE_DOT_PEAK;
-		b = (float)(argb & 255u) / 255.0f / RETICLE_DOT_PEAK;
-	} else {
-		TieScene2dSrgb_PalToLinearRgb(argb, &r, &g, &b);
-	}
-	const float a = (float)((argb >> 24) & 255u) / 255.0f;
 	AeronDrawList2DSprite sprite = { 0 };
 	sprite.texture = texture;
 	sprite.src_u0 = uv[0];
@@ -70,15 +71,46 @@ static void DrawPicture(const TieCockpitScreens* screens, AeronDrawList2D* list,
 	sprite.dst_h = width;
 	sprite.dst_x = cx - width * 0.5f;
 	sprite.dst_y = cy - width * 0.5f;
-	sprite.tint[0] = r * a;
-	sprite.tint[1] = g * a;
-	sprite.tint[2] = b * a;
-	sprite.tint[3] = a;
-	/* 1 draws the picture in the one colour of its tint (the ready dot is green; this makes it yellow or orange). */
+	sprite.tint[0] = rgb[0];
+	sprite.tint[1] = rgb[1];
+	sprite.tint[2] = rgb[2];
+	sprite.tint[3] = 1.0f;
 	sprite.monochrome = monochrome;
 	sprite.blend = AERON_BLIT2D_BLEND_PMA;
 	sprite.filter = AERON_BLIT2D_FILTER_LINEAR;
 	AeronDrawList_AddSprite(list, &sprite);
+}
+
+static void DrawPicture(const TieCockpitScreens* screens, AeronDrawList2D* list, int id, float cx, float cy,
+						float width, uint32_t argb) {
+	float rgb[3];
+	TieScene2dSrgb_PalToLinearRgb(argb, &rgb[0], &rgb[1], &rgb[2]);
+	DrawTinted(screens, list, id, cx, cy, width, rgb, 0.0f);
+}
+
+/* The ready dot in another colour: `light` is the light of its brightest texels. */
+static void DrawPip(const TieCockpitScreens* screens, AeronDrawList2D* list, float cx, float cy, float width,
+					const float light[3]) {
+	const float peak = TieScene2dSrgb_ByteToLinear(RETICLE_DOT_PEAK);
+	const float rgb[3] = { light[0] / peak, light[1] / peak, light[2] / peak };
+	DrawTinted(screens, list, RETICLE_PIP_READY, cx, cy, width, rgb, 1.0f);
+}
+
+/* The four plates above the ring: a fighter's lasers, a turret and a beam aimed at the player, and a missile being
+ * locked or already locked (hud_fixed.c fixed_build_reticle_threats). `unit` is the HUD scale. */
+static void DrawThreats(const TieCockpitScreens* screens, AeronDrawList2D* list, const TieHudState* hud, float cx,
+						float cy, float unit) {
+	static const float dx[4] = { -18.0f, -8.0f, 9.0f, 19.0f }, dy[4] = { -28.0f, -33.0f, -33.0f, -28.0f };
+	const int missile = hud->instruments[TIE_HUDI_WARN_IMPACT].value;
+	const uint32_t colors[4] = {
+		hud->instruments[TIE_HUDI_WARN_INCOMING].value > 0 ? RETICLE_THREAT_COLOR : RETICLE_INNER_COLOR,
+		hud->instruments[TIE_HUDI_WARN_LOCK].value > 0 ? RETICLE_THREAT_COLOR : RETICLE_INNER_COLOR,
+		RETICLE_INNER_COLOR, /* no craft in the game uses a beam on the player */
+		missile > 1 ? RETICLE_LOCKED_COLOR : missile == 1 ? RETICLE_LOCKING_COLOR : RETICLE_INNER_COLOR,
+	};
+	for (int i = 0; i < 4; ++i)
+		DrawPicture(screens, list, RETICLE_THREAT_FIRST + i, cx + dx[i] * unit, cy + dy[i] * unit,
+					RETICLE_THREAT_WIDTH * unit, colors[i]);
 }
 
 void TieCockpitReticle_Record(const TieCockpitScreens* screens, AeronDrawList2D* list, const TieSnapshot* snap,
@@ -112,10 +144,12 @@ void TieCockpitReticle_Record(const TieCockpitScreens* screens, AeronDrawList2D*
 	const float unit = scale_h < scale_w ? scale_h : scale_w;
 	const float ring_w = RETICLE_RING_WIDTH * unit, pip_w = RETICLE_PIP_WIDTH * unit;
 
-	DrawPicture(screens, list, RETICLE_RING, cx, cy, ring_w, RETICLE_INNER_COLOR, 0.0f);
+	DrawPicture(screens, list, RETICLE_RING, cx, cy, ring_w, RETICLE_INNER_COLOR);
 	/* In range of the target: the engine's own flag for it (a lock in laser mode, panel.c:1537-1544). */
 	if (hud->lock_present)
-		DrawPicture(screens, list, RETICLE_IN_RANGE, cx, cy, ring_w, RETICLE_UNTINTED, 0.0f);
+		DrawPicture(screens, list, RETICLE_IN_RANGE, cx, cy, ring_w, RETICLE_UNTINTED);
+
+	DrawThreats(screens, list, hud, cx, cy, unit);
 
 	/* One pip per laser, towards its hardpoint as seen from the pilot's eye (hud.c:3440-3470): the direction in
 	 * the screen's right and up plane, normalized, at a fixed distance from the centre. */
@@ -127,6 +161,10 @@ void TieCockpitReticle_Record(const TieCockpitScreens* screens, AeronDrawList2D*
 	int groups = hud->weapon_group_cnt;
 	if (groups > TIE_MAX_WEAPON_GROUPS)
 		groups = TIE_MAX_WEAPON_GROUPS;
+	const float gain = TieFlightCockpit3d_LightGain(); /* the lamp's light follows it too */
+	const float cooldown[3] = { k_cooldown_light[0] * gain, k_cooldown_light[1] * gain, k_cooldown_light[2] * gain };
+	float waiting[3];
+	TieScene2dSrgb_PalToLinearRgb(RETICLE_WAITING_COLOR, &waiting[0], &waiting[1], &waiting[2]);
 	for (int g = 0; g < groups; ++g) {
 		const float right = (float)hud->laser_hardpoint[g][0] * metres - eye[0];
 		const float up = (float)hud->laser_hardpoint[g][1] * metres - eye[2];
@@ -135,14 +173,14 @@ void TieCockpitReticle_Record(const TieCockpitScreens* screens, AeronDrawList2D*
 			continue;
 		const float px = cx + right / length * offset;
 		const float py = cy - up / length * offset;
-		DrawPicture(screens, list, RETICLE_PIP_RING, px, py, pip_w, RETICLE_INNER_COLOR, 0.0f);
+		DrawPicture(screens, list, RETICLE_PIP_RING, px, py, pip_w, RETICLE_INNER_COLOR);
 		const int index = TIE_HUDI_WEAPON_FIRE_FIRST + g;
 		const int lever = index <= TIE_HUDI_WEAPON_FIRE_LAST ? hud->instruments[index].value : 0;
 		if (lever == LASER_LEVER_READY)
-			DrawPicture(screens, list, RETICLE_PIP_READY, px, py, pip_w, RETICLE_UNTINTED, 0.0f);
+			DrawPicture(screens, list, RETICLE_PIP_READY, px, py, pip_w, RETICLE_UNTINTED);
 		else if (lever == LASER_LEVER_COOLDOWN)
-			DrawPicture(screens, list, RETICLE_PIP_READY, px, py, pip_w, RETICLE_COOLDOWN_COLOR, 1.0f);
+			DrawPip(screens, list, px, py, pip_w, cooldown);
 		else if (lever == LASER_LEVER_WAITING)
-			DrawPicture(screens, list, RETICLE_PIP_READY, px, py, pip_w, RETICLE_WAITING_COLOR, 1.0f);
+			DrawPip(screens, list, px, py, pip_w, waiting);
 	}
 }

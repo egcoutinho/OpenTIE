@@ -348,16 +348,18 @@ void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap
 /* From the pilot's eye, in the model's axes: x right, y forward, z up, metres. */
 static const float k_lamp_offset_m[3] = { 0.0f, -0.25f, 0.40f };
 
-static void TieFlightCockpit3d_AddLamp(AeronScene3D* scene, const TieCockpit3dSlot* s, const float transform[16]) {
-	const float power_w = TIE_COCKPIT3D_LAMP_POWER_W;
+static const float k_lamp_color[3] = { 1.0f, 0.95f, 0.85f };
+
+/* Adds a point light of `power_w` watts and a linear colour to the cabin, `offset` metres from the pilot's eye. */
+static void TieFlightCockpit3d_AddCabinLight(AeronScene3D* scene, const TieCockpit3dSlot* s,
+											 const float transform[16], const float offset[3], const float color[3],
+											 float power_w) {
 	AeronFlightLight lamp;
 	memset(&lamp, 0, sizeof lamp);
-	lamp.position.x = s->eye[0] + k_lamp_offset_m[0];
-	lamp.position.y = s->eye[1] + k_lamp_offset_m[1];
-	lamp.position.z = s->eye[2] + k_lamp_offset_m[2];
-	lamp.color[0] = 1.0f;
-	lamp.color[1] = 0.95f;
-	lamp.color[2] = 0.85f;
+	lamp.position.x = s->eye[0] + offset[0];
+	lamp.position.y = s->eye[1] + offset[1];
+	lamp.position.z = s->eye[2] + offset[2];
+	memcpy(lamp.color, color, sizeof lamp.color);
 	lamp.intensity = power_w * AERON_SCENE_LUMENS_PER_WATT / (4.0f * 3.14159265f);
 	lamp.range = TIE_COCKPIT3D_LAMP_RANGE_M;
 	lamp.shape = AERON_FLIGHT_LIGHT_POINT;
@@ -557,8 +559,32 @@ void TieFlightCockpit3d_UpdateExposure(AeronScene3D* scene, const TieSnapshot* s
 
 float TieFlightCockpit3d_LightGain(void) { return g_cockpit3d.light_gain > 0.0f ? g_cockpit3d.light_gain : 1.0f; }
 
-/* The states of the cockpit's animated materials that the targeting computer sets (material_anim_layout.hlsli). */
-enum { STATE_BROKEN_CMD = 13, STATE_LASER_LOCK = 26, STATE_TARGET = 30 };
+/* The states of the cockpit's animated materials that the game sets (material_anim_layout.hlsli). */
+enum {
+	STATE_THREAT_LASER = 0,
+	STATE_THREAT_TURRET = 1,
+	STATE_THREAT_MISSILE_LOCKING = 3,
+	STATE_THREAT_MISSILE_LOCKED = 4,
+	STATE_CANNON_1 = 5,
+	STATE_CANNON_2 = 6,
+	STATE_BROKEN_CMD = 13,
+	STATE_BROKEN_SENSORS = 18,
+	STATE_BROKEN_LASER_RECHARGE = 19,
+	STATE_HULL_25 = 23,
+	STATE_HULL_50 = 24,
+	STATE_HULL_75 = 25,
+	STATE_LASER_LOCK = 26,
+	STATE_TARGET = 30
+};
+
+/* The bits of TieHudState.working_subsystems. The two halves of the lasers and of the sensors break together
+ * (collide.c, instrumentdisable). */
+enum {
+	SUBSYSTEM_LASERS = 0x006,
+	SUBSYSTEM_SENSORS = 0x180,
+	SUBSYSTEM_LASER_RECHARGE = 0x200,
+	SUBSYSTEM_SHIELD_RECHARGE = 0x800
+};
 
 /* The frame of the laser lever of a gun that is cooling down, and of one that is ready (panel.c:1496-1525). */
 enum { LEVER_COOLDOWN = 2, LEVER_READY = 3 };
@@ -581,8 +607,103 @@ static bool TieFlightCockpit3d_LaserLock(const TieHudState* hud) {
 	return lock;
 }
 
-/* The state of the cockpit's animated materials: the targeting computer's cover opens with a target, shows the lock,
- * and shows static when it is broken (OpenXWA's fl_update_material_states, flight.c). */
+/* The value of one of the classic panel's three warning lamps (panel_updateweaponwarnings), 0 while it is off. The
+ * panel leaves them as they were in hyperspace and once the craft is lost, so they count as off there. */
+static int TieFlightCockpit3d_WarningLamp(const TieSnapshot* snap, int lamp) {
+	const TieHudState* hud = &snap->hud;
+	const bool flying = snap->hyperspace.phase == 0 && hud->hull_damage < hud->hull_max;
+	const int value = hud->instruments[lamp].value; /* -1 until the panel paints it */
+	return flying && value > 0 ? value : 0;
+}
+
+/* The states of the warning lights: who has the player in its sights, the guns that fire next, what is broken and
+ * how much hull is left (OpenXWA's fl_update_material_states, fl_cannons_ready, fl_broken_states and fl_hull_stage,
+ * flight.c). */
+static uint32_t TieFlightCockpit3d_WarningStates(const TieSnapshot* snap) {
+	const TieHudState* hud = &snap->hud;
+	uint32_t states = 0;
+
+	/* While a missile is being locked, the lamp is 1 every other quarter of a second; once locked it stays at 2. */
+	const int missile = TieFlightCockpit3d_WarningLamp(snap, TIE_HUDI_WARN_IMPACT);
+	if (TieFlightCockpit3d_WarningLamp(snap, TIE_HUDI_WARN_INCOMING))
+		states |= 1u << STATE_THREAT_LASER;
+	if (TieFlightCockpit3d_WarningLamp(snap, TIE_HUDI_WARN_LOCK))
+		states |= 1u << STATE_THREAT_TURRET;
+	if (missile)
+		states |= 1u << (missile == 1 ? STATE_THREAT_MISSILE_LOCKING : STATE_THREAT_MISSILE_LOCKED);
+
+	/* The TIE Fighter's cockpit has one lamp for the gun on the right and one for the gun on the left. */
+	const bool lasers_work = (hud->working_subsystems & SUBSYSTEM_LASERS) == SUBSYSTEM_LASERS;
+	for (int g = 0; lasers_work && g < hud->weapon_group_cnt && TIE_HUDI_WEAPON_FIRE_FIRST + g <= TIE_HUDI_WEAPON_FIRE_LAST;
+		 ++g) {
+		const int lever = hud->instruments[TIE_HUDI_WEAPON_FIRE_FIRST + g].value;
+		if (lever == LEVER_READY || lever == LEVER_COOLDOWN)
+			states |= 1u << (hud->laser_hardpoint[g][0] > 0 ? STATE_CANNON_1 : STATE_CANNON_2);
+	}
+
+	if ((hud->working_subsystems & SUBSYSTEM_SENSORS) != SUBSYSTEM_SENSORS)
+		states |= 1u << STATE_BROKEN_SENSORS;
+	if (!(hud->working_subsystems & SUBSYSTEM_LASER_RECHARGE))
+		states |= 1u << STATE_BROKEN_LASER_RECHARGE;
+
+	if (hud->hull_max > 0) {
+		const float hull = 100.0f * (1.0f - (float)hud->hull_damage / (float)hud->hull_max);
+		if (hull <= 25.0f)
+			states |= 1u << STATE_HULL_25;
+		else if (hull <= 50.0f)
+			states |= 1u << STATE_HULL_50;
+		else if (hull <= 75.0f)
+			states |= 1u << STATE_HULL_75;
+	}
+	return states;
+}
+
+/* The two lights that warn the pilot, at the pilot's eye (XWA's g_cockpitLights, flight_light.c:340-363, with the
+ * power OpenXWA gives them, config.yaml cockpit_lights). The colours are linear. */
+#define TIE_COCKPIT3D_WARNING_POWER_W 400.0f
+#define TIE_COCKPIT3D_TICKS_PER_SECOND 236.0
+
+typedef struct TieCockpit3dWarningLight {
+	float color[3];
+	float cycle_ticks; /* the light is on for the first half of each cycle */
+	float fade;		   /* the part of a half cycle that it takes to come on, and to go out */
+} TieCockpit3dWarningLight;
+
+static const TieCockpit3dWarningLight k_hull_critical = { { 1.0f, 0.0f, 0.0f }, 236.0f, 0.75f };
+static const TieCockpit3dWarningLight k_missile_lock = { { 0.448f, 0.604f, 0.010f }, 177.0f, 0.25f };
+
+/* How bright a warning light is now, 0 to 1 (OpenXWA fl_add_cockpit_lights). */
+static float TieFlightCockpit3d_WarningBlink(const TieCockpit3dWarningLight* light, double seconds) {
+	const double cycles = seconds * TIE_COCKPIT3D_TICKS_PER_SECOND / light->cycle_ticks;
+	const float phase = (float)(cycles - floor(cycles));
+	const bool going_out = phase > 0.5f;
+	const float t = (going_out ? phase - 0.5f : phase) * 2.0f / light->fade;
+	const float level = t < 1.0f ? t : 1.0f;
+	return going_out ? 1.0f - level : level;
+}
+
+static void TieFlightCockpit3d_AddWarningLight(AeronScene3D* scene, const TieCockpit3dSlot* s,
+											   const float transform[16], const TieCockpit3dWarningLight* light,
+											   double seconds) {
+	static const float at_the_eye[3] = { 0.0f, 0.0f, 0.0f };
+	const float power_w = TIE_COCKPIT3D_WARNING_POWER_W * TieFlightCockpit3d_WarningBlink(light, seconds);
+	if (power_w > 0.0f)
+		TieFlightCockpit3d_AddCabinLight(scene, s, transform, at_the_eye, light->color, power_w);
+}
+
+/* The last third of the hull with the shields down (hud.c:10365-10383). */
+static bool TieFlightCockpit3d_HullCritical(const TieHudState* hud) {
+	const int third = hud->hull_max / 3;
+	if (third <= 0 || hud->hull_damage / third != 2)
+		return false;
+	/* A craft without a shield generator has no shield recharge (create.c). */
+	if (!(hud->installed_subsystems & SUBSYSTEM_SHIELD_RECHARGE))
+		return true;
+	return hud->shield_leds[0] + hud->shield_leds[1] + hud->shield_leds[2] + hud->shield_leds[3] == 0;
+}
+
+/* The state of the cockpit's animated materials: the warning lights, and the targeting computer, whose cover opens
+ * with a target, shows the lock, and shows static when it is broken (OpenXWA's fl_update_material_states, flight.c). */
 static const AeronSceneMaterialAnim* TieFlightCockpit3d_MaterialAnim(const TieSnapshot* snap,
 																	 double animation_seconds) {
 	static AeronSceneMaterialAnim anim;
@@ -596,7 +717,7 @@ static const AeronSceneMaterialAnim* TieFlightCockpit3d_MaterialAnim(const TieSn
 	const TieHudState* hud = &snap->hud;
 	const bool visible = TieFlightTargetDisplay_Visible(snap);
 	const bool lock = visible && TieFlightCockpit3d_LaserLock(hud);
-	uint32_t states = 0;
+	uint32_t states = TieFlightCockpit3d_WarningStates(snap);
 	if ((hud->installed_subsystems & 1u) && !(hud->working_subsystems & 1u))
 		states |= 1u << STATE_BROKEN_CMD;
 	else if (visible || hud->training.active)
@@ -699,6 +820,12 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, dou
 	if (TieFlightCockpit3d_BuildTable(s->mesh, stick, throttle, &g_cockpit3d.table))
 		in.mesh_table = &g_cockpit3d.table;
 	AeronScene_AddMeshInstance(scene, &in);
-	if (s->has_eye)
-		TieFlightCockpit3d_AddLamp(scene, s, in.transform);
+	if (!s->has_eye)
+		return;
+	TieFlightCockpit3d_AddCabinLight(scene, s, in.transform, k_lamp_offset_m, k_lamp_color,
+									 TIE_COCKPIT3D_LAMP_POWER_W);
+	if (TieFlightCockpit3d_HullCritical(&snap->hud))
+		TieFlightCockpit3d_AddWarningLight(scene, s, in.transform, &k_hull_critical, animation_seconds);
+	if (TieFlightCockpit3d_WarningLamp(snap, TIE_HUDI_WARN_IMPACT))
+		TieFlightCockpit3d_AddWarningLight(scene, s, in.transform, &k_missile_lock, animation_seconds);
 }

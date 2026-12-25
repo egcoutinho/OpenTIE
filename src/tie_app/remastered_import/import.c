@@ -43,7 +43,7 @@
 /* Raise it when a change makes the same TFTC-C files give different explosion output. */
 #define TIE_REMASTER_EXPLOSIONS_VERSION 5
 /* Raise it when a change makes the same TFTC-C files give different cockpit models. */
-#define TIE_REMASTER_COCKPIT_VERSION 7
+#define TIE_REMASTER_COCKPIT_VERSION 8
 /* Raise it when a change makes the same TFTC-C files give different ship models. */
 #define TIE_REMASTER_SHIPS_VERSION 1
 /* TFTC-C's explosion pictures play one every 64 ms, as OpenXWA's importer bakes them. */
@@ -599,6 +599,8 @@ static const struct {
 	 * frames 65, 66, 69 and 70, and a frame number above 64 is the picture's ordinal in the group, not frame * 100
 	 * (the ids are read from Hud_XWAU.dat). */
 	{ 12000, 5265 }, { 12000, 5266 }, { 12000, 5269 }, { 12000, 5270 },
+	/* The reticle's four threat plates: Reticle_15 to Reticle_18 name the frames 71 to 74. */
+	{ 12000, 5271 }, { 12000, 5272 }, { 12000, 5273 }, { 12000, 5274 },
 	/* The outlines of the craft that have a 3D cockpit: the TIE Fighter, Interceptor, Bomber, Avenger (the
 	 * TIE Advanced slot in TFTC-C), Defender, Missile Boat and Assault Gunboat. */
 	{ 26000, 500 }, { 26000, 600 }, { 26000, 700 }, { 26000, 800 }, { 26000, 900 }, { 26000, 1200 },

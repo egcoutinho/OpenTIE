@@ -3,8 +3,8 @@
 
 /* The reticle of the Remastered 3D cockpit, drawn the way OpenXWA draws it in a TFTC craft (hud.c
  * Hud_DrawReticle3D, hud_fixed.c fixed_emit_reticle_group): the ring, the in-range ring, and for each laser a
- * pip that sits towards its hardpoint and shows whether the laser is ready. Missiles and the threat icons are not
- * drawn yet. */
+ * pip that sits towards its hardpoint and shows whether the laser is ready, and four plates that light up when
+ * somebody aims at the player. Missiles are not drawn yet. */
 
 #include "aeron/scene/draw_list2d.h"
 
