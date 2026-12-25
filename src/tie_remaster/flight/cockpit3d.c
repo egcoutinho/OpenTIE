@@ -2,6 +2,7 @@
 #include "tie_remaster/flight/cockpit/screen_sources.h"
 
 #include "aeron/aeron.h"
+#include "aeron/asset/flight_emissive_light.h"
 #include "aeron/asset/flight_model.h"
 #include "aeron/asset/flight_names.h"
 #include "aeron/asset/opt_model.h"
@@ -30,6 +31,18 @@
  * starts with the craft's prefix. Only the TIE Fighter has a cooked cockpit
  * for now; the other craft keep their 2D cockpit. */
 #define TIE_COCKPIT3D_EMISSION_EV100 15.0f /* OpenXWA exposure.ev100 */
+/* The radiance of a white image in OpenXWA (XwaRemaster_ClassicRadiance). It is 1 in this renderer. */
+#define TIE_COCKPIT3D_CLASSIC_RADIANCE 59.2056f
+/* The limits of TieFlightCockpit3d_LightGain, from the meter's own limits. */
+#define TIE_COCKPIT3D_GAIN_MIN 0.5f  /* max_ev100 16 */
+#define TIE_COCKPIT3D_GAIN_MAX 2.83f /* min_ev100 13.5 */
+
+/* The light that the cockpit's lamps and screens cast on the cabin: OpenXWA's cockpit_light.brightness, which
+ * multiplies the light that the import baked. */
+#define TIE_COCKPIT3D_BAKED_LIGHT_BRIGHTNESS 11.0f
+/* The baked light is made this much brighter when it is loaded, and the strength that draws it this much lower:
+ * brightness times gain would pass Aeron's limit for the strength, 16. */
+#define TIE_COCKPIT3D_BAKED_LIGHT_SCALE 8.0f
 
 typedef struct TieCockpit3dEntry {
 	const char* view_prefix;
@@ -277,6 +290,56 @@ void TieFlightCockpit3d_AdjustCamera(const TieSnapshot* snap, TieCameraState* ca
 	camera->screen_y_offset_ndc = (k_entries[index].gunsight_y - frac_y) / (frac_h * 0.5f) - 1.0f;
 }
 
+/* A positive half float, and back. */
+static float TieFlightCockpit3d_HalfToFloat(uint16_t half) {
+	const int exponent = half >> 10 & 31;
+	const float mantissa = (float)(half & 1023);
+	return exponent ? ldexpf(1024.0f + mantissa, exponent - 25) : ldexpf(mantissa, -24);
+}
+
+static uint16_t TieFlightCockpit3d_FloatToHalf(float value) {
+	if (value >= 65504.0f)
+		return 0x7BFF;
+	if (value < ldexpf(1.0f, -14))
+		return (uint16_t)lroundf(ldexpf(value, 24));
+	int exponent;
+	frexpf(value, &exponent);
+	/* Rounding up to the next power of two carries into the exponent. */
+	return (uint16_t)(((exponent + 14) << 10) + lroundf(ldexpf(value, 11 - exponent)) - 1024);
+}
+
+/* Puts the baked light of the lamps and the screens in this renderer's units, as Prepare does with the materials.
+ * TieFlightCockpit3d_LightGain changes the light with the strength (TieFlightCockpit3d_BakedLight). The screens' image
+ * already has the gain in it, so theirs is divided by the highest gain: it is right in dark space, and too weak where
+ * the gain is lower. The screens give about 2% of the cabin's light. */
+static void TieFlightCockpit3d_ScaleBakedLight(AeronFlightEmissiveLight* light, float emission_exposure) {
+	const float lamp_scale = TIE_COCKPIT3D_BAKED_LIGHT_SCALE * emission_exposure;
+	const float screen_scale = TIE_COCKPIT3D_BAKED_LIGHT_SCALE / TIE_COCKPIT3D_GAIN_MAX;
+	for (uint32_t e = 0; e < light->entry_count; ++e) {
+		AeronFlightEmissiveEntry* entry = &light->entries[e];
+		const bool screen = light->emitters[entry->emitter].kind == AERON_FLIGHT_EMISSIVE_SCREEN;
+		const float scale = TieFlightCockpit3d_HalfToFloat(entry->scale) * (screen ? screen_scale : lamp_scale);
+		entry->scale = TieFlightCockpit3d_FloatToHalf(scale);
+	}
+	/* The frames that are images, such as the targeting computer's cover, hold their colour from 0 to 1, and Aeron
+	 * multiplies it by the radiance of a white image. That is 1 here, but lamp_scale expects OpenXWA's. A row is its
+	 * flags, then the colour of each lamp group. */
+	uint32_t* row = light->table;
+	for (uint32_t m = 0; m < light->anim_material_count; ++m) {
+		const uint32_t colours = 3u * light->anim_materials[m].group_count;
+		for (uint32_t r = 0; r < light->anim_materials[m].row_count; ++r, row += 1u + colours) {
+			if (!(row[0] & AERON_FLIGHT_EMISSIVE_LIGHT_ROW_COLOUR_FRAME))
+				continue;
+			for (uint32_t c = 1; c <= colours; ++c) {
+				float colour;
+				memcpy(&colour, &row[c], sizeof colour);
+				colour *= TIE_COCKPIT3D_CLASSIC_RADIANCE;
+				memcpy(&row[c], &colour, sizeof colour);
+			}
+		}
+	}
+}
+
 void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap) {
 	if (!cmd || !g_cockpit3d.enabled || !TieRemasteredMode_Active())
 		return;
@@ -313,6 +376,8 @@ void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap
 		s->model.render.materials[m].emissive_strength *= emission_exposure;
 	for (uint32_t f = 0; f < s->model.render.flipbook_count; ++f)
 		s->model.render.flipbooks[f].emissive_strength *= emission_exposure;
+	if (s->model.emissive_light)
+		TieFlightCockpit3d_ScaleBakedLight(s->model.emissive_light, emission_exposure);
 	const AeronSceneMeshCreateInfo create = { .model = &s->model,
 											  .debug_name = "cockpit3d",
 											  .effect_atlas = g_cockpit3d.atlas };
@@ -333,16 +398,19 @@ void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap
 	if (!s->has_eye)
 		TieFlightCockpit3d_EyeFromTable(s, table_eye);
 	s->ready = true;
-	Aeron_LogInfo("tie.cockpit3d", "loaded %s: %u vertices, %u primitives, %u materials, eye (%.3f, %.3f, %.3f) m",
-				  path, s->mesh->vertex_count, s->mesh->total_prim_count, s->mesh->material_count, s->eye[0],
-				  s->eye[1], s->eye[2]);
+	Aeron_LogInfo("tie.cockpit3d",
+				  "loaded %s: %u vertices, %u primitives, %u materials, eye (%.3f, %.3f, %.3f) m, %s cabin light", path,
+				  s->mesh->vertex_count, s->mesh->total_prim_count, s->mesh->material_count, s->eye[0], s->eye[1],
+				  s->eye[2], s->mesh->emissive_light ? "baked" : "no baked");
 }
 
-/* A small lamp in the cabin. OpenXWA's cockpits are dark inside too (it only lights them with screens and
- * warning lamps), so the cabin gets one point light above and behind the pilot's head, as a Blender point light
+/* A small white lamp in the cabin, which OpenXWA doesn't have: there, only the cockpit's own lamps and screens light
+ * the cabin, and it is very dark. It is one point light above and behind the pilot's head, as a Blender point light
  * of P watts: P * 683 / (4 pi) candela (flight.c:5906). OpenXWA shows watts at exposure.ev100 15, and this
  * renderer presents at exposure 1.0, so the same factor goes into the intensity, as for the emission above. */
-#define TIE_COCKPIT3D_LAMP_POWER_W 400.0f
+#define TIE_COCKPIT3D_LAMP_POWER_W 100.0f
+/* The lamp of a cockpit without baked light, where nothing else lights the cabin. */
+#define TIE_COCKPIT3D_LAMP_ALONE_POWER_W 400.0f
 #define TIE_COCKPIT3D_STICK_EASE_S 0.35f /* time constant of the drawn stick following the game's, in seconds */
 #define TIE_COCKPIT3D_LAMP_RANGE_M 2.0f /* the cabin is about 1.8 x 2.2 x 2.8 m */
 /* From the pilot's eye, in the model's axes: x right, y forward, z up, metres. */
@@ -368,6 +436,22 @@ static void TieFlightCockpit3d_AddCabinLight(AeronScene3D* scene, const TieCockp
 	if (AeronScene_FlightLight(&lamp, transform, AERON_OPT_UNITS_PER_METER,
 							   TieFlightCockpit3d_LightGain() * exposure / AERON_SCENE_LUMENS_PER_WATT, 1.0f, &light))
 		AeronScene_AddLight(scene, &light);
+}
+
+/* Lights the cabin with the baked light of the cockpit's lamps and screens. Returns false when the model has none. */
+static bool TieFlightCockpit3d_BakedLight(AeronScene3D* scene, const TieCockpit3dSlot* s, AeronSceneMeshInstance* in) {
+	if (!s->mesh->emissive_light)
+		return false;
+	/* The strengths of the ships' own light stay at Aeron's defaults. */
+	const AeronSceneEmissiveLightSettings settings = {
+		.strength = TIE_COCKPIT3D_BAKED_LIGHT_BRIGHTNESS * TieFlightCockpit3d_LightGain() /
+					TIE_COCKPIT3D_BAKED_LIGHT_SCALE,
+		.static_strength = 1.0f,
+		.static_levels = AERON_GLTF_MAX_LODS,
+	};
+	AeronScene_SetEmissiveLightSettings(scene, &settings);
+	in->emissive_light = 1;
+	return true;
 }
 
 /* The 3x4 affine helpers of OpenXWA's ship.c (877-915). */
@@ -510,10 +594,6 @@ static void TieFlightCockpit3d_Sway(const float right[3], const float forward[3]
  * the meter only supplies a number: the cockpit's light is multiplied by 2^(anchor - EV), the ratio of the two
  * exposures, and nothing else in the frame changes. The scene here is in classic units (white is 1) where OpenXWA's
  * is 59.2056 times brighter (XwaRemaster_ClassicRadiance), so every EV of the meter moves down by log2 of that. */
-#define TIE_COCKPIT3D_CLASSIC_RADIANCE 59.2056f
-#define TIE_COCKPIT3D_GAIN_MIN 0.5f  /* the meter's own limits, max_ev100 16 */
-#define TIE_COCKPIT3D_GAIN_MAX 2.83f /* min_ev100 13.5 */
-
 void TieFlightCockpit3d_UpdateExposure(AeronScene3D* scene, const TieSnapshot* snap) {
 	if (!scene)
 		return;
@@ -819,11 +899,12 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, dou
 	const float throttle = (float)snap->hud.throttle_speed / 65535.0f;
 	if (TieFlightCockpit3d_BuildTable(s->mesh, stick, throttle, &g_cockpit3d.table))
 		in.mesh_table = &g_cockpit3d.table;
+	const bool baked_light = TieFlightCockpit3d_BakedLight(scene, s, &in);
 	AeronScene_AddMeshInstance(scene, &in);
 	if (!s->has_eye)
 		return;
 	TieFlightCockpit3d_AddCabinLight(scene, s, in.transform, k_lamp_offset_m, k_lamp_color,
-									 TIE_COCKPIT3D_LAMP_POWER_W);
+									 baked_light ? TIE_COCKPIT3D_LAMP_POWER_W : TIE_COCKPIT3D_LAMP_ALONE_POWER_W);
 	if (TieFlightCockpit3d_HullCritical(&snap->hud))
 		TieFlightCockpit3d_AddWarningLight(scene, s, in.transform, &k_hull_critical, animation_seconds);
 	if (TieFlightCockpit3d_WarningLamp(snap, TIE_HUDI_WARN_IMPACT))

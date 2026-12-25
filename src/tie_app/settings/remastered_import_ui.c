@@ -19,6 +19,8 @@
 #define IMPORT_EXPLOSION_SHARE 0.30f
 /* The cockpits convert and cook seven models; a guess until it is measured. */
 #define IMPORT_COCKPIT_SHARE 0.10f
+/* The light of the cockpit's lamps, about a minute; a guess until it is measured. */
+#define IMPORT_COCKPIT_LIGHT_SHARE 0.10f
 /* The ships convert and cook too; a guess until it is measured. */
 #define IMPORT_SHIP_SHARE 0.10f
 #define IMPORT_FINISH_SHARE 0.02f
@@ -105,18 +107,21 @@ static float Progress(void) {
 		0.0f,
 		0.0f,
 		IMPORT_MUSIC_SHARE,
-		1.0f - IMPORT_FINISH_SHARE - IMPORT_SHIP_SHARE - IMPORT_COCKPIT_SHARE - IMPORT_EXPLOSION_SHARE,
-		1.0f - IMPORT_FINISH_SHARE - IMPORT_SHIP_SHARE - IMPORT_COCKPIT_SHARE,
+		1.0f - IMPORT_FINISH_SHARE - IMPORT_SHIP_SHARE - IMPORT_COCKPIT_LIGHT_SHARE - IMPORT_COCKPIT_SHARE -
+			IMPORT_EXPLOSION_SHARE,
+		1.0f - IMPORT_FINISH_SHARE - IMPORT_SHIP_SHARE - IMPORT_COCKPIT_LIGHT_SHARE - IMPORT_COCKPIT_SHARE,
+		1.0f - IMPORT_FINISH_SHARE - IMPORT_SHIP_SHARE - IMPORT_COCKPIT_LIGHT_SHARE,
 		1.0f - IMPORT_FINISH_SHARE - IMPORT_SHIP_SHARE,
 		1.0f - IMPORT_FINISH_SHARE
 	};
 	static const float span[TIE_REMASTER_PHASE_COUNT] = {
 		0.0f,
 		IMPORT_MUSIC_SHARE,
-		1.0f - IMPORT_MUSIC_SHARE - IMPORT_EXPLOSION_SHARE - IMPORT_COCKPIT_SHARE - IMPORT_SHIP_SHARE -
-			IMPORT_FINISH_SHARE,
+		1.0f - IMPORT_MUSIC_SHARE - IMPORT_EXPLOSION_SHARE - IMPORT_COCKPIT_SHARE - IMPORT_COCKPIT_LIGHT_SHARE -
+			IMPORT_SHIP_SHARE - IMPORT_FINISH_SHARE,
 		IMPORT_EXPLOSION_SHARE,
 		IMPORT_COCKPIT_SHARE,
+		IMPORT_COCKPIT_LIGHT_SHARE,
 		IMPORT_SHIP_SHARE,
 		IMPORT_FINISH_SHARE
 	};
@@ -263,7 +268,9 @@ static void DrawRunning(AeronUiContext* ui) {
 	AeronUi_Spacer(ui, 8.0f);
 
 	if (g_import.stopping) {
-		AeronUi_Help(ui, "Stopping...");
+		AeronUi_Help(ui, phase == TIE_REMASTER_PHASE_COCKPIT_LIGHT
+							 ? "Stopping... The cockpit light has to finish first; it takes about a minute."
+							 : "Stopping...");
 	} else if (g_import.confirm_stop) {
 		AeronUi_Error(ui, g_import.staged ? "Stop the import? The new import is discarded and the current one is kept."
 										  : "Stop the import? The folder keeps the files written so far.");

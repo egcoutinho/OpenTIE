@@ -1,7 +1,9 @@
 #include "tie_app/remastered_import/import.h"
 
 #include "cJSON.h"
+#include "cnn.h"
 #include "effect_library.h"
+#include "emissive_light.h"
 #include "env_bake.h"
 #include "flat_flipbook.h"
 #include "gltf_cook.h"
@@ -9,6 +11,7 @@
 #include "model_conversion.h"
 #include "opt_gltf.h"
 #include "opt_gltf_write.h"
+#include "tool_log.h"
 #include "tool_threads.h"
 #include "util.h"
 #include "xwau_config.h"
@@ -20,6 +23,8 @@
 
 #include "tie_app/remastered_import/cockpit_names.h"
 
+#include <aeron/asset/opt_model.h>
+#include <aeron/log.h>
 #include <aeron/paths.h>
 #include <aeron/sync.h>
 
@@ -43,7 +48,7 @@
 /* Raise it when a change makes the same TFTC-C files give different explosion output. */
 #define TIE_REMASTER_EXPLOSIONS_VERSION 5
 /* Raise it when a change makes the same TFTC-C files give different cockpit models. */
-#define TIE_REMASTER_COCKPIT_VERSION 8
+#define TIE_REMASTER_COCKPIT_VERSION 9
 /* Raise it when a change makes the same TFTC-C files give different ship models. */
 #define TIE_REMASTER_SHIPS_VERSION 1
 /* TFTC-C's explosion pictures play one every 64 ms, as OpenXWA's importer bakes them. */
@@ -946,6 +951,77 @@ static bool ImportCockpits(const char* source, const char* target, TieRemasterIm
 	return true;
 }
 
+/* ---- Cockpit light ------------------------------------------------------ */
+
+/* The cockpits whose lamps and screens light the cabin, with the pilot's eye in the model's frame: right, forward and
+ * up, in the units of the game's craft table (the eye of k_entries in cockpit3d.c, with its forward axis reversed). Only
+ * the cockpits that the game draws are here, because each bake takes about a minute. */
+static const struct {
+	const char* name;
+	float eye[3];
+} kLitCockpits[] = {
+	{ "TieFighterCockpit", { 0.0f, 3.0f, 3.0f } },
+};
+
+/* Sends the bake's warnings and errors to the game's log. */
+static void LogBakeLine(void* user, ToolLogLevel level, const char* line) {
+	(void)user;
+	if (level >= TOOL_LOG_WARNING)
+		Aeron_LogWarn("tie.remastered", "%s", line);
+}
+
+/* Bakes the light that the cockpit's lamps and screens cast on the cabin into its GLB, as OpenXWA's mod importer does
+ * (tools/mod_importer/emissive_light.c). A failure leaves the model as it was. */
+static void BakeCockpitLight(AeronEmissiveLightGpu* gpu, const char* name, const char* glb, const char* effects_dir,
+							 const float eye[3], int jobs) {
+	size_t size = 0, lit_size = 0;
+	char* model = ReadWholeFile(glb, &size);
+	if (!model) {
+		Aeron_LogWarn("tie.remastered", "%s: the model can't be read, so its lamps don't light the cabin", name);
+		return;
+	}
+	AeronEmissiveLightHints hints = { .has_eye = true };
+	for (int i = 0; i < 3; ++i)
+		hints.eye[i] = eye[i] / AERON_OPT_UNITS_PER_METER;
+	AeronEmissiveLightReport report = { 0 };
+	uint8_t* lit = NULL;
+	const AeronEmissiveLightResult result =
+		aeron_gltf_cook_emissive_light((const uint8_t*)model, size, effects_dir, &hints, NULL, jobs > 0 ? jobs : 1, gpu,
+									   false, &lit, &lit_size, &report);
+	if (result == AERON_EMISSIVE_LIGHT_BAKED && aeron_gltf_cook_replace_file(glb, lit, lit_size))
+		Aeron_LogInfo("tie.remastered",
+					  "%s: cabin light baked in %.1f s: %u emitters, lightmap %u x %u, %.0f%% of the view is cockpit, "
+					  "%u flipbook frames missing",
+					  name, report.seconds, report.emitters, report.width, report.height, 100.0 * report.surface_share,
+					  report.missing_frames);
+	else
+		Aeron_LogWarn("tie.remastered", "%s: the light bake failed, so its lamps don't light the cabin", name);
+	free(lit);
+	free(model);
+}
+
+/* A bake can't be stopped once it has started, so the import only checks for a cancel between them. */
+static void ImportCockpitLight(const char* target, int jobs, TieRemasterImportProgress* progress) {
+	char path[TIE_REMASTER_PATH_MAX], effects_dir[TIE_REMASTER_PATH_MAX];
+	SetPhase(progress, TIE_REMASTER_PHASE_COCKPIT_LIGHT, 0);
+	ToolLog_SetSink(LogBakeLine, NULL);
+	size_t weights_size = 0;
+	char* weights = cnn_network_path(AERON_EMISSIVE_LIGHT_DENOISER, path, sizeof path)
+						? ReadWholeFile(path, &weights_size)
+						: NULL;
+	AeronEmissiveLightGpu* gpu = weights ? aeron_emissive_light_gpu_open(weights, weights_size) : NULL;
+	if (!gpu)
+		Aeron_LogWarn("tie.remastered", "The cockpit's lamps don't light the cabin: %s",
+					  weights ? "the GPU can't bake their light" : AERON_EMISSIVE_LIGHT_DENOISER " can't be read");
+	free(weights);
+	const bool ready = gpu && PathFormat(effects_dir, sizeof effects_dir, "%s/cockpits/effects", target);
+	for (size_t i = 0; ready && i < sizeof kLitCockpits / sizeof kLitCockpits[0] && !Cancelled(progress); ++i)
+		if (PathFormat(path, sizeof path, "%s/cockpits/%s.glb", target, kLitCockpits[i].name) && IsFile(path))
+			BakeCockpitLight(gpu, kLitCockpits[i].name, path, effects_dir, kLitCockpits[i].eye, jobs);
+	aeron_emissive_light_gpu_close(gpu);
+	ToolLog_SetSink(NULL, NULL);
+}
+
 /* ---- Ships ---------------------------------------------------------------- */
 
 /* The ship models that are imported. Each is FlightModels/<name>.opt in TFTC-C, and is written as ships/<name>.glb
@@ -1052,7 +1128,9 @@ void TieRemasterImport_ProgressInit(TieRemasterImportProgress* progress) {
 
 const char* TieRemasterImport_PhaseName(TieRemasterImportPhase phase) {
 	static const char* const names[TIE_REMASTER_PHASE_COUNT] = { "Checking the folders", "Importing music",
-																  "Converting skyboxes", "Converting explosions", "Converting cockpits", "Converting ships", "Finishing" };
+																  "Converting skyboxes", "Converting explosions",
+																  "Converting cockpits", "Computing the cockpit light",
+																  "Converting ships", "Finishing" };
 	return (unsigned)phase < TIE_REMASTER_PHASE_COUNT ? names[phase] : "";
 }
 
@@ -1089,6 +1167,8 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 		ok = ImportExplosions(options->source, target, options->jobs, progress, &clips);
 	if (ok && !Cancelled(progress))
 		ok = ImportCockpits(options->source, target, progress, &cockpits);
+	if (ok && !Cancelled(progress))
+		ImportCockpitLight(target, options->jobs, progress);
 	if (ok && !Cancelled(progress))
 		ok = ImportShips(options->source, target, progress, &ships);
 	if (ok && !Cancelled(progress)) {

@@ -310,6 +310,8 @@ RUN mkdir -p /build/package/tie-linux-x86_64/licenses \
         /build/package/tie-linux-x86_64/licenses/FluidSynth-LGPL-2.1.txt \
     && cp /opt/tie-licenses/SpeexDSP-BSD-3-Clause.txt \
         /build/package/tie-linux-x86_64/licenses/SpeexDSP-BSD-3-Clause.txt \
+    && cp /src/aeron/third_party/oidn-weights/LICENSE.Apache-2.0.txt \
+        /build/package/tie-linux-x86_64/licenses/Open-Image-Denoise-weights-Apache-2.0.txt \
     && cp -L /opt/tie-linux/lib/libSDL3.so.0 \
         /build/package/tie-linux-x86_64/lib/ \
     && cp -L /opt/tie-linux/lib/libavcodec.so.62 \

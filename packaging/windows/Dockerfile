@@ -339,6 +339,8 @@ RUN mkdir -p /build/package/tie-windows-x86_64/licenses \
         /build/package/tie-windows-x86_64/licenses/FluidSynth-LGPL-2.1.txt \
     && cp /opt/tie-licenses/SpeexDSP-BSD-3-Clause.txt \
         /build/package/tie-windows-x86_64/licenses/SpeexDSP-BSD-3-Clause.txt \
+    && cp /src/aeron/third_party/oidn-weights/LICENSE.Apache-2.0.txt \
+        /build/package/tie-windows-x86_64/licenses/Open-Image-Denoise-weights-Apache-2.0.txt \
     && cp -L /usr/share/doc/gcc-mingw-w64-x86-64-posix-runtime/copyright \
         /build/package/tie-windows-x86_64/licenses/GCC-MinGW-w64.txt \
     && cp -L /usr/share/doc/mingw-w64-x86-64-dev/copyright \

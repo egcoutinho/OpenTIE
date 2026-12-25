@@ -329,6 +329,8 @@ stage_licenses() {
     cp "${repo_root}/aeron/third_party/fidelityfx-fsr3/LICENSE.txt" \
         "${license_dir}/FidelityFX-FSR3.txt"
     cp "${repo_root}/aeron/third_party/libyaml/License" "${license_dir}/libyaml.txt"
+    cp "${repo_root}/aeron/third_party/oidn-weights/LICENSE.Apache-2.0.txt" \
+        "${license_dir}/Open-Image-Denoise-weights-Apache-2.0.txt"
     cp "${repo_root}/packaging/macos/PACKAGE-README.md" \
         "${application}/Contents/Resources/README.md"
 }

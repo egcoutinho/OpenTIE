@@ -184,10 +184,30 @@ if(TIE_BUILD_IMPORTER)
     target_link_libraries(tie_remastered_import
         PUBLIC aeron tie_remastered_folder
         PRIVATE xwau_files xwau_import_lib aeron_environment_bake_lib aeron_flipbook_bake
-                opt2gltf_tool aeron_gltf_cook_tool aeron_effect_library)
+                opt2gltf_tool aeron_gltf_cook_tool aeron_effect_library aeron_tool_log)
     set_target_properties(tie_remastered_import PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
     tie_enable_warnings(tie_remastered_import)
     target_sources(tie PRIVATE settings/remastered_import_ui.c)
     target_link_libraries(tie PRIVATE tie_remastered_import)
     target_compile_definitions(tie PRIVATE TIE_HAS_REMASTERED_IMPORT=1)
+
+    # The import bakes the light of the cockpit's lamps, and the bake's
+    # denoiser reads its weights from resources/aeron/networks.
+    set(TIE_DENOISER_WEIGHTS
+        "${CMAKE_SOURCE_DIR}/aeron/third_party/oidn-weights/rtlightmap_hdr.tza")
+    if(APPLE)
+        target_sources(tie PRIVATE "${TIE_DENOISER_WEIGHTS}")
+        set_source_files_properties("${TIE_DENOISER_WEIGHTS}" PROPERTIES
+            HEADER_FILE_ONLY TRUE
+            MACOSX_PACKAGE_LOCATION Resources/resources/aeron/networks)
+    else()
+        add_custom_command(TARGET tie POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory
+                "$<TARGET_FILE_DIR:tie>/resources/aeron/networks"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${TIE_DENOISER_WEIGHTS}"
+                "$<TARGET_FILE_DIR:tie>/resources/aeron/networks"
+            COMMENT "Staging the light bake's denoiser weights"
+            VERBATIM)
+    endif()
 endif()
