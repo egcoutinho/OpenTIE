@@ -49,7 +49,7 @@
 /* Raise it when a change makes the same TFTC-C files give different explosion output. */
 #define TIE_REMASTER_EXPLOSIONS_VERSION 5
 /* Raise it when a change makes the same TFTC-C files give different cockpit models. */
-#define TIE_REMASTER_COCKPIT_VERSION 9
+#define TIE_REMASTER_COCKPIT_VERSION 10
 /* Raise it when a change makes the same TFTC-C files give different ship models. */
 #define TIE_REMASTER_SHIPS_VERSION 2
 /* TFTC-C's explosion pictures play one every 64 ms, as OpenXWA's importer bakes them. */
@@ -607,6 +607,10 @@ static const struct {
 	{ 12000, 5265 }, { 12000, 5266 }, { 12000, 5269 }, { 12000, 5270 },
 	/* The reticle's four threat plates: Reticle_15 to Reticle_18 name the frames 71 to 74. */
 	{ 12000, 5271 }, { 12000, 5272 }, { 12000, 5273 }, { 12000, 5274 },
+	/* The warheads' ring, their lock's ring and their four threat plates: Reticle_7, 8 and 19 to 22, frames 165, 166 and
+	 * 173 to 176, and in the Missile Boat 81, 82 and 89 to 92. */
+	{ 12000, 6065 }, { 12000, 6066 }, { 12000, 6073 }, { 12000, 6074 }, { 12000, 6075 }, { 12000, 6076 },
+	{ 12000, 5381 }, { 12000, 5382 }, { 12000, 5389 }, { 12000, 5390 }, { 12000, 5391 }, { 12000, 5392 },
 	/* The outlines of the craft that have a 3D cockpit: the TIE Fighter, Interceptor, Bomber, Avenger (the
 	 * TIE Advanced slot in TFTC-C), Defender, Missile Boat and Assault Gunboat. */
 	{ 26000, 500 }, { 26000, 600 }, { 26000, 700 }, { 26000, 800 }, { 26000, 900 }, { 26000, 1200 },
@@ -955,13 +959,15 @@ static bool ImportCockpits(const char* source, const char* target, TieRemasterIm
 /* ---- Cockpit light ------------------------------------------------------ */
 
 /* The cockpits whose lamps and screens light the cabin, with the pilot's eye in the model's frame: right, forward and
- * up, in the units of the game's craft table (the eye of k_entries in cockpit3d.c, with its forward axis reversed). Only
- * the cockpits that the game draws are here, because each bake takes about a minute. */
+ * up, in the units of the game's craft table (the eye of k_entries in cockpit3d.c, with its forward axis reversed). */
 static const struct {
 	const char* name;
 	float eye[3];
 } kLitCockpits[] = {
-	{ "TieFighterCockpit", { 0.0f, 3.0f, 3.0f } },
+	{ "TieFighterCockpit", { 0.0f, 3.0f, 3.0f } },		{ "TieInterceptorCockpit", { 0.0f, 3.0f, 3.0f } },
+	{ "TieBomberCockpit", { 52.0f, -37.0f, 3.0f } },	{ "TieAvengerCockpit", { 0.0f, 3.0f, 3.0f } },
+	{ "TieDefenderCockpit", { 0.0f, 3.0f, 3.0f } },		{ "AssaultGunboatCockpit", { 0.0f, -39.0f, 18.0f } },
+	{ "MissileBoatCockpit", { 0.0f, -126.0f, 22.0f } },
 };
 
 /* Sends the bake's warnings and errors to the game's log. */
@@ -1004,7 +1010,8 @@ static void BakeCockpitLight(AeronEmissiveLightGpu* gpu, const char* name, const
 /* A bake can't be stopped once it has started, so the import only checks for a cancel between them. */
 static void ImportCockpitLight(const char* target, int jobs, TieRemasterImportProgress* progress) {
 	char path[TIE_REMASTER_PATH_MAX], effects_dir[TIE_REMASTER_PATH_MAX];
-	SetPhase(progress, TIE_REMASTER_PHASE_COCKPIT_LIGHT, 0);
+	const size_t count = sizeof kLitCockpits / sizeof kLitCockpits[0];
+	SetPhase(progress, TIE_REMASTER_PHASE_COCKPIT_LIGHT, (int)count);
 	ToolLog_SetSink(LogBakeLine, NULL);
 	size_t weights_size = 0;
 	char* weights = cnn_network_path(AERON_EMISSIVE_LIGHT_DENOISER, path, sizeof path)
@@ -1016,9 +1023,11 @@ static void ImportCockpitLight(const char* target, int jobs, TieRemasterImportPr
 					  weights ? "the GPU can't bake their light" : AERON_EMISSIVE_LIGHT_DENOISER " can't be read");
 	free(weights);
 	const bool ready = gpu && PathFormat(effects_dir, sizeof effects_dir, "%s/cockpits/effects", target);
-	for (size_t i = 0; ready && i < sizeof kLitCockpits / sizeof kLitCockpits[0] && !Cancelled(progress); ++i)
+	for (size_t i = 0; ready && i < count && !Cancelled(progress); ++i) {
 		if (PathFormat(path, sizeof path, "%s/cockpits/%s.glb", target, kLitCockpits[i].name) && IsFile(path))
 			BakeCockpitLight(gpu, kLitCockpits[i].name, path, effects_dir, kLitCockpits[i].eye, jobs);
+		Step(progress);
+	}
 	aeron_emissive_light_gpu_close(gpu);
 	ToolLog_SetSink(NULL, NULL);
 }

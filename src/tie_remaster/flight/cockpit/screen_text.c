@@ -57,7 +57,8 @@ int TieScreenText_Width(const TieScreenFont* font, const char* text) {
 int TieScreenText_Draw(const TieScreenTextOutput* out, const TieScreenFont* font, int x, int y, const char* text,
 					   uint8_t color) {
 	const AeronFontAtlas* atlas = &font->atlas;
-	const float to_atlas = TIE_SCREEN_TEXT_IMAGE_SCALE / TIE_SCREEN_TEXT_PANE_SCALE;
+	const float zoom = out->zoom > 0.0f ? out->zoom : 1.0f;
+	const float to_atlas = TIE_SCREEN_TEXT_IMAGE_SCALE / TIE_SCREEN_TEXT_PANE_SCALE * zoom;
 	const float baseline = out->y + ((float)y + BASELINE * (float)font->size) * to_atlas;
 	float r, g, b;
 	TieScene2dSrgb_PalToLinearRgb(out->snap->palette[color], &r, &g, &b);
@@ -74,17 +75,17 @@ int TieScreenText_Draw(const TieScreenTextOutput* out, const TieScreenFont* font
 		if (glyph->atlas_w > 0 && glyph->atlas_h > 0) {
 			/* The glyph sits in the middle of its whole advance. */
 			const float pen =
-				out->x + (float)x * to_atlas + ((float)advance * to_atlas - (float)glyph->advance) * 0.5f;
+				out->x + (float)x * to_atlas + ((float)advance * to_atlas - (float)glyph->advance * zoom) * 0.5f;
 			AeronDrawList2DSprite sprite = { 0 };
 			sprite.texture = atlas->texture;
 			sprite.src_u0 = (float)glyph->atlas_x / (float)atlas->atlas_w;
 			sprite.src_v0 = (float)glyph->atlas_y / (float)atlas->atlas_h;
 			sprite.src_u1 = (float)(glyph->atlas_x + glyph->atlas_w) / (float)atlas->atlas_w;
 			sprite.src_v1 = (float)(glyph->atlas_y + glyph->atlas_h) / (float)atlas->atlas_h;
-			sprite.dst_x = pen + (float)glyph->offset_x;
-			sprite.dst_y = baseline + (float)glyph->offset_y;
-			sprite.dst_w = (float)glyph->atlas_w;
-			sprite.dst_h = (float)glyph->atlas_h;
+			sprite.dst_x = pen + (float)glyph->offset_x * zoom;
+			sprite.dst_y = baseline + (float)glyph->offset_y * zoom;
+			sprite.dst_w = (float)glyph->atlas_w * zoom;
+			sprite.dst_h = (float)glyph->atlas_h * zoom;
 			sprite.tint[0] = r;
 			sprite.tint[1] = g;
 			sprite.tint[2] = b;

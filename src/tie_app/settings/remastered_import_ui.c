@@ -14,16 +14,16 @@
 
 /* Where the time goes in an import, for the progress bar: the music is a
  * copy, the skyboxes are converted one by one. */
-#define IMPORT_MUSIC_SHARE 0.10f
-/* The explosions' flow baking is slow; a guess until it is measured. The skyboxes get what is left. */
-#define IMPORT_EXPLOSION_SHARE 0.30f
-/* The cockpits convert and cook seven models; a guess until it is measured. */
-#define IMPORT_COCKPIT_SHARE 0.10f
-/* The light of the cockpit's lamps, about a minute; a guess until it is measured. */
-#define IMPORT_COCKPIT_LIGHT_SHARE 0.10f
-/* The ships convert and cook about seventy models, which takes about a minute. */
-#define IMPORT_SHIP_SHARE 0.25f
-#define IMPORT_FINISH_SHARE 0.02f
+#define IMPORT_MUSIC_SHARE 0.01f
+/* The skyboxes get what is left of the time. */
+#define IMPORT_EXPLOSION_SHARE 0.01f
+/* Converting and cooking the seven cockpits. */
+#define IMPORT_COCKPIT_SHARE 0.01f
+/* The light of the cockpits' lamps is nearly all of the import: about two minutes for each of the seven. */
+#define IMPORT_COCKPIT_LIGHT_SHARE 0.86f
+/* Converting and cooking the ships, about a minute. */
+#define IMPORT_SHIP_SHARE 0.06f
+#define IMPORT_FINISH_SHARE 0.01f
 
 typedef enum ImportView {
 	VIEW_IDLE,
@@ -269,7 +269,7 @@ static void DrawRunning(AeronUiContext* ui) {
 
 	if (g_import.stopping) {
 		AeronUi_Help(ui, phase == TIE_REMASTER_PHASE_COCKPIT_LIGHT
-							 ? "Stopping... The cockpit light has to finish first; it takes about a minute."
+							 ? "Stopping... The cockpit light has to finish first; it can take two minutes."
 							 : "Stopping...");
 	} else if (g_import.confirm_stop) {
 		AeronUi_Error(ui, g_import.staged ? "Stop the import? The new import is discarded and the current one is kept."

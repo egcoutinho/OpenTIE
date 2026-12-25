@@ -1,4 +1,5 @@
 #include "tie_remaster/flight/cockpit3d.h"
+#include "tie_remaster/flight/cockpit/common.h"
 #include "tie_remaster/flight/cockpit/screen_sources.h"
 
 #include "aeron/aeron.h"
@@ -28,8 +29,8 @@
 #define COCKPIT3D_MAX_BYTES ((size_t)512 * 1024 * 1024)
 
 /* The cockpit view name (TieCockpitState.view_name, for example "TIEFTR12")
- * starts with the craft's prefix. Only the TIE Fighter has a cooked cockpit
- * for now; the other craft keep their 2D cockpit. */
+ * starts with the craft's prefix. A craft that isn't in k_entries keeps its
+ * 2D cockpit. */
 #define TIE_COCKPIT3D_EMISSION_EV100 15.0f /* OpenXWA exposure.ev100 */
 /* The radiance of a white image in OpenXWA (XwaRemaster_ClassicRadiance). It is 1 in this renderer. */
 #define TIE_COCKPIT3D_CLASSIC_RADIANCE 59.2056f
@@ -51,13 +52,20 @@ typedef struct TieCockpit3dEntry {
 	float fov_degrees; /* xwahacker_fov of the cockpit's .dc file */
 	float gunsight_y;  /* where the forward axis crosses the screen, as a fraction of its height from the top */
 	int hull_icon;     /* HUD.dat group 26000 image of the craft's outline (object type * 100) */
+	/* The number of each gun's lamp in the model (cannon.1 .. cannon.8), 0 for none: the lasers on the left, upper and
+	 * lower, the lasers on the right, upper and lower, the left and the right ion cannon. */
+	uint8_t cannon_lamps[6];
 } TieCockpit3dEntry;
 
 static const TieCockpit3dEntry k_entries[] = {
 	/* The other craft's outlines (shield_silhouettes.inc, object type * 100) are 600 Interceptor, 700 Bomber,
 	 * 800 Avenger (TFTC-C's slot 8, ModCorvetteTFTC-C.ini:200), 900 Defender, 1200 Missile Boat, 1600 Gunboat. */
 	/* The gunsight is OpenXWA's: 76 of 1080 lines above the middle (gunsightOffsetY, model_def_static_data.inc:9). */
-	{ "TIEFTR", "cockpits/TieFighterCockpit.glb", { 0, -3, 3 }, 88.0f, (540.0f - 76.0f) / 1080.0f, 500 },
+	{ "TIEFTR", "cockpits/TieFighterCockpit.glb", { 0, -3, 3 }, 88.0f, (540.0f - 76.0f) / 1080.0f, 500, { 2, 2, 1, 1 } },
+	{ "TIEINT", "cockpits/TieInterceptorCockpit.glb", { 0, -3, 3 }, 88.0f, (540.0f - 76.0f) / 1080.0f, 600, { 1, 2, 3, 4 } },
+	{ "TIEBMB", "cockpits/TieBomberCockpit.glb", { 52, 37, 3 }, 88.0f, (540.0f - 76.0f) / 1080.0f, 700, { 1, 1, 2, 2 } },
+	{ "TIEDLX", "cockpits/TieDefenderCockpit.glb", { 0, -3, 3 }, 88.0f, (540.0f - 76.0f) / 1080.0f, 900,
+	  { 1, 2, 4, 3, 5, 6 } },
 };
 #define COCKPIT3D_ENTRY_COUNT (sizeof k_entries / sizeof k_entries[0])
 
@@ -645,8 +653,7 @@ enum {
 	STATE_THREAT_TURRET = 1,
 	STATE_THREAT_MISSILE_LOCKING = 3,
 	STATE_THREAT_MISSILE_LOCKED = 4,
-	STATE_CANNON_1 = 5,
-	STATE_CANNON_2 = 6,
+	STATE_CANNON_1 = 5, /* cannon.2 to cannon.8 follow */
 	STATE_BROKEN_CMD = 13,
 	STATE_BROKEN_SENSORS = 18,
 	STATE_BROKEN_LASER_RECHARGE = 19,
@@ -654,6 +661,8 @@ enum {
 	STATE_HULL_50 = 24,
 	STATE_HULL_75 = 25,
 	STATE_LASER_LOCK = 26,
+	STATE_WARHEAD_LOCKING = 27,
+	STATE_WARHEAD_LOCKED = 28,
 	STATE_TARGET = 30
 };
 
@@ -668,6 +677,9 @@ enum {
 
 /* The frame of the laser lever of a gun that is cooling down, and of one that is ready (panel.c:1496-1525). */
 enum { LEVER_COOLDOWN = 2, LEVER_READY = 3 };
+
+/* The frames of the gunsight's lever while a warhead locks on the target, and once it has (panel_updategunsight). */
+enum { GUNSIGHT_LOCKING = 2, GUNSIGHT_LOCKED = 3 };
 
 /* Whether the lasers have the target in range. The engine drops its lock while the guns cool down after a shot
  * (panel_updatelasers); OpenXWA doesn't, so the lock is kept through the cooldown as long as the target is the same. */
@@ -712,13 +724,16 @@ static uint32_t TieFlightCockpit3d_WarningStates(const TieSnapshot* snap) {
 	if (missile)
 		states |= 1u << (missile == 1 ? STATE_THREAT_MISSILE_LOCKING : STATE_THREAT_MISSILE_LOCKED);
 
-	/* The TIE Fighter's cockpit has one lamp for the gun on the right and one for the gun on the left. */
+	const int entry = TieFlightCockpit3d_FindEntry(snap);
+	const uint8_t* lamps = entry >= 0 ? k_entries[entry].cannon_lamps : NULL;
 	const bool lasers_work = (hud->working_subsystems & SUBSYSTEM_LASERS) == SUBSYSTEM_LASERS;
-	for (int g = 0; lasers_work && g < hud->weapon_group_cnt && TIE_HUDI_WEAPON_FIRE_FIRST + g <= TIE_HUDI_WEAPON_FIRE_LAST;
+	for (int g = 0; lamps && lasers_work && g < hud->weapon_group_cnt && TIE_HUDI_WEAPON_FIRE_FIRST + g <= TIE_HUDI_WEAPON_FIRE_LAST;
 		 ++g) {
 		const int lever = hud->instruments[TIE_HUDI_WEAPON_FIRE_FIRST + g].value;
-		if (lever == LEVER_READY || lever == LEVER_COOLDOWN)
-			states |= 1u << (hud->laser_hardpoint[g][0] > 0 ? STATE_CANNON_1 : STATE_CANNON_2);
+		const int right = TieCockpitCommon_LaserIsRight(hud, g), lower = !TieCockpitCommon_LaserIsUpper(hud, g);
+		const int lamp = lamps[hud->laser_is_ion[g] ? 4 + right : right * 2 + lower];
+		if (lamp && (lever == LEVER_READY || lever == LEVER_COOLDOWN))
+			states |= 1u << (STATE_CANNON_1 + lamp - 1);
 	}
 
 	if ((hud->working_subsystems & SUBSYSTEM_SENSORS) != SUBSYSTEM_SENSORS)
@@ -796,14 +811,21 @@ static const AeronSceneMaterialAnim* TieFlightCockpit3d_MaterialAnim(const TieSn
 	last_seconds = animation_seconds;
 	const TieHudState* hud = &snap->hud;
 	const bool visible = TieFlightTargetDisplay_Visible(snap);
-	const bool lock = visible && TieFlightCockpit3d_LaserLock(hud);
+	/* The lock that the computer shows, if any: a warhead's, or the lasers'. */
+	const int gunsight = hud->weapon_mode ? hud->instruments[TIE_HUDI_GUNSIGHT].value : 0;
+	const bool laser_lock = visible && TieFlightCockpit3d_LaserLock(hud);
+	int lock = laser_lock ? STATE_LASER_LOCK : 0;
+	if (visible && gunsight == GUNSIGHT_LOCKING)
+		lock = STATE_WARHEAD_LOCKING;
+	else if (visible && gunsight == GUNSIGHT_LOCKED)
+		lock = STATE_WARHEAD_LOCKED;
 	uint32_t states = TieFlightCockpit3d_WarningStates(snap);
 	if ((hud->installed_subsystems & 1u) && !(hud->working_subsystems & 1u))
 		states |= 1u << STATE_BROKEN_CMD;
 	else if (visible || hud->training.active)
 		states |= 1u << STATE_TARGET;
 	if (lock)
-		states |= 1u << STATE_LASER_LOCK;
+		states |= 1u << lock;
 	for (int i = 0; i < 32; ++i)
 		if ((states & ~anim.state_mask) >> i & 1u)
 			anim.onset[i] = (float)animation_seconds;
@@ -853,6 +875,8 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, dou
 	in.zero_velocity = 1;
 	in.shadow_flags = AERON_SCENE_INSTANCE_NO_CAST_SHADOW;
 	in.anim = TieFlightCockpit3d_MaterialAnim(snap, animation_seconds);
+	/* The cracks in the glass are part of the cabin: motion blur skips them too. */
+	in.velocity_stamp = (in.anim->state_mask & (1u << STATE_HULL_25 | 1u << STATE_HULL_50 | 1u << STATE_HULL_75)) != 0;
 
 	const float origin[3] = { 0.0f, 0.0f, 0.0f };
 	TieRenderMath_Mat4FromQuaternionTranslation(in.transform, fl->ori, origin, AERON_OPT_UNITS_PER_METER);

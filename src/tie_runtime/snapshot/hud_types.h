@@ -165,6 +165,19 @@ typedef struct TieHudState {
 	/* The charge of each laser as the engine keeps it (weapon_slots[g].charge): a signed byte, 0..127, where
 	 * 64 or more fires the stronger shot. 0 past weapon_group_cnt. */
 	uint8_t laser_charge[TIE_MAX_WEAPON_GROUPS];
+	/* 1 for the guns of the second bank (from spec_data laser_end[0] + 1), which are the ion cannons. */
+	uint8_t laser_is_ion[TIE_MAX_WEAPON_GROUPS];
+	/* The warhead launchers that are loaded, in banks of two (missile_group_cnt), the bank that is selected
+	 * (player_weapon_group), and what each launcher has left: {bank 0 first, bank 0 last, bank 1 first, bank 1 last}. */
+	uint8_t missile_bank_count;
+	uint8_t missile_bank;
+	uint8_t missile_ammo[4];
+	/* How far the warhead's lock on the target is, in ticks, and the ticks it takes (laser_weaponsfire). Only
+	 * meaningful with a warhead selected; the engine leaves the count as it was otherwise. */
+	uint16_t missile_lock_ticks;
+	uint16_t missile_lock_total;
+	/* The front and the rear shield in percent, 0..200, over 100 when it is overcharged. */
+	uint8_t shield_percent[2];
 	/* Hardpoints painted by panel_updateweapons: 0, 2, or 4, from the craft spec. */
 	uint8_t missile_hardpoint_count;
 	uint8_t beam_type;

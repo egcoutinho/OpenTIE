@@ -41,6 +41,13 @@ bool TieCockpitScreens_Prepare(TieCockpitScreens* screens, struct AeronCommandBu
 bool TieCockpitScreens_GetPicture(const TieCockpitScreens* screens, int group, int id, AeronTexture** texture,
 								  float uv[4]);
 
+/* Draws a text of the HUD's small font next to the reticle, whose centre is at (cx, cy) in the target: (x, y) is the
+ * text's top left corner from there, in the pixels of OpenXWA's text panes, and `unit` the target pixels to a pixel of
+ * the HUD image. `color` is one of the game's text colours. */
+void TieCockpitScreens_DrawReticleText(const TieCockpitScreens* screens, AeronDrawList2D* list,
+									   const struct TieSnapshot* snap, float cx, float cy, float unit, int x, int y,
+									   const char* text, uint8_t color);
+
 /* Draws the graphics cells into `list` (a list for the graphics target, already begun) and fills `frame` with
  * their sources, bar level and flags. `want` is the set of sources that the loaded model uses. */
 void TieCockpitScreens_RecordGraphics(TieCockpitScreens* screens, AeronDrawList2D* list,

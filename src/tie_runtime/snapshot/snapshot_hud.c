@@ -7,6 +7,7 @@
 #include "tie/goals.h"
 #include "tie/laser.h"
 #include "tie/logbuf2.h"
+#include "tie/math2.h"
 #include "tie/modelmesh.h"
 #include "tie/msg.h"
 #include "tie/msgroom.h"
@@ -285,6 +286,37 @@ static void TieHudSnapshot_CaptureTargetWarhead(TieHudState* hud, uint16_t slot)
 	}
 }
 
+/* A half of the shields in percent, as panel_updateshields counts its LEDs: 100 is the craft's own shield, which is
+ * doubled in the easy setting, and an overcharged shield goes up to 200. */
+static uint8_t TieHudSnapshot_ShieldPercent(const CraftData* craft, int16_t shield) {
+	int points = spec_data[pstate.player_spec_num].shield_points;
+	if (!mission.difficulty)
+		points *= 2;
+	if (points <= 0 || shield <= 0 || !(craft->status_flags & 1))
+		return 0;
+	if (shield < points)
+		return (uint8_t)(math2_percentage((uint16_t)shield, (uint16_t)points) / 655);
+	return (uint8_t)(100 + math2_percentage((uint16_t)(shield - points), (uint16_t)points) / 655);
+}
+
+/* The player's warheads: what the launchers have left, the bank in use and the lock. */
+static void TieHudSnapshot_CaptureWarheads(TieHudState* hud, const CraftData* craft) {
+	hud->missile_bank_count = craft->missile_group_cnt;
+	hud->missile_bank = pstate.player_weapon_mode ? (uint8_t)pstate.player_weapon_group : 0;
+	for (int bank = 0; bank < 2; ++bank) {
+		const bool loaded = bank < craft->missile_group_cnt;
+		const uint8_t first = spec_data[pstate.player_spec_num].missile_start[bank];
+		const uint8_t last = spec_data[pstate.player_spec_num].missile_end[bank];
+		hud->missile_ammo[bank * 2] = loaded ? craft->weapon_slots[first].ammo : 0;
+		hud->missile_ammo[bank * 2 + 1] = loaded ? craft->weapon_slots[last].ammo : 0;
+	}
+	/* The count goes on after the lock is there. */
+	const uint16_t total = pstate.player_spec_num == spec_getspecnum(12) ? 590 : 1180;
+	const int16_t ticks = (int16_t)craft->missile_count_total;
+	hud->missile_lock_total = total;
+	hud->missile_lock_ticks = ticks <= 0 ? 0 : ticks > total ? total : (uint16_t)ticks;
+}
+
 static void TieHudSnapshot_CaptureHud(void) {
 	TieHudState* hud = TieSnapshotBuilder_HudMut();
 
@@ -306,11 +338,15 @@ static void TieHudSnapshot_CaptureHud(void) {
 			hud->laser_hardpoint[g][0] = g < pc->weapon_group_cnt ? hp->x : 0;
 			hud->laser_hardpoint[g][1] = g < pc->weapon_group_cnt ? hp->y : 0;
 			hud->laser_charge[g] = g < pc->weapon_group_cnt ? pc->weapon_slots[g].charge : 0;
+			hud->laser_is_ion[g] = g < pc->weapon_group_cnt && g > spec_data[pstate.player_spec_num].laser_end[0];
 		}
 		if (spec_data[pstate.player_spec_num].missile_count[0] +
 				spec_data[pstate.player_spec_num].missile_count[1] !=
 			0)
 			hud->missile_hardpoint_count = pstate.player_spec_num == spec_getspecnum(12) ? 4 : 2;
+		TieHudSnapshot_CaptureWarheads(hud, pc);
+		hud->shield_percent[0] = TieHudSnapshot_ShieldPercent(pc, pc->forward_shield);
+		hud->shield_percent[1] = TieHudSnapshot_ShieldPercent(pc, pc->rear_shield);
 		hud->beam_type = pc->beam_type;
 		hud->laser_power = pc->laser_power;
 		hud->shield_power = pc->shield_power;

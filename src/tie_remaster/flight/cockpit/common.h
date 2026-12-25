@@ -28,6 +28,22 @@ static inline bool TieCockpitCommon_RadarWorking(const TieHudState* hud) {
 	return (hud->working_subsystems & 0x180u) == 0x180u;
 }
 
+/* Whether a gun is on the right of the craft. */
+static inline bool TieCockpitCommon_LaserIsRight(const TieHudState* hud, int gun) {
+	return hud->laser_hardpoint[gun][0] > 0;
+}
+
+/* Whether a gun is the highest one of its side among the lasers, or among the ion cannons. The guns' numbers don't tell:
+ * the 1995 and the 1998 editions have them in different orders. */
+static inline bool TieCockpitCommon_LaserIsUpper(const TieHudState* hud, int gun) {
+	for (int i = 0; i < hud->weapon_group_cnt && i < TIE_MAX_WEAPON_GROUPS; ++i)
+		if (hud->laser_is_ion[i] == hud->laser_is_ion[gun] &&
+			TieCockpitCommon_LaserIsRight(hud, i) == TieCockpitCommon_LaserIsRight(hud, gun) &&
+			hud->laser_hardpoint[i][1] > hud->laser_hardpoint[gun][1])
+			return false;
+	return true;
+}
+
 /* panel.c branches layout widths on TIE_FLIGHT_RES_VGA vs SVGA. */
 static inline bool TieCockpitCommon_IsSvga(const TieSnapshot* snap) { return snap->cockpit.classic_w >= 600; }
 

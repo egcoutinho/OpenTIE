@@ -36,6 +36,7 @@ typedef struct TieScreenTextOutput {
 	const struct TieSnapshot* snap;
 	float x, y;
 	AeronRectI area;
+	float zoom; /* how much larger than in the atlas the text is drawn, 0 for the same size */
 } TieScreenTextOutput;
 
 /* Makes the glyphs of a size. Call it outside any render pass. */

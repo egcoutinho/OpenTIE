@@ -1,6 +1,7 @@
 #include "tie_remaster/flight/cockpit/reticle.h"
 
 #include "aeron/asset/opt_model.h"
+#include "tie_remaster/flight/cockpit/common.h"
 #include "tie_remaster/flight/cockpit/screens.h"
 #include "tie_remaster/flight/cockpit3d.h"
 #include "tie_remaster/flight/render_math.h"
@@ -8,6 +9,7 @@
 #include "tie_runtime/snapshot/snapshot.h"
 
 #include <math.h>
+#include <stdio.h>
 
 /* The pictures of TieFighter.ini [Reticle] (Reticle_5 .. Reticle_18), ids in group 12000 of Hud_XWAU.dat. */
 #define HUD_GROUP 12000
@@ -16,6 +18,10 @@
 #define RETICLE_PIP_READY 5269
 #define RETICLE_PIP_RING 5270
 #define RETICLE_THREAT_FIRST 5271 /* four plates: outer left, inner left, inner right, outer right */
+/* The same for the warheads (Reticle_7, Reticle_8 and Reticle_19 .. Reticle_22). */
+#define RETICLE_WARHEAD_RING 6065
+#define RETICLE_WARHEAD_LOCK 6066
+#define RETICLE_WARHEAD_THREAT_FIRST 6073
 
 /* HUDInnerColor = 0.2, 0.2, 0.22 of TieFighter.ini, as ARGB (craft_hud.c:425). The ring and the pip ring are
  * drawn with it, the in-range ring and the ready dot as they are (hud.c, hud_fixed.c:1004-1100). */
@@ -33,6 +39,17 @@
 #define RETICLE_THREAT_COLOR 0xff10bc00u  /* green */
 #define RETICLE_LOCKING_COLOR 0xfffcd400u /* yellow */
 #define RETICLE_LOCKED_COLOR 0xffff0000u  /* red */
+
+/* The colours of the warheads that a launcher has left: the one that fires next, and the other one, as text
+ * colours. */
+#define RETICLE_NEXT_LAUNCHER_COLOR 0x52
+#define RETICLE_LAUNCHER_COLOR 0x4A
+
+/* The states of the warhead's lock (panel_updategunsight). */
+#define GUNSIGHT_LOCKING 2
+#define GUNSIGHT_LOCKED 3
+/* The lever of a launcher that fires next (panel_updatehardpoint). */
+#define LAUNCHER_LEVER_NEXT 2
 
 /* Where the pips sit: 40 reference pixels at the game's 1.44 scale on a 1080 pixel high screen, from the centre
  * (hud.c: g_reticleAimPointDistanceBias, g_flightHudScaleFactor). */
@@ -97,10 +114,16 @@ static void DrawPip(const TieCockpitScreens* screens, AeronDrawList2D* list, flo
 }
 
 /* The four plates above the ring: a fighter's lasers, a turret and a beam aimed at the player, and a missile being
- * locked or already locked (hud_fixed.c fixed_build_reticle_threats). `unit` is the HUD scale. */
+ * locked or already locked (hud_fixed.c fixed_build_reticle_threats). `unit` is the HUD scale. The warheads' ring has
+ * plates of its own. */
 static void DrawThreats(const TieCockpitScreens* screens, AeronDrawList2D* list, const TieHudState* hud, float cx,
-						float cy, float unit) {
-	static const float dx[4] = { -18.0f, -8.0f, 9.0f, 19.0f }, dy[4] = { -28.0f, -33.0f, -33.0f, -28.0f };
+						float cy, float unit, bool warheads) {
+	static const float laser_dx[4] = { -18.0f, -8.0f, 9.0f, 19.0f }, laser_dy[4] = { -28.0f, -33.0f, -33.0f, -28.0f };
+	static const float warhead_dx[4] = { -19.0f, -6.0f, 7.0f, 19.0f },
+					   warhead_dy[4] = { -34.0f, -32.0f, -32.0f, -34.0f };
+	const float* dx = warheads ? warhead_dx : laser_dx;
+	const float* dy = warheads ? warhead_dy : laser_dy;
+	const int first = warheads ? RETICLE_WARHEAD_THREAT_FIRST : RETICLE_THREAT_FIRST;
 	const int missile = hud->instruments[TIE_HUDI_WARN_IMPACT].value;
 	const uint32_t colors[4] = {
 		hud->instruments[TIE_HUDI_WARN_INCOMING].value > 0 ? RETICLE_THREAT_COLOR : RETICLE_INNER_COLOR,
@@ -109,8 +132,52 @@ static void DrawThreats(const TieCockpitScreens* screens, AeronDrawList2D* list,
 		missile > 1 ? RETICLE_LOCKED_COLOR : missile == 1 ? RETICLE_LOCKING_COLOR : RETICLE_INNER_COLOR,
 	};
 	for (int i = 0; i < 4; ++i)
-		DrawPicture(screens, list, RETICLE_THREAT_FIRST + i, cx + dx[i] * unit, cy + dy[i] * unit,
+		DrawPicture(screens, list, first + i, cx + dx[i] * unit, cy + dy[i] * unit,
 					RETICLE_THREAT_WIDTH * unit, colors[i]);
+}
+
+/* The colour of the lock while it builds up, from yellow to red (hud_fixed.c:1080-1090). OpenXWA counts 708 ticks and
+ * takes a step off the green every 3 of them; TIE's lock takes longer, so the same steps are spread over its time. */
+static uint32_t LockingColor(const TieHudState* hud) {
+	enum { STEPS = 708 / 3 };
+	if (hud->missile_lock_ticks == 0 || hud->missile_lock_total == 0)
+		return 0xffc8ff00u;
+	const uint32_t step = (uint32_t)hud->missile_lock_ticks * STEPS / hud->missile_lock_total;
+	return 0xffff0000u | (255u - (step > STEPS ? STEPS : step)) << 8;
+}
+
+/* The reticle with a warhead selected: its ring, the ring of the lock, and what the two launchers of the bank have left
+ * (hud_fixed.c:1073-1091; Hud_UpdateWarheadCnt, hud.c). An older import doesn't have these rings, so the lasers' ring
+ * stands in for them. */
+static void DrawWarheads(const TieCockpitScreens* screens, AeronDrawList2D* list, const TieSnapshot* snap, float cx,
+						 float cy, float unit) {
+	enum { LEFT_X = -28, RIGHT_X = 21, COUNT_Y = 43 }; /* 20, 15 and 30 HUD pixels in the text panes' pixels */
+	const TieHudState* hud = &snap->hud;
+	const float ring_w = RETICLE_RING_WIDTH * unit;
+	AeronTexture* texture;
+	float uv[4];
+	const bool own_ring = TieCockpitScreens_GetPicture(screens, HUD_GROUP, RETICLE_WARHEAD_RING, &texture, uv);
+	DrawPicture(screens, list, own_ring ? RETICLE_WARHEAD_RING : RETICLE_RING, cx, cy, ring_w, RETICLE_INNER_COLOR);
+	const int gunsight = hud->instruments[TIE_HUDI_GUNSIGHT].value;
+	if (gunsight == GUNSIGHT_LOCKING || gunsight == GUNSIGHT_LOCKED)
+		DrawPicture(screens, list, own_ring ? RETICLE_WARHEAD_LOCK : RETICLE_IN_RANGE, cx, cy, ring_w,
+					gunsight == GUNSIGHT_LOCKED ? RETICLE_LOCKED_COLOR : LockingColor(hud));
+	DrawThreats(screens, list, hud, cx, cy, unit, own_ring);
+
+	const int bank = hud->missile_bank;
+	if (!TieCockpitCommon_MissileHardpointVisible(hud, bank * 2) || bank >= hud->missile_bank_count)
+		return;
+	for (int side = 0; side < 2; ++side) {
+		const int launcher = bank * 2 + side;
+		const unsigned left = hud->missile_ammo[launcher];
+		if (!left)
+			continue;
+		char text[8];
+		snprintf(text, sizeof text, "%u", left);
+		const bool next = hud->instruments[TIE_HUDI_MISSILE_HP_FIRST + launcher].value == LAUNCHER_LEVER_NEXT;
+		TieCockpitScreens_DrawReticleText(screens, list, snap, cx, cy, unit, side ? RIGHT_X : LEFT_X, COUNT_Y, text,
+										  next ? RETICLE_NEXT_LAUNCHER_COLOR : RETICLE_LAUNCHER_COLOR);
+	}
 }
 
 void TieCockpitReticle_Record(const TieCockpitScreens* screens, AeronDrawList2D* list, const TieSnapshot* snap,
@@ -124,9 +191,6 @@ void TieCockpitReticle_Record(const TieCockpitScreens* screens, AeronDrawList2D*
 		return;
 	const TieHudState* hud = &snap->hud;
 	if (hud->hull_max <= 0 || hud->hull_damage >= hud->hull_max)
-		return;
-	/* Missiles aren't drawn yet (the TIE Fighter has none). */
-	if (hud->weapon_mode != 0)
 		return;
 
 	/* The centre is where the craft's forward axis crosses the screen: the camera's projection offsets, as the
@@ -144,12 +208,17 @@ void TieCockpitReticle_Record(const TieCockpitScreens* screens, AeronDrawList2D*
 	const float unit = scale_h < scale_w ? scale_h : scale_w;
 	const float ring_w = RETICLE_RING_WIDTH * unit, pip_w = RETICLE_PIP_WIDTH * unit;
 
+	if (hud->weapon_mode != 0) {
+		DrawWarheads(screens, list, snap, cx, cy, unit);
+		return;
+	}
+
 	DrawPicture(screens, list, RETICLE_RING, cx, cy, ring_w, RETICLE_INNER_COLOR);
 	/* In range of the target: the engine's own flag for it (a lock in laser mode, panel.c:1537-1544). */
 	if (hud->lock_present)
 		DrawPicture(screens, list, RETICLE_IN_RANGE, cx, cy, ring_w, RETICLE_UNTINTED);
 
-	DrawThreats(screens, list, hud, cx, cy, unit);
+	DrawThreats(screens, list, hud, cx, cy, unit, false);
 
 	/* One pip per laser, towards its hardpoint as seen from the pilot's eye (hud.c:3440-3470): the direction in
 	 * the screen's right and up plane, normalized, at a fixed distance from the centre. */
