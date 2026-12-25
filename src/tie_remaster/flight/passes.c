@@ -786,12 +786,11 @@ static void TieFlightRenderer_ApplyRemasteredMode(TieFlightRenderer* g) {
 
 /* Loads the Remastered ships of the mission's species. Each one is tried once per mission, and once more after
  * Remastered mode is switched, so on most frames this does nothing. */
-static void TieFlightRenderer_PrepareRemasteredShips(TieFlightRenderer* g, AeronCommandBuffer* cmd,
-													 const TieSnapshot* snapshot) {
+static void TieFlightRenderer_PrepareRemasteredShips(TieFlightRenderer* g, const TieSnapshot* snapshot) {
 	if (!g->scene_model_backend || !TieRemasteredMode_Active())
 		return;
 	for (uint16_t index = 0; index < snapshot->required_model_species_count; ++index)
-		TieRemasteredShips_Prepare(cmd, snapshot->required_model_species[index]);
+		TieRemasteredShips_Prepare(snapshot->required_model_species[index]);
 }
 
 bool TieFlightRenderer_PrepareMissionAssets(TieFlightRenderer* g, AeronCommandBuffer* cmd,
@@ -807,7 +806,7 @@ bool TieFlightRenderer_PrepareMissionAssets(TieFlightRenderer* g, AeronCommandBu
 		return false;
 	if (!TieFlightRenderer_WarmFlightSpecies(g, cmd, snapshot))
 		return false;
-	TieFlightRenderer_PrepareRemasteredShips(g, cmd, snapshot);
+	TieFlightRenderer_PrepareRemasteredShips(g, snapshot);
 	return true;
 }
 

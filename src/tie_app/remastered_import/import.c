@@ -22,6 +22,7 @@
 #include "xwau_skyboxes.h"
 
 #include "tie_app/remastered_import/cockpit_names.h"
+#include "tie_remaster/flight/remastered_ship_table.h"
 
 #include <aeron/asset/opt_model.h>
 #include <aeron/log.h>
@@ -50,7 +51,7 @@
 /* Raise it when a change makes the same TFTC-C files give different cockpit models. */
 #define TIE_REMASTER_COCKPIT_VERSION 9
 /* Raise it when a change makes the same TFTC-C files give different ship models. */
-#define TIE_REMASTER_SHIPS_VERSION 1
+#define TIE_REMASTER_SHIPS_VERSION 2
 /* TFTC-C's explosion pictures play one every 64 ms, as OpenXWA's importer bakes them. */
 #define TIE_REMASTER_EXPLOSION_FPS 15.625
 /* The share of a big picture's side, from each edge, that fades out. */
@@ -1024,20 +1025,24 @@ static void ImportCockpitLight(const char* target, int jobs, TieRemasterImportPr
 
 /* ---- Ships ---------------------------------------------------------------- */
 
-/* The ship models that are imported. Each is FlightModels/<name>.opt in TFTC-C, and is written as ships/<name>.glb
- * (remastered_ships.c draws them). */
-static const char* const kShips[] = { "Xwing",	   "Bwing",				 "TieFighter",
-									  "TieBomber", "Dreadnaught2TFTC-C", "ImperialStarDestroyerTFTC-C" };
-
-/* The squadron colours of the TIEs, in the order of the original missions: 1 red, 2 gold, 3 blue. TFTC-C has these
- * skins, but only names them in its own missions. The Rebel craft need no lines: their skins Default_0 to Default_3,
- * or the states of their textures, are already red, gold, blue and green. */
+/* The squadron colours that TFTC-C doesn't already have in the order of the original missions. That order is 1 red,
+ * 2 gold and 3 blue for the TIEs, and 0 red, 1 gold, 2 blue and 3 green for the Rebel craft. TFTC-C has the TIE skins,
+ * but only names them in its own missions, and its Y-wing has blue and green the other way round. The other Rebel craft
+ * need no lines: their skins Default_0 to Default_3, or the states of their textures, are already in this order. */
 static const char kShipSkins[] = "TieFighter_fgc_1 = Red\n"
 								 "TieFighter_fgc_2 = Gold\n"
 								 "TieFighter_fgc_3 = Blue\n"
+								 "TieInterceptor_fgc_1 = Red\n"
+								 "TieInterceptor_fgc_2 = Gold\n"
+								 "TieInterceptor_fgc_3 = Blue\n"
 								 "TieBomber_fgc_1 = Red\n"
 								 "TieBomber_fgc_2 = Gold\n"
-								 "TieBomber_fgc_3 = Blue\n";
+								 "TieBomber_fgc_3 = Blue\n"
+								 "TieAvenger_fgc_1 = Red\n"
+								 "TieAvenger_fgc_2 = Gold\n"
+								 "TieAvenger_fgc_3 = Blue\n"
+								 "Ywing_fgc_2 = Default_3\n"
+								 "Ywing_fgc_3 = Default_2\n";
 
 /* Makes the conversion read its skin lines from kShipSkins, and not from TFTC-C's missions, which would add every
  * skin that any of them shows. The converter only reads skin lines from an installation, so this writes a small one
@@ -1056,8 +1061,17 @@ static bool UseShipSkins(ModelConversion* mc, const char* dir) {
 	return true;
 }
 
+/* Some models replace several original ones, but they are only converted once. */
+static bool ShipListedBefore(size_t index) {
+	for (size_t i = 0; i < index; ++i)
+		if (strcmp(kTieRemasteredShips[i].model, kTieRemasteredShips[index].model) == 0)
+			return true;
+	return false;
+}
+
+/* Converts the models of remastered_ship_table.h. */
 static bool ImportShips(const char* source, const char* target, TieRemasterImportProgress* progress, int* count) {
-	const int total = (int)(sizeof kShips / sizeof kShips[0]);
+	const int total = (int)TIE_REMASTERED_SHIP_COUNT;
 	char dir[TIE_REMASTER_PATH_MAX], skins[TIE_REMASTER_PATH_MAX];
 	SetPhase(progress, TIE_REMASTER_PHASE_SHIPS, total);
 	if (!PathFormat(dir, sizeof dir, "%s/ships", target) || !MakeDirs(dir) ||
@@ -1076,12 +1090,16 @@ static bool ImportShips(const char* source, const char* target, TieRemasterImpor
 	AeronGltfCookOptions cook;
 	aeron_gltf_cook_default_options(&cook);
 	for (int i = 0; i < total && !Cancelled(progress); ++i) {
+		const char* model = kTieRemasteredShips[i].model;
 		char opt[TIE_REMASTER_PATH_MAX], glb[TIE_REMASTER_PATH_MAX], rel[96];
-		snprintf(rel, sizeof rel, "FlightModels/%s.opt", kShips[i]);
+		snprintf(rel, sizeof rel, "FlightModels/%s.opt", model);
+		if (ShipListedBefore((size_t)i)) {
+			Step(progress);
+			continue;
+		}
 		if (!Xwau_FindFile(source, rel, opt, sizeof opt))
 			Report(rel, "TFTC-C has no such file; the original ship is drawn.");
-		else if (!PathFormat(glb, sizeof glb, "%s/%s.glb", dir, kShips[i]) ||
-				 !CookModel(&mc, &cook, opt, kShips[i], glb))
+		else if (!PathFormat(glb, sizeof glb, "%s/%s.glb", dir, model) || !CookModel(&mc, &cook, opt, model, glb))
 			Report(rel, "not converted; the original ship is drawn.");
 		else
 			++*count;

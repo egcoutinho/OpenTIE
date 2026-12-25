@@ -57,9 +57,9 @@ typedef struct TieRemasterImportProgress {
 	char message[512];   /* why it failed, or a summary when it worked */
 } TieRemasterImportProgress;
 
-/* Free space the destination's drive needs: the import is about 0.7 GB, and
+/* Free space the destination's drive needs: the import is about 1.4 GB, and
  * the rest is room for the files made on the way. */
-#define TIE_REMASTER_IMPORT_MIN_FREE_GB 1
+#define TIE_REMASTER_IMPORT_MIN_FREE_GB 3
 
 typedef struct TieRemasterImportOptions {
 	char source[TIE_REMASTER_PATH_MAX];      /* the TFTC-C folder */

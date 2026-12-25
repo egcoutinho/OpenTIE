@@ -21,8 +21,8 @@
 #define IMPORT_COCKPIT_SHARE 0.10f
 /* The light of the cockpit's lamps, about a minute; a guess until it is measured. */
 #define IMPORT_COCKPIT_LIGHT_SHARE 0.10f
-/* The ships convert and cook too; a guess until it is measured. */
-#define IMPORT_SHIP_SHARE 0.10f
+/* The ships convert and cook about seventy models, which takes about a minute. */
+#define IMPORT_SHIP_SHARE 0.25f
 #define IMPORT_FINISH_SHARE 0.02f
 
 typedef enum ImportView {

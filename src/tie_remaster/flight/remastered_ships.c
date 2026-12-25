@@ -3,15 +3,18 @@
 #include "aeron/asset/flight_model.h"
 #include "aeron/asset/opt_model.h"
 #include "aeron/log.h"
+#include "aeron/render.h"
 #include "aeron/scene/present.h"
 #include "aeron/vfs.h"
 #include "tie_remaster/flight/mesh_common.h"
 #include "tie_remaster/flight/remastered_mode.h"
+#include "tie_remaster/flight/remastered_ship_table.h"
 #include "tie_remaster/flight/remastered_sky.h"
 #include "tie_runtime/snapshot/snapshot.h"
-#include "tie_runtime/species_id.h"
 
+#include <float.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -20,36 +23,14 @@
 #define SHIP_HIDDEN_SET "hidden_by_profile.default"
 #define SHIP_MAX_COLOURS 4u
 
-typedef struct TieRemasteredShipEntry {
-	uint16_t species;
-	const char* file; /* relative to the TFRemastered folder */
-	/* The two models have the same axes and unit, but not the same origin, and a few not the same size. These were
-	 * measured by laying the outlines of the hulls over each other. */
-	float scale;
-	float offset[3]; /* OPT units, after the scale: x to the side, -y forward, z up */
-	/* How many squadron colours the original model shows (FG.camoflage). With 1, the ship always looks the same,
-	 * even when TFTC-C has more colours for it. */
-	uint32_t colours;
-} TieRemasteredShipEntry;
-
-static const TieRemasteredShipEntry k_entries[] = {
-	{ TIE_SPECIES_X_WING, "ships/Xwing.glb", 1.0f, { 0.0f, -28.0f, 0.0f }, 4 },
-	{ TIE_SPECIES_B_WING, "ships/Bwing.glb", 1.0f, { 0.0f, -10.0f, 0.0f }, 4 },
-	{ TIE_SPECIES_TIE_FIGHTER, "ships/TieFighter.glb", 1.0f, { 0.0f, 0.0f, 0.0f }, 4 },
-	{ TIE_SPECIES_TIE_BOMBER, "ships/TieBomber.glb", 1.3f, { 0.0f, 56.0f, 0.0f }, 4 },
-	{ TIE_SPECIES_IMPERIAL_STAR_DESTROYER, "ships/ImperialStarDestroyerTFTC-C.glb", 1.0f,
-	  { 0.0f, -7000.0f, -600.0f }, 1 },
-};
-#define SHIP_ENTRY_COUNT (sizeof k_entries / sizeof k_entries[0])
-
 static struct {
-	bool tried[SHIP_ENTRY_COUNT];
-	TieRemasteredShip ships[SHIP_ENTRY_COUNT]; /* mesh is NULL when not loaded */
+	bool tried[TIE_REMASTERED_SHIP_COUNT];
+	TieRemasteredShip ships[TIE_REMASTERED_SHIP_COUNT]; /* mesh is NULL when not loaded */
 } g_ships;
 
 static int TieRemasteredShips_Find(uint16_t species) {
-	for (size_t i = 0; i < SHIP_ENTRY_COUNT; ++i)
-		if (k_entries[i].species == species)
+	for (size_t i = 0; i < TIE_REMASTERED_SHIP_COUNT; ++i)
+		if (kTieRemasteredShips[i].species == species)
 			return (int)i;
 	return -1;
 }
@@ -60,7 +41,7 @@ const TieRemasteredShip* TieRemasteredShips_Get(uint16_t species) {
 }
 
 void TieRemasteredShips_Release(void) {
-	for (size_t i = 0; i < SHIP_ENTRY_COUNT; ++i) {
+	for (size_t i = 0; i < TIE_REMASTERED_SHIP_COUNT; ++i) {
 		if (g_ships.ships[i].mesh)
 			AeronScene_MeshDestroy(g_ships.ships[i].mesh);
 		free(g_ships.ships[i].table);
@@ -68,22 +49,135 @@ void TieRemasteredShips_Release(void) {
 	memset(&g_ships, 0, sizeof g_ships);
 }
 
-/* Sets the matrix, and the radius that holds the model's box once it is moved and scaled. */
+/* ---- Fit ------------------------------------------------------------------ */
+
+typedef struct ShipFit {
+	const TieRemasteredShipEntry* entry;
+	const AeronFlightModel* model;
+	float size[3];     /* along the model's own axes */
+	float bow, length; /* where the hull starts, and how long it is, in metres */
+} ShipFit;
+
+/* The width of the hull at `y`. *slope is how fast it changes there. */
+static float ShipFit_Width(const ShipFit* fit, float y, float* slope) {
+	*slope = 0.0f;
+	if (fit->entry->stern_width == 0.0f || fit->length <= 0.0f)
+		return fit->size[0];
+	const float along = (y - fit->bow) / fit->length;
+	*slope = (fit->entry->stern_width - fit->size[0]) / fit->length;
+	return fit->size[0] + (fit->entry->stern_width - fit->size[0]) * fminf(fmaxf(along, 0.0f), 1.0f);
+}
+
+/* The centre of the engine that the point of part `part` belongs to, or NULL when the part isn't an engine. An engine
+ * mount has no glow of its own, so it looks for the nearest of the whole ship. */
+static const AeronFlightVec3* ShipFit_Engine(const ShipFit* fit, uint32_t part, const float pos[3]) {
+	const AeronFlightModel* model = fit->model;
+	if (fit->entry->engine_size == 0.0f || part >= model->component_count)
+		return NULL;
+	const uint32_t first_mount = fit->entry->engine_mounts[0];
+	const bool mount = part >= first_mount && part - first_mount < fit->entry->engine_mounts[1];
+	const uint32_t first = mount ? 0 : model->components[part].first_engine_glow;
+	const uint32_t count = mount ? model->engine_glow_count : model->components[part].engine_glow_count;
+	const AeronFlightVec3* nearest = NULL;
+	float nearest_sq = FLT_MAX;
+	for (uint32_t g = first; g < first + count; ++g) {
+		const AeronFlightVec3* centre = &model->engine_glows[g].position;
+		const float dx = pos[0] - centre->x, dz = pos[2] - centre->z;
+		if (dx * dx + dz * dz < nearest_sq) {
+			nearest_sq = dx * dx + dz * dz;
+			nearest = centre;
+		}
+	}
+	return nearest;
+}
+
+static void ShipFit_Normalize(float v[3]) {
+	const float length = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+	for (int axis = 0; length > 0.0f && axis < 3; ++axis)
+		v[axis] /= length;
+}
+
+/* Moves one vertex to the fitted hull, and turns its normal and tangent with the surface. */
+static void ShipFit_Vertex(const ShipFit* fit, AeronGltfVertex* v) {
+	float slope;
+	const float width = ShipFit_Width(fit, v->pos[1], &slope);
+	const AeronFlightVec3* engine = ShipFit_Engine(fit, (uint32_t)v->component, v->pos);
+	/* How much a small step to the side, along or up grows here, and how far a step along also goes to the side. */
+	const float grow[3] = { engine ? fit->entry->engine_size : width, fit->size[1],
+							engine ? fit->entry->engine_size : fit->size[2] };
+	const float skew = slope * v->pos[0];
+	v->pos[0] = engine ? engine->x * width + (v->pos[0] - engine->x) * grow[0] : v->pos[0] * width;
+	v->pos[1] *= grow[1];
+	v->pos[2] = engine ? engine->z * fit->size[2] + (v->pos[2] - engine->z) * grow[2] : v->pos[2] * grow[2];
+	v->normal[1] = (v->normal[1] - skew * v->normal[0] / grow[0]) / grow[1];
+	v->normal[0] /= grow[0];
+	v->normal[2] /= grow[2];
+	ShipFit_Normalize(v->normal);
+	v->tangent[0] = v->tangent[0] * grow[0] + v->tangent[1] * skew;
+	v->tangent[1] *= grow[1];
+	v->tangent[2] *= grow[2];
+	ShipFit_Normalize(v->tangent);
+}
+
+static void ShipFit_GrowBox(AeronFlightBounds* box, const float pos[3]) {
+	box->min = (AeronFlightVec3) { fminf(box->min.x, pos[0]), fminf(box->min.y, pos[1]), fminf(box->min.z, pos[2]) };
+	box->max = (AeronFlightVec3) { fmaxf(box->max.x, pos[0]), fmaxf(box->max.y, pos[1]), fmaxf(box->max.z, pos[2]) };
+}
+
+/* Gives the model the size of the original. It changes the vertices and not the ship's matrix, because the shader
+ * lights a surface correctly only when its matrix grows all axes the same. Hardpoints, engine glows and rotation axes
+ * keep their old places: nothing reads them. */
+static void TieRemasteredShips_Fit(AeronFlightModel* model, const TieRemasteredShipEntry* entry) {
+	ShipFit fit = { .entry = entry,
+					.model = model,
+					.bow = model->bounds.min.y,
+					.length = model->bounds.max.y - model->bounds.min.y };
+	for (int axis = 0; axis < 3; ++axis)
+		fit.size[entry->axes[0] ? abs(entry->axes[axis]) - 1 : axis] = entry->size[axis];
+
+	const AeronFlightBounds empty = { { FLT_MAX, FLT_MAX, FLT_MAX }, { -FLT_MAX, -FLT_MAX, -FLT_MAX } };
+	model->bounds = empty;
+	for (uint32_t c = 0; c < model->component_count; ++c)
+		model->components[c].bounds = empty;
+	/* The vertices that only the levels of detail use come after the others. */
+	const uint32_t count = model->render.vertex_count + model->render.lod_vertex_count;
+	for (uint32_t i = 0; i < count; ++i) {
+		AeronGltfVertex* v = &model->render.vertices[i];
+		ShipFit_Vertex(&fit, v);
+		ShipFit_GrowBox(&model->bounds, v->pos);
+		if ((uint32_t)v->component < model->component_count)
+			ShipFit_GrowBox(&model->components[(uint32_t)v->component].bounds, v->pos);
+	}
+	for (uint32_t c = 0; c < model->component_count; ++c)
+		if (model->components[c].bounds.min.x > model->components[c].bounds.max.x)
+			model->components[c].bounds = (AeronFlightBounds) { 0 }; /* a part with nothing to draw */
+	float widest = fmaxf(entry->stern_width, entry->engine_size);
+	for (int axis = 0; axis < 3; ++axis)
+		widest = fmaxf(widest, fit.size[axis]);
+	for (uint32_t l = 0; l < model->render.lod_count; ++l)
+		model->render.lods[l].error *= widest;
+}
+
+/* Sets the matrix, which turns the model and moves it to its place, and the radius that then holds its box. */
 static void TieRemasteredShips_Place(TieRemasteredShip* ship, const TieRemasteredShipEntry* entry) {
 	float radius_sq = 0.0f;
 	memset(ship->local, 0, sizeof ship->local);
 	ship->local[15] = 1.0f;
 	for (int axis = 0; axis < 3; ++axis) {
+		const int from = entry->axes[0] ? abs(entry->axes[axis]) - 1 : axis;
+		const float sign = entry->axes[axis] < 0 ? -1.0f : 1.0f;
 		const float offset = entry->offset[axis] / AERON_OPT_UNITS_PER_METER;
-		ship->local[axis * 5] = entry->scale;
+		ship->local[axis * 4 + from] = sign;
 		ship->local[axis * 4 + 3] = offset;
-		const float low = fabsf(ship->mesh->bound_min[axis] * entry->scale + offset);
-		const float high = fabsf(ship->mesh->bound_max[axis] * entry->scale + offset);
+		const float low = fabsf(ship->mesh->bound_min[from] * sign + offset);
+		const float high = fabsf(ship->mesh->bound_max[from] * sign + offset);
 		const float far_side = fmaxf(low, high);
 		radius_sq += far_side * far_side;
 	}
 	ship->bound_radius = sqrtf(radius_sq);
 }
+
+/* ---- Loading -------------------------------------------------------------- */
 
 /* The mesh table that hides the parts of TFTC-C's default profile (spare cockpits, other droids, other wings).
  * Returns false only when out of memory. */
@@ -106,29 +200,32 @@ static bool TieRemasteredShips_HideParts(TieRemasteredShip* ship, const AeronFli
 	return true;
 }
 
-void TieRemasteredShips_Prepare(AeronCommandBuffer* cmd, uint16_t species) {
-	const int index = cmd && TieRemasteredMode_Active() ? TieRemasteredShips_Find(species) : -1;
+void TieRemasteredShips_Prepare(uint16_t species) {
+	const int index = TieRemasteredMode_Active() ? TieRemasteredShips_Find(species) : -1;
 	if (index < 0 || g_ships.tried[index])
 		return;
 	g_ships.tried[index] = true;
 
-	const TieRemasteredShipEntry* entry = &k_entries[index];
+	const TieRemasteredShipEntry* entry = &kTieRemasteredShips[index];
 	TieRemasteredShip* ship = &g_ships.ships[index];
+	char file[96]; /* relative to the TFRemastered folder */
+	snprintf(file, sizeof file, "ships/%s.glb", entry->model);
 	AeronVfs* vfs = TieRemasteredSky_Vfs();
 	uint8_t* bytes = NULL;
 	size_t size = 0;
-	if (!vfs || !AeronVfs_ReadAll(vfs, AERON_VFS_ROOT_ASSET, entry->file, SHIP_MAX_BYTES, &bytes, &size)) {
+	if (!vfs || !AeronVfs_ReadAll(vfs, AERON_VFS_ROOT_ASSET, file, SHIP_MAX_BYTES, &bytes, &size)) {
 		Aeron_LogWarn("tie.remastered", "cannot read %s from the Remastered folder; using the original ship",
-					  entry->file);
+					  file);
 		return;
 	}
 	AeronFlightModel model = { 0 };
-	const bool built = Aeron_FlightModelBuildMemory(bytes, size, entry->file, &model);
+	const bool built = Aeron_FlightModelBuildMemory(bytes, size, file, &model);
 	free(bytes);
 	if (!built) {
-		Aeron_LogWarn("tie.remastered", "%s is not a valid flight model; using the original ship", entry->file);
+		Aeron_LogWarn("tie.remastered", "%s is not a valid flight model; using the original ship", file);
 		return;
 	}
+	TieRemasteredShips_Fit(&model, entry);
 
 	/* The importer bakes emission in W/m^2/sr, which OpenXWA shows at EV100 15; this renderer presents at
 	 * exposure 1.0 (cockpit3d.c does the same). */
@@ -149,24 +246,35 @@ void TieRemasteredShips_Prepare(AeronCommandBuffer* cmd, uint16_t species) {
 	/* No effect atlas: the 3D cockpit owns the only one, and drops it when the mode is switched. */
 	const AeronSceneMeshCreateInfo create = {
 		.model = &model,
-		.debug_name = entry->file,
+		.debug_name = file,
 		.variants = variants.count ? &variants : NULL,
 	};
-	AeronSceneMeshCreateStatus status = AERON_SCENE_MESH_CREATE_SUCCESS;
-	ship->mesh = AeronScene_MeshCreateEx(cmd, &create, &status);
+	/* Each ship is uploaded on its own. When the GPU has no room for one, only that ship stays original, and not the
+	 * whole mission fails to load. It also frees the upload memory of a ship while the next ones load. */
+	AeronCommandBuffer* cmd = Aeron_AcquireCommandBuffer();
+	AeronSceneMeshCreateStatus status = AERON_SCENE_MESH_CREATE_RESOURCE_FAILURE;
+	if (cmd)
+		ship->mesh = AeronScene_MeshCreateEx(cmd, &create, &status);
+	if (!ship->mesh) {
+		Aeron_CancelCommandBuffer(cmd);
+	} else if (!Aeron_SubmitCommandBuffer(cmd)) {
+		AeronScene_MeshDestroy(ship->mesh);
+		ship->mesh = NULL;
+		status = AERON_SCENE_MESH_CREATE_RESOURCE_FAILURE;
+	}
 	if (!ship->mesh) {
 		Aeron_LogWarn("tie.remastered", "scene mesh creation failed for %s (%s); using the original ship",
-					  entry->file,
+					  file,
 					  status == AERON_SCENE_MESH_CREATE_RESOURCE_FAILURE ? "GPU resource failure"
 																		 : "invalid converted model");
 	} else if (!TieRemasteredShips_HideParts(ship, &model)) {
-		Aeron_LogWarn("tie.remastered", "out of memory for %s; using the original ship", entry->file);
+		Aeron_LogWarn("tie.remastered", "out of memory for %s; using the original ship", file);
 		AeronScene_MeshDestroy(ship->mesh);
 		ship->mesh = NULL;
 	} else {
 		TieRemasteredShips_Place(ship, entry);
 		Aeron_LogInfo("tie.remastered", "loaded %s: %u vertices, %u materials, %u colours, %u levels of detail",
-					  entry->file, ship->mesh->vertex_count, ship->mesh->material_count, ship->mesh->variant_count,
+					  file, ship->mesh->vertex_count, ship->mesh->material_count, ship->mesh->variant_count,
 					  ship->mesh->lod_count);
 	}
 	Aeron_FlightModelFree(&model);

@@ -8,7 +8,6 @@
 
 #include <stdint.h>
 
-#include "aeron/render.h"
 #include "aeron/scene/mesh.h"
 #include "aeron/scene/scene3d.h"
 
@@ -18,8 +17,8 @@ extern "C" {
 
 typedef struct TieRemasteredShip {
 	AeronSceneMesh* mesh;
-	/* Takes the TFTC-C model to the original's place and size: row-major, metres, in the model frame. It goes on
-	 * the right of the craft's own transform. */
+	/* Takes the TFTC-C model, which already has the original's size, to the original's place: row-major, metres, in
+	 * the model frame. It goes on the right of the craft's own transform. */
 	float local[16];
 	float bound_radius; /* around the craft's origin, with `local` applied, in metres */
 	/* Hides the parts that TFTC-C's default profile hides, or NULL when it hides none. */
@@ -27,7 +26,7 @@ typedef struct TieRemasteredShip {
 } TieRemasteredShip;
 
 /* Loads the ship of `species` when Remastered mode is on and it wasn't tried yet. No render pass may be open. */
-void TieRemasteredShips_Prepare(AeronCommandBuffer* cmd, uint16_t species);
+void TieRemasteredShips_Prepare(uint16_t species);
 
 /* The loaded ship of `species`, or NULL: draw the original. */
 const TieRemasteredShip* TieRemasteredShips_Get(uint16_t species);
