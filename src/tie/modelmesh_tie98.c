@@ -254,7 +254,7 @@ int modelmesh_getvertexcount(uint16_t model_type, int mesh_index) {
 
 	mesh = NULL;
 	if (mesh_index >= 0 && (species_table[model_type].load_flags & 1) != 0) {
-		model = modelmesh_require_model(model_type);
+		model = modelmesh_require_hit_model(model_type);
 		mesh_slot = mesh_index;
 		if (mesh_slot >= model->mesh_count)
 			mesh_slot = model->mesh_count - 1;
@@ -416,7 +416,7 @@ int modelmesh_getboundsminx(uint16_t model_type, int mesh_index) {
 
 	mesh = NULL;
 	if (mesh_index >= 0 && (species_table[model_type].load_flags & 1) != 0) {
-		model = modelmesh_require_model(model_type);
+		model = modelmesh_require_hit_model(model_type);
 		mesh_slot = mesh_index;
 		if (mesh_slot >= model->mesh_count)
 			mesh_slot = model->mesh_count - 1;
@@ -435,7 +435,7 @@ int modelmesh_getboundsminy(uint16_t model_type, int mesh_index) {
 
 	mesh = NULL;
 	if (mesh_index >= 0 && (species_table[model_type].load_flags & 1) != 0) {
-		model = modelmesh_require_model(model_type);
+		model = modelmesh_require_hit_model(model_type);
 		mesh_slot = mesh_index;
 		if (mesh_slot >= model->mesh_count)
 			mesh_slot = model->mesh_count - 1;
@@ -454,7 +454,7 @@ int modelmesh_getboundsminz(uint16_t model_type, int mesh_index) {
 
 	mesh = NULL;
 	if (mesh_index >= 0 && (species_table[model_type].load_flags & 1) != 0) {
-		model = modelmesh_require_model(model_type);
+		model = modelmesh_require_hit_model(model_type);
 		mesh_slot = mesh_index;
 		if (mesh_slot >= model->mesh_count)
 			mesh_slot = model->mesh_count - 1;
@@ -473,7 +473,7 @@ int modelmesh_getboundsmaxx(uint16_t model_type, int mesh_index) {
 
 	mesh = NULL;
 	if (mesh_index >= 0 && (species_table[model_type].load_flags & 1) != 0) {
-		model = modelmesh_require_model(model_type);
+		model = modelmesh_require_hit_model(model_type);
 		mesh_slot = mesh_index;
 		if (mesh_slot >= model->mesh_count)
 			mesh_slot = model->mesh_count - 1;
@@ -492,7 +492,7 @@ int modelmesh_getboundsmaxy(uint16_t model_type, int mesh_index) {
 
 	mesh = NULL;
 	if (mesh_index >= 0 && (species_table[model_type].load_flags & 1) != 0) {
-		model = modelmesh_require_model(model_type);
+		model = modelmesh_require_hit_model(model_type);
 		mesh_slot = mesh_index;
 		if (mesh_slot >= model->mesh_count)
 			mesh_slot = model->mesh_count - 1;
@@ -511,7 +511,7 @@ int modelmesh_getboundsmaxz(uint16_t model_type, int mesh_index) {
 
 	mesh = NULL;
 	if (mesh_index >= 0 && (species_table[model_type].load_flags & 1) != 0) {
-		model = modelmesh_require_model(model_type);
+		model = modelmesh_require_hit_model(model_type);
 		mesh_slot = mesh_index;
 		if (mesh_slot >= model->mesh_count)
 			mesh_slot = model->mesh_count - 1;

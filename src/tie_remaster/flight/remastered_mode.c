@@ -4,6 +4,7 @@
 #include "aeron/vfs.h"
 #include "tie_remaster/flight/cockpit3d.h"
 #include "tie_remaster/flight/remastered_explosions.h"
+#include "tie_remaster/flight/remastered_hull.h"
 #include "tie_remaster/flight/remastered_ships.h"
 #include "tie_remaster/flight/remastered_sky.h"
 #include "tie_runtime/runtime/profile.h"
@@ -30,9 +31,10 @@ static bool TieRemasteredMode_FolderUsable(const char* cache_dir) {
 	return usable;
 }
 
-/* The next flight counts the shots on the parts of the big ships where this mode draws them. */
+/* In this mode, the next flight hits the big ships where they are drawn. */
 static void TieRemasteredMode_UpdateHits(void) {
-	TieProfile_SetRemasteredHits(TieRemasteredMode_Active() && TieRemasteredShips_HasHitParts());
+	TieDrawnHull_SetLoader(TieRemasteredHull_Load);
+	TieProfile_SetRemasteredHits(TieRemasteredMode_Active());
 }
 
 void TieRemasteredMode_Shutdown(void) {

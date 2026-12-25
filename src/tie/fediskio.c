@@ -1691,6 +1691,10 @@ void fediskio_fillinspec_tie98(uint8_t spec_index, uint8_t model_type) {
 	extent = modelbounds_getmaxextent(model_type);
 	species_table[model_type].bound_hwidth = extent;
 	species_table[model_type].bound_qdepth = extent >> 1;
+#ifdef TIE_MODERN
+	/* PORT: loads the hull of Remastered mode with the mission, not at the first shot. */
+	modelmesh_drawn_hull(model_type);
+#endif
 	if (spec_index == 255)
 		return;
 

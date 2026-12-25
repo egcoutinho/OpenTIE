@@ -3,8 +3,8 @@
 
 /* The TFTC-C ship models of Remastered mode, read from the TFRemastered folder (ships/<name>.glb).
  *
- * They are only drawn: collisions, hardpoints, the AI and the target box keep using the original model, which stays
- * loaded. Only the parts in tie_runtime/flight_assets/hit_parts.c are hit where they are drawn. A species with no
+ * These are the drawn ones. Hardpoints, the AI and the target box keep using the original model, which stays loaded.
+ * On the big ships, shots and craft hit the same shape as is drawn here: remastered_hull.h. A species with no
  * Remastered model, or whose file is missing or broken, is drawn with the original. */
 
 #include <stdbool.h>
@@ -45,9 +45,6 @@ void TieRemasteredShips_Prepare(uint16_t species);
 
 /* The loaded ship of `species`, or NULL: draw the original. */
 const TieRemasteredShip* TieRemasteredShips_Get(uint16_t species);
-
-/* Whether the folder has the model of every ship in hit_parts.c, so that the shots can count where it is drawn. */
-bool TieRemasteredShips_HasHitParts(void);
 
 /* Destroys the ships, so that the next Prepare loads them again. */
 void TieRemasteredShips_Release(void);

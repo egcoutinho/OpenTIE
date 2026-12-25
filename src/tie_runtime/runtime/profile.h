@@ -27,8 +27,8 @@ bool TieProfile_RequestFlight(const TieFlightProfile* profile);
 bool TieProfile_SetTie98Renderer(Tie98OriginalRenderer renderer);
 bool TieProfile_SetFlightUpdateRate(TieFlightUpdateRate update_rate);
 bool TieProfile_SetLaserHits(TieLaserHits laser_hits);
-/* Set by Remastered mode, not by an option: the next flight counts shots where that mode draws the parts of the big
- * ships (hit_parts.h). Off by default. */
+/* Set by Remastered mode, not by an option: in the next flight, shots and craft hit the big ships where that mode draws
+ * them (drawn_hull.h). Off by default. */
 void TieProfile_SetRemasteredHits(bool on);
 bool TieProfile_RemasteredHits(void);
 bool TieProfile_SetPlayerEngineSoundEnabled(bool enabled);

@@ -1,6 +1,7 @@
 #ifndef TIE_RUNTIME_FLIGHT_ASSETS_MODEL_ACCESS_H
 #define TIE_RUNTIME_FLIGHT_ASSETS_MODEL_ACCESS_H
 
+#include "tie_runtime/flight_assets/drawn_hull.h"
 #include "tie_runtime/flight_assets/model_types.h"
 
 #include <stdint.h>
@@ -12,8 +13,10 @@ extern "C" {
 /* Host model view replacing the original TIE98 OPT registry handle lock.
  * Exits through shell_programexit when the model cannot be acquired. */
 const TieFlightModelView* modelmesh_require_model(uint16_t model_type);
-/* The same model with its parts where shots count in this flight: in Remastered mode a few are where they are drawn
- * (hit_parts.h). The guns' hardpoints and the turning of the turrets stay with modelmesh_require_model. */
+/* The hull that this flight hits in Remastered mode instead of the original one, or NULL (drawn_hull.h). */
+const TieDrawnHull* modelmesh_drawn_hull(uint16_t model_type);
+/* The same model with its parts where that hull has them. The guns' hardpoints and the turning of the turrets stay
+ * with modelmesh_require_model. */
 const TieFlightModelView* modelmesh_require_hit_model(uint16_t model_type);
 /* The retained TIE95 CraftData has 39 component slots plus lightning. */
 void modelmesh_require_craft_capacity(uint16_t model_type);

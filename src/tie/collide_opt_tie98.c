@@ -3,7 +3,9 @@
 #include "tie/gate.h"
 #include "tie/modelmesh.h"
 #include "tie/tie.h"
+#include "tie_runtime/flight_assets/drawn_hull.h"
 #include "tie_runtime/runtime/wide_arithmetic.h"
+#include "tie_runtime/timing/flight_timing.h"
 
 #include <math.h>
 #include <string.h>
@@ -36,6 +38,66 @@ static int collide_intersectsegmentwithfaceplane(const TieModelVec3f* normal,
 static int collide_pointinfacepolygon(const TieModelVec3f* normal, const TieModelVec3f* vertices,
 									  const int32_t indices[4], TieModelVec3f* point);
 
+/* PORT: 10 m. Some ships launch craft through what Remastered mode draws as
+ * solid hull, so this close to the path out of the bay they keep the
+ * original's. */
+#define DRAWN_HULL_BAY_RADIUS 410.0f
+/* PORT: 2 m, more than the bow of a Star Destroyer moves in 1/25 s when it
+ * turns. Only shots get this allowance. They are gone after one hit, but a
+ * craft would be hit again in every step that it is this close. */
+#define DRAWN_HULL_TURN 82.0f
+/* CraftData.flight_flag */
+#define FLIGHT_INTO_HYPERSPACE 5
+#define FLIGHT_OUT_OF_HYPERSPACE 6
+
+/* PORT: whether a point in the ship's frame (side, up, forward) is by the path
+ * that launched craft fly: from the bay to the point they head for. */
+static int collide_inlaunchpath(const SpecData* spec, int32_t side, int32_t up, int32_t forward) {
+	const float path_x = (float)(spec->engine_x - spec->cockpit_x);
+	const float path_y = (float)(spec->engine_y - spec->cockpit_y);
+	const float path_z = (float)(spec->engine_z - spec->cockpit_z);
+	const float length_sq = path_x * path_x + path_y * path_y + path_z * path_z;
+	float x = (float)(side - spec->cockpit_x);
+	float y = (float)(up - spec->cockpit_y);
+	float z = (float)(forward - spec->cockpit_z);
+	float along = length_sq > 0.0f ? (x * path_x + y * path_y + z * path_z) / length_sq : 0.0f;
+
+	along = along < 0.0f ? 0.0f : along > 1.0f ? 1.0f : along;
+	x -= path_x * along;
+	y -= path_y * along;
+	z -= path_z * along;
+	return x * x + y * y + z * z < DRAWN_HULL_BAY_RADIUS * DRAWN_HULL_BAY_RADIUS;
+}
+
+/* PORT: the hull that Remastered mode draws, or NULL to test the original. The
+ * original stays for
+ * - a ship that tests its own line of fire, because its guns were placed on it;
+ * - craft that leave the bay;
+ * - craft in the way of a ship that jumps. It moves by 50 m a step, and the
+ *   original test sees it only where a step ends, so most craft survive.
+ * *start is where the sweep begins, in the target's frame. The drawn hull is
+ * hit from outside only, so a hull that moves over that point must not leave
+ * it inside: it is taken from where the target was before it moved. */
+static const TieDrawnHull* collide_drawnhull(uint16_t source_object_index, const FlightObject* target,
+											 TieModelVec3f* start) {
+	const CraftData* craftptr = target->craft_ptr;
+	const int32_t delta_x = laserxold - craftxold;
+	const int32_t delta_y = laseryold - craftyold;
+	const int32_t delta_z = laserzold - craftzold;
+	const int32_t side = math2_dot3_q15(target->side_x, delta_x, target->side_y, delta_y, target->side_z, delta_z);
+	const int32_t forward = math2_dot3_q15(target->fwd_x, delta_x, target->fwd_y, delta_y, target->fwd_z, delta_z);
+	const int32_t up = math2_dot3_q15(target->up_x, delta_x, target->up_y, delta_y, target->up_z, delta_z);
+
+	if (source_object_index == target - objects)
+		return NULL;
+	if (source_object_index < NUM_CRAFTS &&
+		(craftptr->flight_flag == FLIGHT_INTO_HYPERSPACE || craftptr->flight_flag == FLIGHT_OUT_OF_HYPERSPACE ||
+		 collide_inlaunchpath(&spec_data[craftptr->species_idx], side, up, forward)))
+		return NULL;
+	*start = (TieModelVec3f) { (float)side, (float)-forward, (float)up };
+	return modelmesh_drawn_hull(target->ship_idx);
+}
+
 // FUNCTION: TIE98 0x485E30
 // COLLIDE_checksweptmodelcollision; OpenXWA counterpart
 // collide_CheckSweptModelCollision.
@@ -47,6 +109,8 @@ int collide_checksweptmodelcollision(uint16_t source_object_index, uint16_t targ
 	int32_t end_x, end_y, end_z;
 	int32_t start_x, start_y, start_z;
 	const TieFlightModelView* model;
+	const TieDrawnHull* drawn_hull;
+	TieModelVec3f drawn_start;
 	unsigned int mesh_index;
 
 	craftptr = target->craft_ptr;
@@ -86,15 +150,18 @@ int collide_checksweptmodelcollision(uint16_t source_object_index, uint16_t targ
 	g_opt_collision_segment_end.z = (float)end_z;
 	g_opt_collision_segment_end_saved.z = g_opt_collision_segment_end.z;
 
-	/* PORT: in Remastered mode a few parts count where they are drawn. A
-	 * ship that tests its own line of fire keeps the original places. */
-	model = source_object_index == target_object_index ? modelmesh_require_model(target->ship_idx)
-													   : modelmesh_require_hit_model(target->ship_idx);
+	model = modelmesh_require_model(target->ship_idx);
 	if (!model)
 		return 0;
 	g_opt_collision_current_mesh_one_based = 0;
 	g_opt_collision_bounds_node = NULL;
-	for (mesh_index = 0; mesh_index < model->mesh_count; ++mesh_index) {
+	drawn_hull = TieFlightTiming_RemasteredHits() ? collide_drawnhull(source_object_index, target, &drawn_start) : NULL;
+	if (drawn_hull)
+		g_opt_collision_hit_mesh_one_based =
+			TieDrawnHull_Sweep(drawn_hull, craftptr, &drawn_start, &g_opt_collision_segment_end,
+							   source_object_index < NUM_CRAFTS ? 0.0f : DRAWN_HULL_TURN,
+							   &g_opt_collision_nearest_fraction);
+	for (mesh_index = 0; !drawn_hull && mesh_index < model->mesh_count; ++mesh_index) {
 		unsigned int rotation;
 		int collision_root;
 
@@ -154,6 +221,7 @@ int collide_checksweptmodelcollision(uint16_t source_object_index, uint16_t targ
 int collide_checksweptmodelmeshcollision(int model_type, int mesh_index, int32_t start_x, int32_t start_y,
 										 int32_t start_z, int32_t end_x, int32_t end_y, int32_t end_z) {
 	const TieFlightModelView* model;
+	const TieDrawnHull* drawn_hull;
 	unsigned int i;
 
 	g_opt_collision_segment_start.x = (float)start_x;
@@ -175,7 +243,13 @@ int collide_checksweptmodelmeshcollision(int model_type, int mesh_index, int32_t
 		return 0;
 	g_opt_collision_current_mesh_one_based = 0;
 	g_opt_collision_bounds_node = NULL;
-	for (i = 0; i < model->mesh_count; ++i) {
+	/* PORT: a static object has one mesh and doesn't move. */
+	drawn_hull = modelmesh_drawn_hull((uint16_t)model_type);
+	if (drawn_hull)
+		g_opt_collision_hit_mesh_one_based =
+			TieDrawnHull_Sweep(drawn_hull, NULL, &g_opt_collision_segment_start, &g_opt_collision_segment_end,
+							   0.0f, &g_opt_collision_nearest_fraction);
+	for (i = 0; !drawn_hull && i < model->mesh_count; ++i) {
 		int collision_root;
 
 		g_opt_collision_mesh_rotation_radians = 0.0f;

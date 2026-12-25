@@ -2,7 +2,7 @@
 
 #include "aeron/asset/opt_model.h"
 #include "aeron/log.h"
-#include "tie_runtime/flight_assets/hit_parts.h"
+#include "tie_runtime/flight_assets/drawn_hull.h"
 #include "tie_runtime/flight_assets/store.h"
 #include "tie_runtime/species_id.h"
 
@@ -25,7 +25,6 @@ typedef struct TieFlightModelSlot {
 	TieModelCollisionFace* faces;
 	TieModelCollisionVertexSet* vertex_sets;
 	TieModelCollisionNode* nodes;
-	TieHitParts hit_parts;
 } TieFlightModelSlot;
 
 struct TieFlightModelCache {
@@ -51,7 +50,6 @@ static void TieModelCache_ReleaseSlot(TieFlightModelSlot* slot) {
 	free(slot->faces);
 	free(slot->vertex_sets);
 	free(slot->nodes);
-	TieHitParts_Free(&slot->hit_parts);
 	memset(slot, 0, sizeof *slot);
 }
 
@@ -231,8 +229,6 @@ static bool TieModelCache_BuildView(TieFlightModelCache* cache, TieFlightModelSl
 		.collision_face_count = face_write,
 		.collision_faces = slot->faces,
 	};
-	if (TieHitParts_Build(&slot->view, &slot->hit_parts))
-		slot->view.hits = &slot->hit_parts.view;
 	return true;
 }
 
@@ -337,6 +333,7 @@ TieFlightModelCache* TieFlightModelCache_Create(TieFlightAssetStore* store, char
 void TieFlightModelCache_Clear(TieFlightModelCache* cache) {
 	if (!cache)
 		return;
+	TieDrawnHull_ReleaseAll(); /* they point to these models */
 	for (uint16_t index = 0; index < TIE_MODEL_COUNT; ++index)
 		TieModelCache_ReleaseSlot(&cache->slots[index]);
 }

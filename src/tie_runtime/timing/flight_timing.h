@@ -36,8 +36,8 @@ uint16_t TieFlightTiming_CompatibilityTicks(void);
 bool TieFlightTiming_IsHighRate(void);
 /* The rule this flight started with. A replay restores the rule it was recorded with. */
 TieLaserHits TieFlightTiming_LaserHits(void);
-/* Whether shots count on some parts of the big ships where Remastered mode draws them (hit_parts.h). Also kept from
- * the start of the flight, and by its replay. */
+/* Whether shots and craft hit the big ships where Remastered mode draws them (drawn_hull.h). Also kept from the start
+ * of the flight, and by its replay. */
 bool TieFlightTiming_RemasteredHits(void);
 uint32_t TieFlightTiming_RecordFrameLimit(void);
 #ifdef TIE_MODERN

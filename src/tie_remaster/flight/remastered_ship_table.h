@@ -2,11 +2,11 @@
 #define TIE_REMASTER_FLIGHT_REMASTERED_SHIP_TABLE_H
 
 /* Which TFTC-C model replaces each original one, and how it is made to fit. The importer converts the models of this
- * table (remastered_import/import.c), and remastered_ships.c draws them.
+ * table (remastered_import/import.c), and remastered_fit.c gives them their size and place.
  *
  * The fits were measured by laying the outlines of both models over each other from above, from the side and from the
- * front, until they covered each other best. Shots and collisions still use the original model, so a good fit is what
- * makes a shot stop where the ship is seen. */
+ * front, until they covered each other best. The big ships are hit where they are drawn, so a good fit is what keeps
+ * their size as in the original game. Smaller craft are hit in a cube around the original. */
 
 #include "tie_runtime/species_id.h"
 

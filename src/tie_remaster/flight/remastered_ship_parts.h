@@ -3,10 +3,10 @@
 
 /* Which part of each TFTC-C model stands for which part of the original, and how it gets to the original's place.
  *
- * Shots hit the original's parts, and the guns fire from them, but TFTC-C often has them somewhere else: up to 145 m
- * away on the Star Destroyer. The places were worked out from both models: the nearest spot on the TFTC-C hull where
- * the part stands on it as well, and shows as much, as where TFTC-C had it. A part that was already in place, or has
- * no better spot, doesn't move. */
+ * A shot at one of these parts counts for the original's part, and the guns fire from there, but TFTC-C often has them
+ * somewhere else: up to 145 m away on the Star Destroyer. The places were worked out from both models: the nearest spot
+ * on the TFTC-C hull where the part stands on it as well, and shows as much, as where TFTC-C had it. A part that was
+ * already in place, or has no better spot, doesn't move. */
 
 #include "tie_remaster/flight/remastered_ships.h"
 #include "tie_runtime/species_id.h"

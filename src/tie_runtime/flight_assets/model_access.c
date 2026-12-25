@@ -57,9 +57,13 @@ const TieFlightModelView* modelmesh_require_model(uint16_t model_type) {
 	return model;
 }
 
+const TieDrawnHull* modelmesh_drawn_hull(uint16_t model_type) {
+	return TieFlightTiming_RemasteredHits() ? TieDrawnHull_Get(modelmesh_require_model(model_type)) : NULL;
+}
+
 const TieFlightModelView* modelmesh_require_hit_model(uint16_t model_type) {
-	const TieFlightModelView* model = modelmesh_require_model(model_type);
-	return model && model->hits && TieFlightTiming_RemasteredHits() ? model->hits : model;
+	const TieDrawnHull* hull = modelmesh_drawn_hull(model_type);
+	return hull ? TieDrawnHull_View(hull) : modelmesh_require_model(model_type);
 }
 
 void modelmesh_require_craft_capacity(uint16_t model_type) {
