@@ -46,6 +46,7 @@ typedef struct TieAppLiveFlightOptions {
 	bool aspect_correct_legacy_scenes;
 	Tie98OriginalRenderer tie98_original_renderer;
 	TieFlightUpdateRate update_rate;
+	TieLaserHits laser_hits;
 	bool player_engine_sound_enabled;
 	int player_engine_sound_volume_percent;
 } TieAppLiveFlightOptions;
@@ -96,6 +97,7 @@ typedef struct TieAppConfig {
 	TieAppUiConfig ui;
 	Tie98OriginalRenderer requested_tie98_original_renderer;
 	TieFlightUpdateRate requested_flight_update_rate;
+	TieLaserHits requested_laser_hits;
 	TieFlightModelSource requested_model_source;
 	bool player_engine_sound_enabled; /* requested YAML preference */
 	bool fix_axis_input_bias;         /* YAML-only; see TieAxisInputHook */

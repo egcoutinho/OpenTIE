@@ -36,6 +36,7 @@ static TieFlightProfile selected_flight_profile = {
 	.model_source = TIE_FLIGHT_MODEL_SOURCE_ORIGINAL,
 	.tie98_original_renderer = TIE98_ORIGINAL_RENDERER_SOFTWARE,
 	.update_rate = TIE_FLIGHT_UPDATE_RATE_NATIVE,
+	.laser_hits = TIE_LASER_HITS_ORIGINAL,
 	.player_engine_sound_enabled = false,
 	.player_engine_sound_volume_percent = 100,
 };
@@ -53,6 +54,7 @@ static bool TieProfile_FlightProfileValid(const TieFlightProfile* profile) {
 		   (profile->update_rate == TIE_FLIGHT_UPDATE_RATE_NATIVE ||
 			profile->update_rate == TIE_FLIGHT_UPDATE_RATE_TIE95 ||
 			profile->update_rate == TIE_FLIGHT_UPDATE_RATE_UNLOCKED) &&
+		   (profile->laser_hits == TIE_LASER_HITS_ORIGINAL || profile->laser_hits == TIE_LASER_HITS_HULL) &&
 		   (unsigned int)profile->player_engine_sound_volume_percent <= 100u &&
 		   (profile->version != TIE_GAME_VERSION_TIE95 ||
 			(profile->model_source == TIE_FLIGHT_MODEL_SOURCE_ORIGINAL &&
@@ -63,7 +65,7 @@ static bool TieProfile_FlightProfileValid(const TieFlightProfile* profile) {
 static bool TieProfile_FlightProfilesEqual(const TieFlightProfile* left, const TieFlightProfile* right) {
 	return left->version == right->version && left->model_source == right->model_source &&
 		   left->tie98_original_renderer == right->tie98_original_renderer &&
-		   left->update_rate == right->update_rate &&
+		   left->update_rate == right->update_rate && left->laser_hits == right->laser_hits &&
 		   left->player_engine_sound_enabled == right->player_engine_sound_enabled &&
 		   left->player_engine_sound_volume_percent == right->player_engine_sound_volume_percent;
 }
@@ -140,6 +142,13 @@ bool TieProfile_SetFlightUpdateRate(TieFlightUpdateRate update_rate) {
 		update_rate != TIE_FLIGHT_UPDATE_RATE_UNLOCKED)
 		return false;
 	selected_flight_profile.update_rate = update_rate;
+	return true;
+}
+
+bool TieProfile_SetLaserHits(TieLaserHits laser_hits) {
+	if (laser_hits != TIE_LASER_HITS_ORIGINAL && laser_hits != TIE_LASER_HITS_HULL)
+		return false;
+	selected_flight_profile.laser_hits = laser_hits;
 	return true;
 }
 

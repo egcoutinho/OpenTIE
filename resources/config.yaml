@@ -45,6 +45,10 @@ flight:
   # add a large bias to negative pitch on craft with a low pitch rate, making
   # Assault Gunboat pitch-down far more sensitive than pitch-up.
   fix_axis_input_bias: true
+  # What the player's lasers must hit on a small craft. "original" is the box of
+  # the original games, which is bigger than the craft. "hull" also asks the shot
+  # to pass within half a metre of the craft itself. TIE98 flight engine only.
+  laser_hits: original
   models:
     source: original
     smooth_angle_degrees: 90

@@ -29,6 +29,7 @@
 #ifdef TIE_MODERN
 #include "tie_runtime/audio/music_policy.h"
 #include "tie_runtime/audio/tftc_music.h"
+#include "tie_runtime/hooks/laser_hull.h"
 #include "tie/modelbounds.h"
 #include "tie_runtime/snapshot/snapshot.h"
 #include "tie_runtime/snapshot/snapshot_billboards.h"
@@ -510,6 +511,11 @@ void collide_collisions(void) {
 
 					{
 						uint16_t hit = collide_lasercraftcollide(projectile_idx, i);
+#ifdef TIE_MODERN
+						/* PORT: optional rule, a laser of the player must also pass near the hull. */
+						if (hit && TieLaserHull_ShotMisses(projectile_idx, i))
+							hit = 0;
+#endif
 						if (hit) {
 							TIE_FLIGHT_TRACE_COLLISION(projectile_idx, i, TIE_TRACE_COLLISION_PROJECTILE,
 													   (int16_t)hit);
@@ -941,6 +947,14 @@ uint16_t collide_targetinrange(uint16_t shooter_obj_idx, uint16_t target_obj_idx
 		targetcomputerflag = 1;
 		result = collide_lasercraftcollide(shooter_obj_idx, target_obj_idx);
 		targetcomputerflag = 0;
+#ifdef TIE_MODERN
+		/* PORT: the light follows the same optional rule as the shot. */
+		const uint16_t laser = spec_data[pstate.player_spec_num].laser_type[pstate.player_weapon_group];
+		if (result &&
+			TieLaserHull_AimMisses(shooter_obj_idx, objects[shooter_obj_idx].current_speed + proj_speed,
+								   tie98_projectilelength[laser - WEAPON_SPECIES_BASE], target_obj_idx))
+			result = 0;
+#endif
 		return result;
 	}
 	return (uint16_t)static_laserstaticcollide(shooter_obj_idx, target_obj_idx - 0x3800);

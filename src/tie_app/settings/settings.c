@@ -85,6 +85,7 @@ static bool TieSettings_RequestSelectedFlightProfile(const TieAppLaunchOptions* 
 	candidate.requested_model_source = launch->model_source;
 	candidate.requested_tie98_original_renderer = flight->tie98_original_renderer;
 	candidate.requested_flight_update_rate = flight->update_rate;
+	candidate.requested_laser_hits = flight->laser_hits;
 	candidate.player_engine_sound_enabled = flight->player_engine_sound_enabled;
 	candidate.player_engine_sound_volume_percent = flight->player_engine_sound_volume_percent;
 	TieFlightProfile profile;
@@ -171,8 +172,11 @@ static bool TieSettings_ApplyFlightOptions(const TieAppLiveFlightOptions* previo
 		snprintf(error, error_capacity, "could not apply the flight update rate");
 		return false;
 	}
+	/* Cannot fail: the options were checked before this call. Read at the start of the next flight. */
+	(void)TieProfile_SetLaserHits(requested->laser_hits);
 	if (tie98_active && previous->player_engine_sound_enabled != requested->player_engine_sound_enabled &&
 		!TieProfile_SetPlayerEngineSoundEnabled(requested->player_engine_sound_enabled)) {
+		(void)TieProfile_SetLaserHits(previous->laser_hits);
 		if (previous->update_rate != requested->update_rate)
 			(void)TieProfile_SetFlightUpdateRate(previous->update_rate);
 		if (previous->tie98_original_renderer != requested->tie98_original_renderer)
@@ -185,6 +189,7 @@ static bool TieSettings_ApplyFlightOptions(const TieAppLiveFlightOptions* previo
 		!TieProfile_SetPlayerEngineSoundVolume(requested->player_engine_sound_volume_percent)) {
 		if (tie98_active && previous->player_engine_sound_enabled != requested->player_engine_sound_enabled)
 			(void)TieProfile_SetPlayerEngineSoundEnabled(previous->player_engine_sound_enabled);
+		(void)TieProfile_SetLaserHits(previous->laser_hits);
 		if (previous->update_rate != requested->update_rate)
 			(void)TieProfile_SetFlightUpdateRate(previous->update_rate);
 		if (tie98_active && previous->tie98_original_renderer != requested->tie98_original_renderer)
@@ -793,6 +798,7 @@ static void TieSettings_GamePage(AeronUiContext* ui) {
 	static const char* const versions[] = { "TIE95", "TIE98" };
 	static const char* const renderers[] = { "Software", "Direct3D" };
 	static const char* const update_rates[] = { "Native", "TIE95", "Unlocked" };
+	static const char* const laser_hit_rules[] = { "Original", "Ship Shape" };
 	static const char* const off_on[] = { "Off", "On" };
 	static const char* const vulnerability[] = { "Vulnerable", "Invulnerable" };
 	static const char* const ammunition[] = { "Limited", "Unlimited" };
@@ -858,6 +864,7 @@ static void TieSettings_GamePage(AeronUiContext* ui) {
 	int flight_version = launch.flight_version;
 	int renderer = flight.tie98_original_renderer;
 	int update_rate = flight.update_rate;
+	int laser_hits = flight.laser_hits;
 	launch_changed |= AeronUi_Selector(ui, "Cutscenes and Menus", &frontend, versions, 2);
 	launch.frontend_version = (TieVersionSelection)frontend;
 	if (launch.frontend_version != TIE_VERSION_SELECTION_TIE95) {
@@ -899,6 +906,15 @@ static void TieSettings_GamePage(AeronUiContext* ui) {
 		flight.update_rate = (TieFlightUpdateRate)update_rate;
 		flight_changed = true;
 	}
+	if (launch.flight_version != TIE_VERSION_SELECTION_TIE95 || g_settings.remastered_live) {
+		if (AeronUi_Selector(ui, "Laser Hits", &laser_hits, laser_hit_rules, 2)) {
+			flight.laser_hits = (TieLaserHits)laser_hits;
+			flight_changed = true;
+		}
+		AeronUi_Help(ui, "Original counts your laser as a hit when it enters a box around a small craft, "
+						 "which is bigger than the craft. Ship Shape also needs it to pass within half a "
+						 "metre of the craft, which makes the game harder.");
+	}
 	bool launch_accepted = true;
 	if (launch_changed && !TieLaunchOptions_Set(&launch)) {
 		TieSettings_SettingsReportError("invalid launch settings");
@@ -917,7 +933,7 @@ static void TieSettings_GamePage(AeronUiContext* ui) {
 		if (!TieSettings_RequestSelectedFlightProfile(&launch, &flight, error, sizeof error))
 			TieSettings_SettingsReportError(error[0] ? error : "could not queue the selected flight engine");
 	}
-	AeronUi_Help(ui, "Flight-engine and update-rate changes take effect on the next flight.");
+	AeronUi_Help(ui, "Flight-engine, update-rate and laser-hit changes take effect on the next flight.");
 	TieSettings_LaunchRestartNotice(ui);
 
 	AeronUi_Spacer(ui, 8.0f);

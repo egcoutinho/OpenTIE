@@ -23,6 +23,13 @@ typedef enum TieFlightUpdateRate {
 	TIE_FLIGHT_UPDATE_RATE_UNLOCKED = 2,
 } TieFlightUpdateRate;
 
+/* What a laser of the player must hit on a small craft: the box of the original
+ * games, or also the shape of the craft (TieLaserHull_ShotMisses). */
+typedef enum TieLaserHits {
+	TIE_LASER_HITS_ORIGINAL = 0,
+	TIE_LASER_HITS_HULL = 1,
+} TieLaserHits;
+
 typedef enum TieFlightModelSource {
 	TIE_FLIGHT_MODEL_SOURCE_ORIGINAL = 0,
 	TIE_FLIGHT_MODEL_SOURCE_REMASTERED = 1,
@@ -39,6 +46,7 @@ typedef struct TieFlightProfile {
 	TieFlightModelSource model_source;
 	Tie98OriginalRenderer tie98_original_renderer;
 	TieFlightUpdateRate update_rate;
+	TieLaserHits laser_hits;
 	bool player_engine_sound_enabled;
 	int player_engine_sound_volume_percent;
 } TieFlightProfile;

@@ -18,6 +18,9 @@
 enum {
 	TIE_FLIGHT_CHECKPOINT_HEADER_SIZE = 40,
 	TIE_FLIGHT_CHECKPOINT_VERSION = 4,
+	/* The same layout, for a flight with its own laser rule. Other flights
+	 * keep writing version 4, which older builds can still read. */
+	TIE_FLIGHT_CHECKPOINT_VERSION_LASER_HITS = 5,
 };
 
 static void TieCheckpoint_PutU16(uint8_t* out, uint16_t value) {
@@ -70,8 +73,12 @@ int TieFlightCheckpoint_Write(TieFile* file) {
 	const uint32_t user_size = (uint32_t)TieFlightTimingState_BlockSize(TIE_FLIGHT_TIMING_BLOCK_USER);
 	const uint32_t ai_lead_size = (uint32_t)TieAiLead_CheckpointSize();
 	const uint32_t chase_camera_size = (uint32_t)TieChaseCamera_CheckpointSize();
+	TieFlightTimingCheckpoint timing;
+	TieFlightTiming_Save(&timing);
 	uint8_t header[TIE_FLIGHT_CHECKPOINT_HEADER_SIZE] = { 'T', 'F', 'S', 'T' };
-	TieCheckpoint_PutU16(header + 4, TIE_FLIGHT_CHECKPOINT_VERSION);
+	TieCheckpoint_PutU16(header + 4, timing.laser_hits == TIE_LASER_HITS_ORIGINAL
+										 ? TIE_FLIGHT_CHECKPOINT_VERSION
+										 : TIE_FLIGHT_CHECKPOINT_VERSION_LASER_HITS);
 	TieCheckpoint_PutU16(header + 6, (uint16_t)sizeof(TieFlightTimingCheckpoint));
 	TieCheckpoint_PutU32(header + 8, (uint32_t)TieCheckpoint_PayloadSize());
 	TieCheckpoint_PutU32(header + 12, move_size);
@@ -82,8 +89,6 @@ int TieFlightCheckpoint_Write(TieFile* file) {
 	TieCheckpoint_PutU32(header + 32, ai_lead_size);
 	TieCheckpoint_PutU32(header + 36, chase_camera_size);
 
-	TieFlightTimingCheckpoint timing;
-	TieFlightTiming_Save(&timing);
 	if (!TieCheckpoint_WriteBlock(file, header, sizeof header) ||
 		!TieCheckpoint_WriteBlock(file, &timing, sizeof timing))
 		return 0;
@@ -126,7 +131,8 @@ int TieFlightCheckpoint_Write(TieFile* file) {
 int TieFlightCheckpoint_Read(TieFile* file) {
 	uint8_t header[TIE_FLIGHT_CHECKPOINT_HEADER_SIZE];
 	if (!file || !TieCheckpoint_ReadBlock(file, header, sizeof header) || memcmp(header, "TFST", 4) != 0 ||
-		TieCheckpoint_GetU16(header + 4) != TIE_FLIGHT_CHECKPOINT_VERSION ||
+		(TieCheckpoint_GetU16(header + 4) != TIE_FLIGHT_CHECKPOINT_VERSION &&
+		 TieCheckpoint_GetU16(header + 4) != TIE_FLIGHT_CHECKPOINT_VERSION_LASER_HITS) ||
 		TieCheckpoint_GetU16(header + 6) != sizeof(TieFlightTimingCheckpoint) ||
 		TieCheckpoint_GetU32(header + 8) != TieCheckpoint_PayloadSize() ||
 		TieCheckpoint_GetU32(header + 12) != TieFlightTimingState_BlockSize(TIE_FLIGHT_TIMING_BLOCK_MOVE) ||
@@ -150,6 +156,8 @@ int TieFlightCheckpoint_Read(TieFile* file) {
 	size_t offset = 0;
 	TieFlightTimingCheckpoint timing;
 	memcpy(&timing, payload, sizeof timing);
+	if (TieCheckpoint_GetU16(header + 4) == TIE_FLIGHT_CHECKPOINT_VERSION)
+		timing.laser_hits = TIE_LASER_HITS_ORIGINAL;
 	offset += sizeof timing;
 	int ok = TieFlightTiming_Restore(&timing);
 	ok =

@@ -182,7 +182,7 @@ static bool TieAppConfig_ValidateSchemaKeys(const AeronConfigFile* document, boo
 	VALIDATE_KEYS(document, "ui", warn, "font");
 	VALIDATE_KEYS(document, "frontend", warn, "version", "aspect_correct_legacy_scenes");
 	VALIDATE_KEYS(document, "flight", warn, "version", "original_renderer", "update_rate",
-				  "player_engine_sound", "fix_axis_input_bias", "models");
+				  "player_engine_sound", "fix_axis_input_bias", "laser_hits", "models");
 	VALIDATE_KEYS(document, "flight.models", warn, "source", "smooth_angle_degrees", "opt_emissive_strength",
 				  "opt_projectile_emissive_strength");
 	VALIDATE_KEYS(document, "input", warn, "controllers", "gamepad_defaults", "keyboard", "mouse_flight",
@@ -421,6 +421,7 @@ static bool TieAppConfig_ParseComplete(const AeronConfigFile* document,
 	const char* model_source;
 	const char* original_renderer;
 	const char* update_rate;
+	const char* laser_hits;
 	const char* midi_backend;
 	const char* music_source;
 	if (!TieAppConfig_CheckVersion(document, error, capacity) ||
@@ -517,6 +518,13 @@ static bool TieAppConfig_ParseComplete(const AeronConfigFile* document,
 		out->requested_flight_update_rate = TIE_FLIGHT_UPDATE_RATE_UNLOCKED;
 	else
 		return TieAppConfig_ConfigError(error, capacity, "invalid flight.update_rate '%s'", update_rate);
+	laser_hits = AeronConfigFile_GetString(document, "flight.laser_hits", "original");
+	if (strcmp(laser_hits, "original") == 0)
+		out->requested_laser_hits = TIE_LASER_HITS_ORIGINAL;
+	else if (strcmp(laser_hits, "hull") == 0)
+		out->requested_laser_hits = TIE_LASER_HITS_HULL;
+	else
+		return TieAppConfig_ConfigError(error, capacity, "invalid flight.laser_hits '%s'", laser_hits);
 	model_source = AeronConfigFile_GetString(document, "flight.models.source", NULL);
 	if (!model_source)
 		return TieAppConfig_ConfigError(error, capacity, "missing flight.models.source");
@@ -789,6 +797,7 @@ void TieAppConfig_GetLiveFlightOptions(const TieAppConfig* config, TieAppLiveFli
 		.aspect_correct_legacy_scenes = config->aspect_correct_legacy_scenes,
 		.tie98_original_renderer = config->requested_tie98_original_renderer,
 		.update_rate = config->requested_flight_update_rate,
+		.laser_hits = config->requested_laser_hits,
 		.player_engine_sound_enabled = config->player_engine_sound_enabled,
 		.player_engine_sound_volume_percent = config->player_engine_sound_volume_percent,
 	};
@@ -833,6 +842,7 @@ bool TieAppConfig_SetLiveFlightOptions(TieAppConfigState* state, const TieAppLiv
 		(options->update_rate != TIE_FLIGHT_UPDATE_RATE_NATIVE &&
 		 options->update_rate != TIE_FLIGHT_UPDATE_RATE_TIE95 &&
 		 options->update_rate != TIE_FLIGHT_UPDATE_RATE_UNLOCKED) ||
+		(options->laser_hits != TIE_LASER_HITS_ORIGINAL && options->laser_hits != TIE_LASER_HITS_HULL) ||
 		(unsigned int)options->player_engine_sound_volume_percent > 100u)
 		return TieAppConfig_ConfigError(error, capacity, "invalid live flight settings");
 	if (!AeronConfigFile_Clone(state->user_document, &candidate, &aeron_error) ||
@@ -846,6 +856,9 @@ bool TieAppConfig_SetLiveFlightOptions(TieAppConfigState* state, const TieAppLiv
 								   options->update_rate == TIE_FLIGHT_UPDATE_RATE_UNLOCKED ? "unlocked"
 								   : options->update_rate == TIE_FLIGHT_UPDATE_RATE_TIE95  ? "tie95"
 																						   : "native",
+								   &aeron_error) ||
+		!AeronConfigFile_SetString(candidate, "flight.laser_hits",
+								   options->laser_hits == TIE_LASER_HITS_HULL ? "hull" : "original",
 								   &aeron_error) ||
 		!AeronConfigFile_SetBool(candidate, "flight.player_engine_sound",
 								 options->player_engine_sound_enabled, &aeron_error) ||
@@ -975,6 +988,7 @@ bool TieAppConfig_ResolveFlightProfile(const TieAppConfig* config, bool has_tie9
 									   ? TIE98_ORIGINAL_RENDERER_SOFTWARE
 									   : config->requested_tie98_original_renderer,
 		.update_rate = config->requested_flight_update_rate,
+		.laser_hits = config->requested_laser_hits,
 		.player_engine_sound_enabled =
 			flight_version == TIE_GAME_VERSION_TIE98 && config->player_engine_sound_enabled,
 		.player_engine_sound_volume_percent = config->player_engine_sound_volume_percent,

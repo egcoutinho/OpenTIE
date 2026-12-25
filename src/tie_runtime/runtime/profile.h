@@ -26,6 +26,7 @@ const TieFlightProfile* TieProfile_Flight(void);
 bool TieProfile_RequestFlight(const TieFlightProfile* profile);
 bool TieProfile_SetTie98Renderer(Tie98OriginalRenderer renderer);
 bool TieProfile_SetFlightUpdateRate(TieFlightUpdateRate update_rate);
+bool TieProfile_SetLaserHits(TieLaserHits laser_hits);
 bool TieProfile_SetPlayerEngineSoundEnabled(bool enabled);
 bool TieProfile_SetPlayerEngineSoundVolume(int volume_percent);
 bool TieProfile_UsesTie98Logic(void);

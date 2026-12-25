@@ -19,6 +19,7 @@ static bool TieFlightOptions_FlightOptionsValid(const TieAppLiveFlightOptions* o
 		   (options->update_rate == TIE_FLIGHT_UPDATE_RATE_NATIVE ||
 			options->update_rate == TIE_FLIGHT_UPDATE_RATE_TIE95 ||
 			options->update_rate == TIE_FLIGHT_UPDATE_RATE_UNLOCKED) &&
+		   (options->laser_hits == TIE_LASER_HITS_ORIGINAL || options->laser_hits == TIE_LASER_HITS_HULL) &&
 		   (unsigned int)options->player_engine_sound_volume_percent <= 100u;
 }
 
@@ -26,7 +27,7 @@ static bool TieFlightOptions_FlightOptionsEqual(const TieAppLiveFlightOptions* l
 												const TieAppLiveFlightOptions* right) {
 	return left->aspect_correct_legacy_scenes == right->aspect_correct_legacy_scenes &&
 		   left->tie98_original_renderer == right->tie98_original_renderer &&
-		   left->update_rate == right->update_rate &&
+		   left->update_rate == right->update_rate && left->laser_hits == right->laser_hits &&
 		   left->player_engine_sound_enabled == right->player_engine_sound_enabled &&
 		   left->player_engine_sound_volume_percent == right->player_engine_sound_volume_percent;
 }

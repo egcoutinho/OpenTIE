@@ -4,6 +4,7 @@
 
 typedef struct TieFlightTimingState {
 	TieFlightUpdateRate requested_rate;
+	TieLaserHits laser_hits;
 	uint16_t step_ticks;
 	uint16_t compatibility_ticks;
 	uint16_t pending_legacy_ticks;
@@ -53,6 +54,9 @@ void TieFlightTiming_BeginSession(const TieFlightProfile* profile) {
 	const uint16_t native_ticks = version == TIE_GAME_VERSION_TIE98 ? 7u : 4u;
 
 	s_timing.requested_rate = requested;
+	/* TIE95 flights have no TIE98 models to test. */
+	s_timing.laser_hits =
+		version == TIE_GAME_VERSION_TIE98 ? profile->laser_hits : TIE_LASER_HITS_ORIGINAL;
 	s_timing.compatibility_ticks = requested == TIE_FLIGHT_UPDATE_RATE_TIE95 ? 4u : native_ticks;
 	s_timing.step_ticks = requested == TIE_FLIGHT_UPDATE_RATE_UNLOCKED ? 1u : s_timing.compatibility_ticks;
 	s_timing.pending_legacy_ticks = 0;
@@ -80,6 +84,8 @@ uint16_t TieFlightTiming_CompatibilityTicks(void) { return s_timing.compatibilit
 bool TieFlightTiming_IsHighRate(void) {
 	return s_timing.session_active && s_timing.step_ticks < s_timing.compatibility_ticks;
 }
+
+TieLaserHits TieFlightTiming_LaserHits(void) { return s_timing.laser_hits; }
 
 uint32_t TieFlightTiming_RecordFrameLimit(void) {
 	return 0x20000u * s_timing.compatibility_ticks / s_timing.step_ticks;
@@ -145,6 +151,7 @@ void TieFlightTiming_Save(TieFlightTimingCheckpoint* out) {
 		.pending_legacy_ticks = s_timing.pending_legacy_ticks,
 		.pending_ai_ticks = s_timing.pending_ai_ticks,
 		.pending_animation_ticks = s_timing.pending_animation_ticks,
+		.laser_hits = (uint8_t)s_timing.laser_hits,
 		.dropped_legacy_periods = s_timing.dropped_legacy_periods,
 		.dropped_ai_periods = s_timing.dropped_ai_periods,
 		.dropped_animation_periods = s_timing.dropped_animation_periods,
@@ -153,6 +160,7 @@ void TieFlightTiming_Save(TieFlightTimingCheckpoint* out) {
 
 bool TieFlightTiming_Restore(const TieFlightTimingCheckpoint* checkpoint) {
 	if (!checkpoint || checkpoint->requested_rate > TIE_FLIGHT_UPDATE_RATE_UNLOCKED ||
+		checkpoint->laser_hits > TIE_LASER_HITS_HULL ||
 		(checkpoint->step_ticks != 1u && checkpoint->step_ticks != 4u && checkpoint->step_ticks != 7u) ||
 		(checkpoint->compatibility_ticks != 4u && checkpoint->compatibility_ticks != 7u) ||
 		checkpoint->step_ticks > checkpoint->compatibility_ticks)
@@ -165,6 +173,7 @@ bool TieFlightTiming_Restore(const TieFlightTimingCheckpoint* checkpoint) {
 
 	s_timing = (TieFlightTimingState) {
 		.requested_rate = (TieFlightUpdateRate)checkpoint->requested_rate,
+		.laser_hits = (TieLaserHits)checkpoint->laser_hits,
 		.step_ticks = checkpoint->step_ticks,
 		.compatibility_ticks = checkpoint->compatibility_ticks,
 		.pending_legacy_ticks = checkpoint->pending_legacy_ticks,
