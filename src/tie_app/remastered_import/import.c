@@ -44,6 +44,8 @@
 #define TIE_REMASTER_EXPLOSIONS_VERSION 5
 /* Raise it when a change makes the same TFTC-C files give different cockpit models. */
 #define TIE_REMASTER_COCKPIT_VERSION 7
+/* Raise it when a change makes the same TFTC-C files give different ship models. */
+#define TIE_REMASTER_SHIPS_VERSION 1
 /* TFTC-C's explosion pictures play one every 64 ms, as OpenXWA's importer bakes them. */
 #define TIE_REMASTER_EXPLOSION_FPS 15.625
 /* The share of a big picture's side, from each edge, that fades out. */
@@ -810,10 +812,10 @@ static bool DocumentImage(void* context, const char* uri, AeronGltfCookImageView
 	return true;
 }
 
-/* Converts the OPT in memory, with its Dynamic Cockpit screens, and cooks it into `glb`.
+/* Converts the OPT in memory, with its Dynamic Cockpit screens if it has any, and cooks it into `glb`.
  * This is import_in_memory of OpenXWA's tools/mod_importer/models.c. */
-static bool CookCockpit(const ModelConversion* mc, const AeronGltfCookOptions* cook, const char* opt,
-						const char* base, const char* glb) {
+static bool CookModel(const ModelConversion* mc, const AeronGltfCookOptions* cook, const char* opt,
+					  const char* base, const char* glb) {
 	ModelConversionModel* built = NULL;
 	ClearReportFatal();
 	if (!ModelConversion_Build(mc, opt, base, &built))
@@ -920,7 +922,7 @@ static bool ImportCockpits(const char* source, const char* target, TieRemasterIm
 		if (!Xwau_FindFile(source, rel, opt, sizeof opt))
 			Report(rel, "TFTC-C has no such file; that craft keeps the 2D cockpit.");
 		else if (!PathFormat(glb, sizeof glb, "%s/%s.glb", dir, kCockpits[i]) ||
-				 !CookCockpit(&mc, &cook, opt, kCockpits[i], glb))
+				 !CookModel(&mc, &cook, opt, kCockpits[i], glb))
 			Report(rel, "not converted; that craft keeps the 2D cockpit.");
 		else {
 			++*count;
@@ -942,8 +944,77 @@ static bool ImportCockpits(const char* source, const char* target, TieRemasterIm
 	return true;
 }
 
+/* ---- Ships ---------------------------------------------------------------- */
+
+/* The ship models that are imported. Each is FlightModels/<name>.opt in TFTC-C, and is written as ships/<name>.glb
+ * (remastered_ships.c draws them). */
+static const char* const kShips[] = { "Xwing",	   "Bwing",				 "TieFighter",
+									  "TieBomber", "Dreadnaught2TFTC-C", "ImperialStarDestroyerTFTC-C" };
+
+/* The squadron colours of the TIEs, in the order of the original missions: 1 red, 2 gold, 3 blue. TFTC-C has these
+ * skins, but only names them in its own missions. The Rebel craft need no lines: their skins Default_0 to Default_3,
+ * or the states of their textures, are already red, gold, blue and green. */
+static const char kShipSkins[] = "TieFighter_fgc_1 = Red\n"
+								 "TieFighter_fgc_2 = Gold\n"
+								 "TieFighter_fgc_3 = Blue\n"
+								 "TieBomber_fgc_1 = Red\n"
+								 "TieBomber_fgc_2 = Gold\n"
+								 "TieBomber_fgc_3 = Blue\n";
+
+/* Makes the conversion read its skin lines from kShipSkins, and not from TFTC-C's missions, which would add every
+ * skin that any of them shows. The converter only reads skin lines from an installation, so this writes a small one
+ * in `dir` and removes it again. */
+static bool UseShipSkins(ModelConversion* mc, const char* dir) {
+	char path[TIE_REMASTER_PATH_MAX];
+	bool ok = PathFormat(path, sizeof path, "%s/FlightModels", dir) && MakeDirs(path) &&
+			  PathFormat(path, sizeof path, "%s/FlightModels/Skins.txt", dir) &&
+			  WriteWholeFile(path, kShipSkins, sizeof kShipSkins - 1);
+	XwauMissions* missions = ok ? XwauMissions_Load(dir, false) : NULL;
+	RemoveTree(dir);
+	if (!missions)
+		return false;
+	XwauMissions_Free(mc->missions);
+	mc->missions = missions;
+	return true;
+}
+
+static bool ImportShips(const char* source, const char* target, TieRemasterImportProgress* progress, int* count) {
+	const int total = (int)(sizeof kShips / sizeof kShips[0]);
+	char dir[TIE_REMASTER_PATH_MAX], skins[TIE_REMASTER_PATH_MAX];
+	SetPhase(progress, TIE_REMASTER_PHASE_SHIPS, total);
+	if (!PathFormat(dir, sizeof dir, "%s/ships", target) || !MakeDirs(dir) ||
+		!PathFormat(skins, sizeof skins, "%s/skins.tmp", dir))
+		return Fail(progress, "Could not create %s. Check that the destination can be written to.", dir);
+	SetReportProgram("opt2gltf");
+	ModelConversion mc;
+	if (!ModelConversion_InitXwau(&mc, source) || !mc.missions) {
+		ModelConversion_Free(&mc);
+		return Fail(progress, "The computer ran out of memory.");
+	}
+	if (!UseShipSkins(&mc, skins)) {
+		ModelConversion_Free(&mc);
+		return Fail(progress, "Could not write into %s.", dir);
+	}
+	AeronGltfCookOptions cook;
+	aeron_gltf_cook_default_options(&cook);
+	for (int i = 0; i < total && !Cancelled(progress); ++i) {
+		char opt[TIE_REMASTER_PATH_MAX], glb[TIE_REMASTER_PATH_MAX], rel[96];
+		snprintf(rel, sizeof rel, "FlightModels/%s.opt", kShips[i]);
+		if (!Xwau_FindFile(source, rel, opt, sizeof opt))
+			Report(rel, "TFTC-C has no such file; the original ship is drawn.");
+		else if (!PathFormat(glb, sizeof glb, "%s/%s.glb", dir, kShips[i]) ||
+				 !CookModel(&mc, &cook, opt, kShips[i], glb))
+			Report(rel, "not converted; the original ship is drawn.");
+		else
+			++*count;
+		Step(progress);
+	}
+	ModelConversion_Free(&mc);
+	return true;
+}
+
 static bool WriteManifest(const char* target, const char* source, int music, int cubes, int missions, int clips,
-						  int cockpits, TieRemasterImportProgress* progress) {
+						  int cockpits, int ships, TieRemasterImportProgress* progress) {
 	char path[TIE_REMASTER_PATH_MAX], text[2 * TIE_REMASTER_PATH_MAX + 512], quoted[2 * TIE_REMASTER_PATH_MAX];
 	char date[32];
 	const time_t now = time(NULL);
@@ -962,9 +1033,11 @@ static bool WriteManifest(const char* target, const char* source, int music, int
 								"format: %d\nimported: %s\nsource: \"%s\"\nsky_version: %d\n"
 								"music_files: %d\nsky_cubes: %d\nsky_missions: %d\n"
 								"explosions_version: %d\nexplosion_clips: %d\n"
-								"cockpit_version: %d\ncockpits: %d\n",
+								"cockpit_version: %d\ncockpits: %d\n"
+								"ships_version: %d\nships: %d\n",
 								TIE_REMASTER_FORMAT, date, quoted, TIE_REMASTER_SKY_VERSION, music, cubes, missions,
-								TIE_REMASTER_EXPLOSIONS_VERSION, clips, TIE_REMASTER_COCKPIT_VERSION, cockpits);
+								TIE_REMASTER_EXPLOSIONS_VERSION, clips, TIE_REMASTER_COCKPIT_VERSION, cockpits,
+								TIE_REMASTER_SHIPS_VERSION, ships);
 	if (!PathFormat(path, sizeof path, "%s/%s", target, TIE_REMASTER_MANIFEST) || length <= 0 ||
 		(size_t)length >= sizeof text || !WriteWholeFile(path, text, (size_t)length))
 		return Fail(progress, "Could not write %s.", path);
@@ -977,7 +1050,7 @@ void TieRemasterImport_ProgressInit(TieRemasterImportProgress* progress) {
 
 const char* TieRemasterImport_PhaseName(TieRemasterImportPhase phase) {
 	static const char* const names[TIE_REMASTER_PHASE_COUNT] = { "Checking the folders", "Importing music",
-																  "Converting skyboxes", "Converting explosions", "Converting cockpits", "Finishing" };
+																  "Converting skyboxes", "Converting explosions", "Converting cockpits", "Converting ships", "Finishing" };
 	return (unsigned)phase < TIE_REMASTER_PHASE_COUNT ? names[phase] : "";
 }
 
@@ -986,7 +1059,7 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	TieRemasterImportResult result = TIE_REMASTER_IMPORT_FAILED;
 	char target[TIE_REMASTER_PATH_MAX], note[256];
 	bool staged = false, ok = true;
-	int music = 0, cubes = 0, listed = 0, skipped = 0, clips = 0, cockpits = 0;
+	int music = 0, cubes = 0, listed = 0, skipped = 0, clips = 0, cockpits = 0, ships = 0;
 	progress->message[0] = '\0';
 	SetPhase(progress, TIE_REMASTER_PHASE_CHECK, 0);
 
@@ -1014,9 +1087,11 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 		ok = ImportExplosions(options->source, target, options->jobs, progress, &clips);
 	if (ok && !Cancelled(progress))
 		ok = ImportCockpits(options->source, target, progress, &cockpits);
+	if (ok && !Cancelled(progress))
+		ok = ImportShips(options->source, target, progress, &ships);
 	if (ok && !Cancelled(progress)) {
 		SetPhase(progress, TIE_REMASTER_PHASE_FINISH, 1);
-		ok = WriteManifest(target, options->source, music, cubes, listed, clips, cockpits, progress);
+		ok = WriteManifest(target, options->source, music, cubes, listed, clips, cockpits, ships, progress);
 		Step(progress);
 	}
 	if (!ok) {
@@ -1033,8 +1108,8 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	}
 	result = TIE_REMASTER_IMPORT_OK;
 	snprintf(progress->message, sizeof progress->message,
-			 "Imported %d music files, %d skyboxes for %d missions%s, %d explosions and %d cockpits.", music, cubes,
-			 listed, skipped ? " (the rest keep the original sky)" : "", clips, cockpits);
+			 "Imported %d music files, %d skyboxes for %d missions%s, %d explosions, %d cockpits and %d ships.",
+			 music, cubes, listed, skipped ? " (the rest keep the original sky)" : "", clips, cockpits, ships);
 
 done:
 	Aeron_AtomicStore(&progress->result, (int)result);

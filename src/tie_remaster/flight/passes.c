@@ -12,6 +12,7 @@
 #include "tie_remaster/flight/point_lights.h"
 #include "tie_remaster/flight/remastered_explosions.h"
 #include "tie_remaster/flight/remastered_mode.h"
+#include "tie_remaster/flight/remastered_ships.h"
 #include "tie_remaster/flight/remastered_sky.h"
 #include "tie_remaster/flight/render_math.h"
 #include "tie_remaster/flight/renderer_internal.h"
@@ -45,6 +46,8 @@
 
 #define TIE_FLIGHT_DEEP_SPACE_PALETTE_INDEX 0xFBu
 #define TIE_FLIGHT_MB_REFERENCE_FRAME_US 32000u
+/* The largest error a level of detail may show, in pixels of a 1080-line picture (OpenXWA model_lod.max_error). */
+#define TIE_FLIGHT_LOD_MAX_ERROR_PX 1.0f
 
 /* Round a float viewport rect to the HAL's integer viewport. */
 static AeronRectI TieFlightPasses_ViewportRect(float x, float y, float w, float h) {
@@ -738,6 +741,7 @@ static bool TieFlightRenderer_WarmFlightSpecies(TieFlightRenderer* g, AeronComma
 			TieFlightRenderer_ReleaseSpeciesMesh(&g->meshes[species]);
 			TieFlightRenderer_ReleaseSceneSpeciesShip(g, &g->scene_ships[species]);
 		}
+		TieRemasteredShips_Release(); /* PrepareRemasteredShips loads those of the new mission */
 		char error[768];
 		TieFlightSpriteCache_Reset(g->sprites);
 		TieFlightBillboards_ResetExplosions(g->billboards);
@@ -774,9 +778,20 @@ static void TieFlightRenderer_ApplyRemasteredMode(TieFlightRenderer* g) {
 	g->skybox_loaded_battle = -1;
 	g->sky_mission[0] = '\0';
 	TieFlightCockpit3d_Release(); /* Prepare loads it again while the mode is active */
+	TieRemasteredShips_Release();
 	TieRemasteredExplosions_Release();
 	TieFlightBillboards_ResetExplosions(g->billboards);
 	TieFlightRenderer_WarmExplosions(g); /* loads the explosions again while the mode is active */
+}
+
+/* Loads the Remastered ships of the mission's species. Each one is tried once per mission, and once more after
+ * Remastered mode is switched, so on most frames this does nothing. */
+static void TieFlightRenderer_PrepareRemasteredShips(TieFlightRenderer* g, AeronCommandBuffer* cmd,
+													 const TieSnapshot* snapshot) {
+	if (!g->scene_model_backend || !TieRemasteredMode_Active())
+		return;
+	for (uint16_t index = 0; index < snapshot->required_model_species_count; ++index)
+		TieRemasteredShips_Prepare(cmd, snapshot->required_model_species[index]);
 }
 
 bool TieFlightRenderer_PrepareMissionAssets(TieFlightRenderer* g, AeronCommandBuffer* cmd,
@@ -790,7 +805,10 @@ bool TieFlightRenderer_PrepareMissionAssets(TieFlightRenderer* g, AeronCommandBu
 	TieFlightRenderer_RefreshSkybox(g, cmd, snapshot);
 	if (Aeron_FatalErrorRequested())
 		return false;
-	return TieFlightRenderer_WarmFlightSpecies(g, cmd, snapshot);
+	if (!TieFlightRenderer_WarmFlightSpecies(g, cmd, snapshot))
+		return false;
+	TieFlightRenderer_PrepareRemasteredShips(g, cmd, snapshot);
+	return true;
 }
 
 bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cmd, const TieSnapshot* prev,
@@ -926,6 +944,10 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	if (!AeronScene_Begin(g->scene, &fcam.camera))
 		return false;
 	TieFlightCockpit3d_UpdateExposure(g->scene, curr);
+	/* The Remastered ships have levels of detail; the original models have none. */
+	AeronScene_SetLodMaxError(g->scene, TieRemasteredMode_Active()
+											? TIE_FLIGHT_LOD_MAX_ERROR_PX * (float)g->rt_h / 1080.0f
+											: 0.0f);
 	TieFlightPointLightFrame point_frame = { 0 };
 	if (g->scene_model_backend)
 		TieFlightPointLights_DerivePrimaryView(&point_frame, curr, curr->camera.world_pos);

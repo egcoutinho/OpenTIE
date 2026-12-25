@@ -13,6 +13,7 @@
  *     explosions/       one flat flipbook for each big explosion (group_<n>.yaml and its two KTX2
  *                       files), and explosions.tsv
  *     cockpits/         one cooked GLB for each craft's 3D cockpit, with its Dynamic Cockpit screens
+ *     ships/            one cooked GLB for each ship model that is drawn in the missions
  *
  * An import into a folder that already holds a complete import goes to
  * "<folder>.staging", and TieRemasterFolder_ApplyStaged swaps it in at the
@@ -31,6 +32,7 @@ typedef enum TieRemasterImportPhase {
 	TIE_REMASTER_PHASE_SKYBOXES,
 	TIE_REMASTER_PHASE_EXPLOSIONS,
 	TIE_REMASTER_PHASE_COCKPITS,
+	TIE_REMASTER_PHASE_SHIPS,
 	TIE_REMASTER_PHASE_FINISH,
 	TIE_REMASTER_PHASE_COUNT,
 } TieRemasterImportPhase;
@@ -54,7 +56,7 @@ typedef struct TieRemasterImportProgress {
 	char message[512];   /* why it failed, or a summary when it worked */
 } TieRemasterImportProgress;
 
-/* Free space the destination's drive needs: the import is about 0.6 GB, and
+/* Free space the destination's drive needs: the import is about 0.7 GB, and
  * the rest is room for the files made on the way. */
 #define TIE_REMASTER_IMPORT_MIN_FREE_GB 1
 

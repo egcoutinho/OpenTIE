@@ -26,6 +26,7 @@
 #include "tie_remaster/flight/pbr.h"
 #include "tie_remaster/flight/point_lights.h"
 #include "tie_remaster/flight/remastered_explosions.h"
+#include "tie_remaster/flight/remastered_ships.h"
 #include "tie_remaster/flight/render_math.h"
 #include "tie_remaster/flight/renderer_internal.h"
 #include "tie_remaster/flight/sprite_cache.h"
@@ -397,6 +398,7 @@ void TieFlightRenderer_ReleaseMissionAssets(TieFlightRenderer* g) {
 	}
 	TieFlightSpriteCache_ReleaseMissionAssets(g->sprites);
 	TieRemasteredExplosions_Release();
+	TieRemasteredShips_Release();
 	TieFlightBillboards_ResetExplosions(g->billboards);
 	TieFlightRenderer_ReleaseSkybox(g);
 	g->skybox_loaded_battle = -1;
