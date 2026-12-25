@@ -2960,8 +2960,6 @@ static bool TieCockpitRenderer_ReplayPodRecordLists(TieCockpitRenderer* cg, Aero
 /* radar.blip_size and radar.target_size that OpenXWA's importer writes for XWAU/TFTC (xwau_craft.c:1827). */
 #define SCREEN_BLIP_POINTS 4.0f
 #define SCREEN_TARGET_POINTS 8.0f
-/* OpenXWA's dynamic_cockpit.display_emissive_strength. */
-#define SCREEN_DISPLAY_STRENGTH 0.7f
 
 static bool TieCockpitRenderer_EnsureScreenTargets(TieCockpitRenderer* cg) {
 	if (!cg->screen_list)
@@ -3076,7 +3074,7 @@ static void TieCockpitRenderer_PrepareScreens(TieCockpitRenderer* cg, AeronComma
 		AeronDrawList_Render(cg->screen_list, cmd);
 	if (!ok)
 		return;
-	frame.display_strength = SCREEN_DISPLAY_STRENGTH * TieFlightCockpit3d_LightGain();
+	TieFlightCockpit3d_ScreenLook(snap, &frame);
 	AeronScene_SetScreenSources(scene, Aeron_RenderTargetGetTexture(cg->screen_rt[0]),
 								Aeron_RenderTargetGetTexture(cg->screen_rt[1]), &frame);
 }

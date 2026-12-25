@@ -18,6 +18,7 @@
 
 struct AeronCommandBuffer;
 struct AeronScene3D;
+struct AeronSceneScreenFrame;
 struct TieSnapshot;
 struct TieCameraState;
 
@@ -59,6 +60,14 @@ uint64_t TieFlightCockpit3d_ScreenSources(const struct TieSnapshot* snap);
  * the current view, or 0 when the craft has none. */
 int TieFlightCockpit3d_HullIcon(const struct TieSnapshot* snap);
 
+/* The first of the HUD pictures of the reticle that the current view's craft has for its warheads, or 0 without a 3D
+ * cockpit. */
+int TieFlightCockpit3d_WarheadReticle(const struct TieSnapshot* snap);
+
+/* Fills in how the scene shows the cockpit's screens this frame: their brightness, the background that tells whether
+ * the target is in range or locked, and the holograms. */
+void TieFlightCockpit3d_ScreenLook(const struct TieSnapshot* snap, struct AeronSceneScreenFrame* frame);
+
 /* Reads a file of at most `max_bytes` from the Remastered folder. The caller frees *bytes with free(). */
 bool TieFlightCockpit3d_ReadFile(const char* path, size_t max_bytes, uint8_t** bytes, size_t* size);
 
@@ -71,8 +80,10 @@ void TieFlightCockpit3d_UpdateExposure(struct AeronScene3D* scene, const struct 
  * does at OpenXWA's metered exposure. 1 until the meter has a reading and while the 3D cockpit is off. */
 float TieFlightCockpit3d_LightGain(void);
 
-/* Adds the cockpit instance to the frame's scene. */
-void TieFlightCockpit3d_Submit(struct AeronScene3D* scene, const struct TieSnapshot* snap, double animation_seconds);
+/* Adds the cockpit instance to the frame's scene. `prev` is the last frame's snapshot when FSR is on, which needs the
+ * cockpit's motion on the screen, and NULL otherwise: motion blur takes the cockpit as fixed to the camera. */
+void TieFlightCockpit3d_Submit(struct AeronScene3D* scene, const struct TieSnapshot* snap,
+							   const struct TieSnapshot* prev, double animation_seconds);
 
 /* Frees the GPU mesh and the model; they load again on next use. Called when
  * the flight renderer shuts down, which also happens on a rebuild. */

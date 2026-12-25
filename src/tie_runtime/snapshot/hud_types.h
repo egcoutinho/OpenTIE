@@ -178,6 +178,8 @@ typedef struct TieHudState {
 	uint16_t missile_lock_total;
 	/* The front and the rear shield in percent, 0..200, over 100 when it is overcharged. */
 	uint8_t shield_percent[2];
+	/* The player's own craft as the target's name is written ("T/A: ALPHA 1"), with palette colours. */
+	char player_name[32];
 	/* Hardpoints painted by panel_updateweapons: 0, 2, or 4, from the craft spec. */
 	uint8_t missile_hardpoint_count;
 	uint8_t beam_type;

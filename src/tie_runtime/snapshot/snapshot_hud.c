@@ -324,7 +324,13 @@ static void TieHudSnapshot_CaptureHud(void) {
 	 * has run create_createhyperin (which seats player_craft). */
 	CraftData* pc = pstate.player_craft;
 	hud->missile_hardpoint_count = 0;
+	hud->player_name[0] = '\0';
 	if (pc) {
+		if (pstate.object_idx < NUM_CRAFTS) {
+			panel_buildobjectname(pstate.object_idx, 3);
+			TieHudSnapshot_CopyFestringRemapped(hud->player_name, sizeof hud->player_name,
+												(const uint8_t*)tempstring);
+		}
 		hud->hull_damage = (int16_t)pc->hull_damage;
 		hud->hull_max = (int16_t)pc->hull_max;
 		hud->installed_subsystems = pc->installed_subsystems;

@@ -18,10 +18,10 @@
 #define RETICLE_PIP_READY 5269
 #define RETICLE_PIP_RING 5270
 #define RETICLE_THREAT_FIRST 5271 /* four plates: outer left, inner left, inner right, outer right */
-/* The same for the warheads (Reticle_7, Reticle_8 and Reticle_19 .. Reticle_22). */
-#define RETICLE_WARHEAD_RING 6065
-#define RETICLE_WARHEAD_LOCK 6066
-#define RETICLE_WARHEAD_THREAT_FIRST 6073
+/* The same for the warheads (Reticle_7, Reticle_8 and Reticle_19 .. Reticle_22), counted from the ring's picture, which
+ * depends on the craft (TieFlightCockpit3d_WarheadReticle). */
+#define RETICLE_WARHEAD_LOCK 1
+#define RETICLE_WARHEAD_THREAT_FIRST 8
 
 /* HUDInnerColor = 0.2, 0.2, 0.22 of TieFighter.ini, as ARGB (craft_hud.c:425). The ring and the pip ring are
  * drawn with it, the in-range ring and the ready dot as they are (hud.c, hud_fixed.c:1004-1100). */
@@ -114,16 +114,16 @@ static void DrawPip(const TieCockpitScreens* screens, AeronDrawList2D* list, flo
 }
 
 /* The four plates above the ring: a fighter's lasers, a turret and a beam aimed at the player, and a missile being
- * locked or already locked (hud_fixed.c fixed_build_reticle_threats). `unit` is the HUD scale. The warheads' ring has
- * plates of its own. */
+ * locked or already locked (hud_fixed.c fixed_build_reticle_threats). `unit` is the HUD scale. A warheads' ring,
+ * `warhead_ring`, has plates of its own; it is 0 for the lasers'. */
 static void DrawThreats(const TieCockpitScreens* screens, AeronDrawList2D* list, const TieHudState* hud, float cx,
-						float cy, float unit, bool warheads) {
+						float cy, float unit, int warhead_ring) {
 	static const float laser_dx[4] = { -18.0f, -8.0f, 9.0f, 19.0f }, laser_dy[4] = { -28.0f, -33.0f, -33.0f, -28.0f };
 	static const float warhead_dx[4] = { -19.0f, -6.0f, 7.0f, 19.0f },
 					   warhead_dy[4] = { -34.0f, -32.0f, -32.0f, -34.0f };
-	const float* dx = warheads ? warhead_dx : laser_dx;
-	const float* dy = warheads ? warhead_dy : laser_dy;
-	const int first = warheads ? RETICLE_WARHEAD_THREAT_FIRST : RETICLE_THREAT_FIRST;
+	const float* dx = warhead_ring ? warhead_dx : laser_dx;
+	const float* dy = warhead_ring ? warhead_dy : laser_dy;
+	const int first = warhead_ring ? warhead_ring + RETICLE_WARHEAD_THREAT_FIRST : RETICLE_THREAT_FIRST;
 	const int missile = hud->instruments[TIE_HUDI_WARN_IMPACT].value;
 	const uint32_t colors[4] = {
 		hud->instruments[TIE_HUDI_WARN_INCOMING].value > 0 ? RETICLE_THREAT_COLOR : RETICLE_INNER_COLOR,
@@ -156,13 +156,15 @@ static void DrawWarheads(const TieCockpitScreens* screens, AeronDrawList2D* list
 	const float ring_w = RETICLE_RING_WIDTH * unit;
 	AeronTexture* texture;
 	float uv[4];
-	const bool own_ring = TieCockpitScreens_GetPicture(screens, HUD_GROUP, RETICLE_WARHEAD_RING, &texture, uv);
-	DrawPicture(screens, list, own_ring ? RETICLE_WARHEAD_RING : RETICLE_RING, cx, cy, ring_w, RETICLE_INNER_COLOR);
+	int ring = TieFlightCockpit3d_WarheadReticle(snap);
+	if (!TieCockpitScreens_GetPicture(screens, HUD_GROUP, ring, &texture, uv))
+		ring = 0;
+	DrawPicture(screens, list, ring ? ring : RETICLE_RING, cx, cy, ring_w, RETICLE_INNER_COLOR);
 	const int gunsight = hud->instruments[TIE_HUDI_GUNSIGHT].value;
 	if (gunsight == GUNSIGHT_LOCKING || gunsight == GUNSIGHT_LOCKED)
-		DrawPicture(screens, list, own_ring ? RETICLE_WARHEAD_LOCK : RETICLE_IN_RANGE, cx, cy, ring_w,
+		DrawPicture(screens, list, ring ? ring + RETICLE_WARHEAD_LOCK : RETICLE_IN_RANGE, cx, cy, ring_w,
 					gunsight == GUNSIGHT_LOCKED ? RETICLE_LOCKED_COLOR : LockingColor(hud));
-	DrawThreats(screens, list, hud, cx, cy, unit, own_ring);
+	DrawThreats(screens, list, hud, cx, cy, unit, ring);
 
 	const int bank = hud->missile_bank;
 	if (!TieCockpitCommon_MissileHardpointVisible(hud, bank * 2) || bank >= hud->missile_bank_count)
@@ -218,7 +220,7 @@ void TieCockpitReticle_Record(const TieCockpitScreens* screens, AeronDrawList2D*
 	if (hud->lock_present)
 		DrawPicture(screens, list, RETICLE_IN_RANGE, cx, cy, ring_w, RETICLE_UNTINTED);
 
-	DrawThreats(screens, list, hud, cx, cy, unit, false);
+	DrawThreats(screens, list, hud, cx, cy, unit, 0);
 
 	/* One pip per laser, towards its hardpoint as seen from the pilot's eye (hud.c:3440-3470): the direction in
 	 * the screen's right and up plane, normalized, at a fixed distance from the centre. */

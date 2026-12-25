@@ -18,6 +18,7 @@
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/flight/render_math.h"
 #include "tie_remaster/flight/target_display.h"
+#include "tie_remaster/scene2d/srgb_math.h"
 #include "tie_runtime/snapshot/snapshot.h"
 
 #include <math.h>
@@ -55,17 +56,30 @@ typedef struct TieCockpit3dEntry {
 	/* The number of each gun's lamp in the model (cannon.1 .. cannon.8), 0 for none: the lasers on the left, upper and
 	 * lower, the lasers on the right, upper and lower, the left and the right ion cannon. */
 	uint8_t cannon_lamps[6];
+	/* The HUD picture (group 12000) of the warheads' reticle: its ring, then the lock's ring; the first of the four
+	 * threat plates is 8 after it. */
+	int warhead_reticle;
+	/* The model's parts that aren't drawn, one bit each: those that the craft's default ObjectProfiles in TFTC-C hides,
+	 * where the model has another version of a part in the same place. */
+	uint32_t hidden_parts;
 } TieCockpit3dEntry;
+
+/* The gunsight is OpenXWA's: 76 of 1080 lines above the middle (gunsightOffsetY in model_def_static_data.inc), the same
+ * for all of these craft. */
+#define GUNSIGHT_Y ((540.0f - 76.0f) / 1080.0f)
 
 static const TieCockpit3dEntry k_entries[] = {
 	/* The other craft's outlines (shield_silhouettes.inc, object type * 100) are 600 Interceptor, 700 Bomber,
 	 * 800 Avenger (TFTC-C's slot 8, ModCorvetteTFTC-C.ini:200), 900 Defender, 1200 Missile Boat, 1600 Gunboat. */
-	/* The gunsight is OpenXWA's: 76 of 1080 lines above the middle (gunsightOffsetY, model_def_static_data.inc:9). */
-	{ "TIEFTR", "cockpits/TieFighterCockpit.glb", { 0, -3, 3 }, 88.0f, (540.0f - 76.0f) / 1080.0f, 500, { 2, 2, 1, 1 } },
-	{ "TIEINT", "cockpits/TieInterceptorCockpit.glb", { 0, -3, 3 }, 88.0f, (540.0f - 76.0f) / 1080.0f, 600, { 1, 2, 3, 4 } },
-	{ "TIEBMB", "cockpits/TieBomberCockpit.glb", { 52, 37, 3 }, 88.0f, (540.0f - 76.0f) / 1080.0f, 700, { 1, 1, 2, 2 } },
-	{ "TIEDLX", "cockpits/TieDefenderCockpit.glb", { 0, -3, 3 }, 88.0f, (540.0f - 76.0f) / 1080.0f, 900,
-	  { 1, 2, 4, 3, 5, 6 } },
+	{ "TIEFTR", "cockpits/TieFighterCockpit.glb", { 0, -3, 3 }, 88.0f, GUNSIGHT_Y, 500, { 2, 2, 1, 1 }, 6065, 0 },
+	{ "TIEINT", "cockpits/TieInterceptorCockpit.glb", { 0, -3, 3 }, 88.0f, GUNSIGHT_Y, 600, { 1, 2, 3, 4 }, 6065, 0 },
+	{ "TIEBMB", "cockpits/TieBomberCockpit.glb", { 52, 37, 3 }, 88.0f, GUNSIGHT_Y, 700, { 1, 1, 2, 2 }, 6065, 0 },
+	/* TA-Mk2 of TieAvenger.ini. TA-Mk1 is the other window frame, with a larger display on top. */
+	{ "TIEADV", "cockpits/TieAvengerCockpit.glb", { 0, -3, 3 }, 88.0f, GUNSIGHT_Y, 800, { 3, 4, 1, 2 }, 6065,
+	  1u << 13 | 1u << 15 | 1u << 23 | 1u << 25 },
+	{ "TIEDLX", "cockpits/TieDefenderCockpit.glb", { 0, -3, 3 }, 88.0f, GUNSIGHT_Y, 900, { 1, 2, 4, 3, 5, 6 }, 6065, 0 },
+	{ "GUNBT", "cockpits/AssaultGunboatCockpit.glb", { 0, 39, 18 }, 89.5f, GUNSIGHT_Y, 1600, { 0 }, 6065, 0 },
+	{ "MISSBT", "cockpits/MissileBoatCockpit.glb", { 0, 126, 22 }, 98.0f, GUNSIGHT_Y, 1200, { 0 }, 5381, 0 },
 };
 #define COCKPIT3D_ENTRY_COUNT (sizeof k_entries / sizeof k_entries[0])
 
@@ -85,7 +99,11 @@ static struct {
 	bool atlas_tried;
 	AeronScene3D* scene; /* last scene given the atlas, cleared in Release */
 	float light_gain;    /* TieFlightCockpit3d_LightGain */
-	AeronSceneMeshTable table; /* the cockpit's moving parts; the instance keeps only the pointer */
+	float seconds;       /* the animations' clock at the last Submit */
+	AeronSceneMeshTable tables[2]; /* the moving parts now and a frame ago; the instance keeps only the pointers */
+	int table;					   /* which of the two is now's */
+	bool drawn;					   /* the last Submit drew the cockpit, and left `eye` and its table */
+	float eye[3];				   /* the pilot's eye with the sway, in the model */
 	TieCockpit3dSlot slots[COCKPIT3D_ENTRY_COUNT];
 } g_cockpit3d;
 
@@ -125,6 +143,7 @@ void TieFlightCockpit3d_Release(void) {
 	AeronEffectAtlas_Destroy(g_cockpit3d.atlas);
 	g_cockpit3d.atlas = NULL;
 	g_cockpit3d.atlas_tried = false;
+	g_cockpit3d.drawn = false;
 }
 
 void TieFlightCockpit3d_Shutdown(void) {
@@ -167,6 +186,11 @@ bool TieFlightCockpit3d_Active(const TieSnapshot* snap) {
 int TieFlightCockpit3d_HullIcon(const TieSnapshot* snap) {
 	const int index = TieFlightCockpit3d_FindEntry(snap);
 	return index < 0 ? 0 : k_entries[index].hull_icon;
+}
+
+int TieFlightCockpit3d_WarheadReticle(const TieSnapshot* snap) {
+	const int index = TieFlightCockpit3d_FindEntry(snap);
+	return index < 0 ? 0 : k_entries[index].warhead_reticle;
 }
 
 bool TieFlightCockpit3d_ReadFile(const char* path, size_t max_bytes, uint8_t** bytes, size_t* size) {
@@ -220,7 +244,7 @@ uint64_t TieFlightCockpit3d_ScreenSources(const TieSnapshot* snap) {
 }
 
 /* How far up the side screens' text goes from where TFTC has it, in the screen's height. There the last rows fall below
- * the window's edge while the top of the screen is empty. */
+ * the window's edge while the top of the screen is empty. The craft that show these texts in holograms don't need it. */
 #define COCKPIT3D_TEXT_BOX_RAISE 0.07f
 
 /* Gives each screen rectangle the index of its source, as OpenXWA does after loading a model
@@ -237,7 +261,9 @@ static void TieFlightCockpit3d_ResolveScreens(AeronGltfModel* render, const char
 			continue;
 		}
 		rect->source = (uint32_t)source;
-		if (strcmp(rect->source_name, "left_text_box") == 0 || strcmp(rect->source_name, "right_text_box") == 0) {
+		const bool hologram = (render->materials[rect->material].screen_flags & AERON_GLTF_SCREEN_HOLOGRAM) != 0;
+		if (!hologram &&
+			(strcmp(rect->source_name, "left_text_box") == 0 || strcmp(rect->source_name, "right_text_box") == 0)) {
 			rect->dst[1] += COCKPIT3D_TEXT_BOX_RAISE;
 			rect->dst[3] += COCKPIT3D_TEXT_BOX_RAISE;
 		}
@@ -509,16 +535,17 @@ static float TieFlightCockpit3d_ControlValue(const AeronFlightControl* control, 
 	return 0.0f;
 }
 
-/* Fills the mesh table: every component at rest, then each control moved by its value (OpenXWA
- * ship_mesh_table_controls). Returns false when the model has no controls. */
-static bool TieFlightCockpit3d_BuildTable(const AeronSceneMesh* mesh, const float stick[3], float throttle,
-										  AeronSceneMeshTable* out) {
+/* Fills the mesh table: every component at rest, but those of `hidden_parts` not drawn, then each control moved by its
+ * value (OpenXWA ship_mesh_table_controls). Returns false when the model has no controls. */
+static bool TieFlightCockpit3d_BuildTable(const AeronSceneMesh* mesh, uint32_t hidden_parts, const float stick[3],
+										  float throttle, AeronSceneMeshTable* out) {
 	if (!mesh || mesh->row_count == 0)
 		return false;
 	out->component_count = mesh->row_count;
 	for (uint32_t mi = 0; mi < out->component_count; ++mi) {
 		TieMat3x4Identity(out->rows[mi]);
-		out->visibility_packed[mi >> 2][mi & 3] = 1.0f;
+		const bool hidden = mi < mesh->component_count && mi < 32 && (hidden_parts >> mi & 1u);
+		out->visibility_packed[mi >> 2][mi & 3] = hidden ? 0.0f : 1.0f;
 		out->highlight_packed[mi >> 2][mi & 3] = 0.0f;
 		out->markings_packed[mi >> 2][mi & 3] = 0.0f;
 		out->emissive_packed[mi >> 2][mi & 3] = TieFlightCockpit3d_LightGain();
@@ -529,6 +556,7 @@ static bool TieFlightCockpit3d_BuildTable(const AeronSceneMesh* mesh, const floa
 		const uint32_t parent = control->parent_row;
 		if (row >= out->component_count || parent >= out->component_count)
 			continue;
+		out->visibility_packed[row >> 2][row & 3] = out->visibility_packed[parent >> 2][parent & 3];
 		const float value = TieFlightCockpit3d_ControlValue(control, stick, throttle);
 		if (value != 0.0f && (control->slides || control->angle != 0.0f)) {
 			const float axis[3] = { control->axis.x, control->axis.y, control->axis.z };
@@ -554,6 +582,9 @@ static bool TieFlightCockpit3d_BuildTable(const AeronSceneMesh* mesh, const floa
 #define TIE_COCKPIT3D_SWAY_STRENGTH_M 0.122f
 #define TIE_COCKPIT3D_SWAY_MAX_M 0.061f
 #define TIE_COCKPIT3D_SWAY_MAX_STEP_S 0.25f
+
+/* No screen, hologram or window glass of the seven cockpits is nearer to the pilot's eye than this. */
+#define TIE_COCKPIT3D_NEAREST_SCREEN_M 0.5f
 
 static struct {
 	bool valid;
@@ -655,8 +686,14 @@ enum {
 	STATE_THREAT_MISSILE_LOCKED = 4,
 	STATE_CANNON_1 = 5, /* cannon.2 to cannon.8 follow */
 	STATE_BROKEN_CMD = 13,
+	STATE_BROKEN_LASER_ION = 14,
+	STATE_BROKEN_BEAM_WEAPON = 15,
+	STATE_BROKEN_SHIELDS = 16,
 	STATE_BROKEN_SENSORS = 18,
 	STATE_BROKEN_LASER_RECHARGE = 19,
+	STATE_BROKEN_ENGINE_POWER = 20,
+	STATE_BROKEN_SHIELD_RECHARGE = 21,
+	STATE_BROKEN_BEAM_RECHARGE = 22,
 	STATE_HULL_25 = 23,
 	STATE_HULL_50 = 24,
 	STATE_HULL_75 = 25,
@@ -670,9 +707,14 @@ enum {
  * (collide.c, instrumentdisable). */
 enum {
 	SUBSYSTEM_LASERS = 0x006,
+	SUBSYSTEM_WARHEADS = 0x008,
+	SUBSYSTEM_BEAM_WEAPON = 0x010,
+	SUBSYSTEM_SHIELDS = 0x020,
 	SUBSYSTEM_SENSORS = 0x180,
 	SUBSYSTEM_LASER_RECHARGE = 0x200,
-	SUBSYSTEM_SHIELD_RECHARGE = 0x800
+	SUBSYSTEM_ENGINE_POWER = 0x400,
+	SUBSYSTEM_SHIELD_RECHARGE = 0x800,
+	SUBSYSTEM_BEAM_RECHARGE = 0x1000
 };
 
 /* The frame of the laser lever of a gun that is cooling down, and of one that is ready (panel.c:1496-1525). */
@@ -697,6 +739,41 @@ static bool TieFlightCockpit3d_LaserLock(const TieHudState* hud) {
 	}
 	locked_target = lock ? hud->target_obj_slot : 0xFFFF;
 	return lock;
+}
+
+/* The lock on the target that the cockpit shows: the state of a warhead's, or of the lasers', or 0 for none. */
+static int TieFlightCockpit3d_TargetLock(const TieSnapshot* snap) {
+	const TieHudState* hud = &snap->hud;
+	if (!TieFlightTargetDisplay_Visible(snap))
+		return 0;
+	/* Every frame, as it also forgets the last lock when the player changes weapon. */
+	const bool laser_lock = TieFlightCockpit3d_LaserLock(hud);
+	const int gunsight = hud->weapon_mode ? hud->instruments[TIE_HUDI_GUNSIGHT].value : 0;
+	if (gunsight == GUNSIGHT_LOCKING)
+		return STATE_WARHEAD_LOCKING;
+	if (gunsight == GUNSIGHT_LOCKED)
+		return STATE_WARHEAD_LOCKED;
+	return laser_lock ? STATE_LASER_LOCK : 0;
+}
+
+/* OpenXWA's dynamic_cockpit.display_emissive_strength and hologram_emissive_strength. */
+#define TIE_COCKPIT3D_SCREEN_STRENGTH 0.7f
+#define TIE_COCKPIT3D_HOLOGRAM_STRENGTH 0.7f
+/* The holograms' panel has the craft's HUD colour, HUDInnerColor = 0.2, 0.2, 0.22 in the ini files of all these craft. */
+#define TIE_COCKPIT3D_HOLOGRAM_COLOR 0xff333338u
+
+/* OpenXWA's dc_build_frame (dynamic_cockpit.c:592). */
+void TieFlightCockpit3d_ScreenLook(const TieSnapshot* snap, AeronSceneScreenFrame* frame) {
+	const float gain = TieFlightCockpit3d_LightGain();
+	const int lock = TieFlightCockpit3d_TargetLock(snap);
+	frame->color_state = lock == STATE_WARHEAD_LOCKED ? 2u : lock == STATE_LASER_LOCK ? 1u : 0u;
+	frame->display_strength = TIE_COCKPIT3D_SCREEN_STRENGTH * gain;
+	/* OpenXWA fades the holograms when a key turns them on or off; here they are always on. */
+	frame->holo_fade = 1.0f;
+	frame->holo_time = g_cockpit3d.seconds;
+	TieScene2dSrgb_PalToLinearRgb(TIE_COCKPIT3D_HOLOGRAM_COLOR, &frame->holo_color[0], &frame->holo_color[1],
+								  &frame->holo_color[2]);
+	frame->holo_color[3] = TIE_COCKPIT3D_HOLOGRAM_STRENGTH * gain;
 }
 
 /* The value of one of the classic panel's three warning lamps (panel_updateweaponwarnings), 0 while it is off. The
@@ -736,10 +813,25 @@ static uint32_t TieFlightCockpit3d_WarningStates(const TieSnapshot* snap) {
 			states |= 1u << (STATE_CANNON_1 + lamp - 1);
 	}
 
-	if ((hud->working_subsystems & SUBSYSTEM_SENSORS) != SUBSYSTEM_SENSORS)
+	/* Every craft has the first four; the others break only on a craft that has them. */
+	const uint16_t broken = (uint16_t)~hud->working_subsystems;
+	const uint16_t lost = hud->installed_subsystems & broken;
+	if (broken & (SUBSYSTEM_LASERS | SUBSYSTEM_WARHEADS))
+		states |= 1u << STATE_BROKEN_LASER_ION;
+	if (broken & SUBSYSTEM_SENSORS)
 		states |= 1u << STATE_BROKEN_SENSORS;
-	if (!(hud->working_subsystems & SUBSYSTEM_LASER_RECHARGE))
+	if (broken & SUBSYSTEM_LASER_RECHARGE)
 		states |= 1u << STATE_BROKEN_LASER_RECHARGE;
+	if (broken & SUBSYSTEM_ENGINE_POWER)
+		states |= 1u << STATE_BROKEN_ENGINE_POWER;
+	if (lost & SUBSYSTEM_BEAM_WEAPON)
+		states |= 1u << STATE_BROKEN_BEAM_WEAPON;
+	if (lost & SUBSYSTEM_SHIELDS)
+		states |= 1u << STATE_BROKEN_SHIELDS;
+	if (lost & SUBSYSTEM_SHIELD_RECHARGE)
+		states |= 1u << STATE_BROKEN_SHIELD_RECHARGE;
+	if (lost & SUBSYSTEM_BEAM_RECHARGE)
+		states |= 1u << STATE_BROKEN_BEAM_RECHARGE;
 
 	if (hud->hull_max > 0) {
 		const float hull = 100.0f * (1.0f - (float)hud->hull_damage / (float)hud->hull_max);
@@ -811,14 +903,7 @@ static const AeronSceneMaterialAnim* TieFlightCockpit3d_MaterialAnim(const TieSn
 	last_seconds = animation_seconds;
 	const TieHudState* hud = &snap->hud;
 	const bool visible = TieFlightTargetDisplay_Visible(snap);
-	/* The lock that the computer shows, if any: a warhead's, or the lasers'. */
-	const int gunsight = hud->weapon_mode ? hud->instruments[TIE_HUDI_GUNSIGHT].value : 0;
-	const bool laser_lock = visible && TieFlightCockpit3d_LaserLock(hud);
-	int lock = laser_lock ? STATE_LASER_LOCK : 0;
-	if (visible && gunsight == GUNSIGHT_LOCKING)
-		lock = STATE_WARHEAD_LOCKING;
-	else if (visible && gunsight == GUNSIGHT_LOCKED)
-		lock = STATE_WARHEAD_LOCKED;
+	const int lock = TieFlightCockpit3d_TargetLock(snap);
 	uint32_t states = TieFlightCockpit3d_WarningStates(snap);
 	if ((hud->installed_subsystems & 1u) && !(hud->working_subsystems & 1u))
 		states |= 1u << STATE_BROKEN_CMD;
@@ -838,13 +923,36 @@ static const AeronSceneMaterialAnim* TieFlightCockpit3d_MaterialAnim(const TieSn
 	return &anim;
 }
 
-void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, double animation_seconds) {
+/* The craft that the camera is on, or NULL. */
+static const TieFlightObjectState* TieFlightCockpit3d_PlayerCraft(const TieSnapshot* snap) {
+	for (uint16_t i = 0; i < snap->flight_count; ++i)
+		if (snap->flights[i].slot == snap->camera.target_obj_slot)
+			return &snap->flights[i];
+	return NULL;
+}
+
+/* The model's transform for a craft with the orientation `ori`, with `eye`, a point of the model, at `camera`. */
+static void TieFlightCockpit3d_Place(const float ori[4], const float eye[3], const float camera[3], float out[16]) {
+	const float origin[3] = { 0.0f, 0.0f, 0.0f };
+	TieRenderMath_Mat4FromQuaternionTranslation(out, ori, origin, AERON_OPT_UNITS_PER_METER);
+	for (int i = 0; i < 3; ++i) {
+		const float* m = out + i * 4;
+		out[i * 4 + 3] = camera[i] - (m[0] * eye[0] + m[1] * eye[1] + m[2] * eye[2]);
+	}
+}
+
+void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, const TieSnapshot* prev,
+							   double animation_seconds) {
+	const bool drawn_before = g_cockpit3d.drawn;
+	g_cockpit3d.drawn = false;
 	if (!scene)
 		return;
+	AeronScene_SetMotionBlurStill(scene, 0.0f);
 	/* Set on every frame, even when there is no atlas, so the scene never keeps a destroyed one. */
 	AeronScene_SetEffectAtlas(scene, g_cockpit3d.atlas);
 	AeronScene_SetAnimationTime(scene, animation_seconds);
 	g_cockpit3d.scene = scene;
+	g_cockpit3d.seconds = (float)animation_seconds;
 	if (!g_cockpit3d.enabled || !TieRemasteredMode_Active())
 		return;
 	const int index = TieFlightCockpit3d_FindEntry(snap);
@@ -855,13 +963,7 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, dou
 		return;
 
 	/* The cockpit rides on the player's craft. */
-	const TieFlightObjectState* fl = NULL;
-	for (uint16_t i = 0; i < snap->flight_count; ++i) {
-		if (snap->flights[i].slot == snap->camera.target_obj_slot) {
-			fl = &snap->flights[i];
-			break;
-		}
-	}
+	const TieFlightObjectState* fl = TieFlightCockpit3d_PlayerCraft(snap);
 	if (!fl)
 		return;
 
@@ -873,14 +975,14 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, dou
 	/* Fixed to the camera: no camera-induced velocity, and it must not
 	 * shadow the world outside. */
 	in.zero_velocity = 1;
+	/* So that motion blur doesn't smear the holograms and the see-through screens with the sky behind them. */
+	in.velocity_stamp_screens = 1;
 	in.shadow_flags = AERON_SCENE_INSTANCE_NO_CAST_SHADOW;
 	in.anim = TieFlightCockpit3d_MaterialAnim(snap, animation_seconds);
 	/* The cracks in the glass are part of the cabin: motion blur skips them too. */
 	in.velocity_stamp = (in.anim->state_mask & (1u << STATE_HULL_25 | 1u << STATE_HULL_50 | 1u << STATE_HULL_75)) != 0;
 
 	const float origin[3] = { 0.0f, 0.0f, 0.0f };
-	TieRenderMath_Mat4FromQuaternionTranslation(in.transform, fl->ori, origin, AERON_OPT_UNITS_PER_METER);
-	float position[3];
 	if (s->has_eye) {
 		/* The craft's own axes, from the quaternion before the renderer flips its forward axis. */
 		float axes[9];
@@ -895,17 +997,29 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, dou
 			g_sway.valid = false;
 		/* The camera is at the pilot's eye plus the sway, in the craft's frame; the cockpit stays on the craft. */
 		const float eye[3] = { s->eye[0] + sway[0], s->eye[1] + sway[1], s->eye[2] + sway[2] };
-		const float* m = in.transform;
-		position[0] = -(m[0] * eye[0] + m[1] * eye[1] + m[2] * eye[2]);
-		position[1] = -(m[4] * eye[0] + m[5] * eye[1] + m[6] * eye[2]);
-		position[2] = -(m[8] * eye[0] + m[9] * eye[1] + m[10] * eye[2]);
+		TieFlightCockpit3d_Place(fl->ori, eye, origin, in.transform);
+		memcpy(in.prev_transform, in.transform, sizeof in.prev_transform);
+		/* The sway moves the cockpit on the screen, and FSR leaves a trail behind what moves without saying so. The
+		 * last frame's camera is relative to this one's, like the matrix that the scene projects it with. */
+		const TieFlightObjectState* before = prev && drawn_before ? TieFlightCockpit3d_PlayerCraft(prev) : NULL;
+		if (before && before->id == fl->id) {
+			float camera[3];
+			AeronWorld_LocalI32(snap->camera.world_pos, prev->camera.world_pos, camera);
+			TieFlightCockpit3d_Place(before->ori, g_cockpit3d.eye, camera, in.prev_transform);
+			in.zero_velocity = 0;
+			/* Motion blur still has to take it as fixed to the camera, or the sky smears over the cracks and the holograms. */
+			const float moved[3] = { eye[0] - g_cockpit3d.eye[0], eye[1] - g_cockpit3d.eye[1], eye[2] - g_cockpit3d.eye[2] };
+			const float distance = sqrtf(moved[0] * moved[0] + moved[1] * moved[1] + moved[2] * moved[2]);
+			AeronScene_SetMotionBlurStill(scene, distance / TIE_COCKPIT3D_NEAREST_SCREEN_M);
+		}
+		memcpy(g_cockpit3d.eye, eye, sizeof g_cockpit3d.eye);
+		g_cockpit3d.drawn = true;
 	} else {
+		float position[3];
 		AeronWorld_LocalI32(snap->camera.world_pos, fl->world_pos, position);
+		TieRenderMath_Mat4FromQuaternionTranslation(in.transform, fl->ori, position, AERON_OPT_UNITS_PER_METER);
+		memcpy(in.prev_transform, in.transform, sizeof in.prev_transform);
 	}
-	in.transform[3] = position[0];
-	in.transform[7] = position[1];
-	in.transform[11] = position[2];
-	memcpy(in.prev_transform, in.transform, sizeof in.prev_transform);
 	/* The game's stick changes once per game tick; the drawn stick eases toward it every video frame. */
 	static double last_seconds = -1.0;
 	static float shown[3];
@@ -921,8 +1035,13 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, dou
 		stick[i] = shown[i];
 	}
 	const float throttle = (float)snap->hud.throttle_speed / 65535.0f;
-	if (TieFlightCockpit3d_BuildTable(s->mesh, stick, throttle, &g_cockpit3d.table))
-		in.mesh_table = &g_cockpit3d.table;
+	g_cockpit3d.table ^= 1;
+	AeronSceneMeshTable* table = &g_cockpit3d.tables[g_cockpit3d.table];
+	if (TieFlightCockpit3d_BuildTable(s->mesh, k_entries[index].hidden_parts, stick, throttle, table)) {
+		in.mesh_table = table;
+		if (!in.zero_velocity)
+			in.prev_mesh_table = &g_cockpit3d.tables[g_cockpit3d.table ^ 1];
+	}
 	const bool baked_light = TieFlightCockpit3d_BakedLight(scene, s, &in);
 	AeronScene_AddMeshInstance(scene, &in);
 	if (!s->has_eye)
