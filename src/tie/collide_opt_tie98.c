@@ -86,7 +86,10 @@ int collide_checksweptmodelcollision(uint16_t source_object_index, uint16_t targ
 	g_opt_collision_segment_end.z = (float)end_z;
 	g_opt_collision_segment_end_saved.z = g_opt_collision_segment_end.z;
 
-	model = modelmesh_require_model(target->ship_idx);
+	/* PORT: in Remastered mode a few parts count where they are drawn. A
+	 * ship that tests its own line of fire keeps the original places. */
+	model = source_object_index == target_object_index ? modelmesh_require_model(target->ship_idx)
+													   : modelmesh_require_hit_model(target->ship_idx);
 	if (!model)
 		return 0;
 	g_opt_collision_current_mesh_one_based = 0;

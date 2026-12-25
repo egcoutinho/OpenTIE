@@ -770,6 +770,11 @@ static TieRemasterStatus TieSettings_RemasteredFolderStatus(AeronUiContext* ui, 
 			folder[0] ? TieRemasterFolder_Status(folder, g_settings.folder_status_detail,
 												 sizeof g_settings.folder_status_detail)
 					  : TIE_REMASTER_STATUS_NONE;
+		if (g_settings.folder_status == TIE_REMASTER_STATUS_READY && TieRemasterFolder_Outdated(folder)) {
+			const size_t used = strlen(g_settings.folder_status_detail);
+			snprintf(g_settings.folder_status_detail + used, sizeof g_settings.folder_status_detail - used,
+					 " Import again to get the latest models.");
+		}
 		g_settings.folder_status_generation = generation;
 		g_settings.folder_status_valid = true;
 	}

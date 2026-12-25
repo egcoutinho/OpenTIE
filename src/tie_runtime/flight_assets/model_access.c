@@ -4,6 +4,7 @@
 #include "tie_runtime/flight_assets/native_opt.h"
 #include "tie_runtime/flight_assets/service.h"
 #include "tie_runtime/runtime/exports.h"
+#include "tie_runtime/timing/flight_timing.h"
 
 #include <string.h>
 
@@ -54,6 +55,11 @@ const TieFlightModelView* modelmesh_require_model(uint16_t model_type) {
 	if (!model)
 		shell_programexit(error);
 	return model;
+}
+
+const TieFlightModelView* modelmesh_require_hit_model(uint16_t model_type) {
+	const TieFlightModelView* model = modelmesh_require_model(model_type);
+	return model && model->hits && TieFlightTiming_RemasteredHits() ? model->hits : model;
 }
 
 void modelmesh_require_craft_capacity(uint16_t model_type) {

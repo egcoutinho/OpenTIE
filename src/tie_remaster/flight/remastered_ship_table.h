@@ -38,6 +38,9 @@ typedef struct TieRemasteredShipEntry {
 	float engine_size;
 	/* The first part and the number of parts that hold the engines and have no glow of their own. */
 	uint8_t engine_mounts[2];
+	/* How much higher than on the original a craft that docks with this one is drawn, in OPT units, because this hull
+	 * is higher at the docking point (lower when negative). */
+	float dock_lift;
 } TieRemasteredShipEntry;
 
 static const TieRemasteredShipEntry kTieRemasteredShips[] = {
@@ -58,11 +61,12 @@ static const TieRemasteredShipEntry kTieRemasteredShips[] = {
 	  .colours = 4 },
 	{ TIE_SPECIES_ASSAULT_GUNBOAT, "AssaultGunboat", { 1.0f, 1.0f, 1.0f }, { 0.0f, -56.0f, 10.0f },
 	  .colours = 4 },
-	{ TIE_SPECIES_SHUTTLE, "ShuttleTFTC-C", { 1.0f, 1.0f, 1.0f }, { 0.0f, -129.0f, -12.0f }, .colours = 1 },
+	{ TIE_SPECIES_SHUTTLE, "ShuttleTFTC-C", { 1.0f, 1.0f, 1.0f }, { 0.0f, -129.0f, -12.0f }, .colours = 1,
+	  .dock_lift = 175.0f },
 	{ TIE_SPECIES_ESCORT_SHUTTLE, "EscortShuttle", { 1.08f, 1.08f, 1.08f }, { 0.0f, -163.0f, 6.0f },
 	  .colours = 1 },
 	{ TIE_SPECIES_PATROL_CRAFT, "SystemPatrolCraft", { 1.03f, 0.97f, 2.09f }, { 0.0f, 60.0f, 116.0f },
-	  .colours = 1, .engine_size = 1.47f },
+	  .colours = 1, .engine_size = 1.47f, .dock_lift = 141.0f },
 	{ TIE_SPECIES_SCOUT_CRAFT, "ScoutCraft", { 1.0f, 1.0f, 1.0f }, { 0.0f, 62.0f, -3.0f }, .colours = 1 },
 	{ TIE_SPECIES_TRANSPORT, "StormtrooperTransport", { 0.95f, 0.95f, 0.95f }, { 0.0f, -117.0f, -5.0f },
 	  .colours = 1 },
@@ -80,7 +84,8 @@ static const TieRemasteredShipEntry kTieRemasteredShips[] = {
 	{ TIE_SPECIES_CONTAINER_D, "ContainerPronged", { 1.0f, 1.0f, 1.0f }, { 0.0f, 0.0f, 0.0f }, .colours = 1 },
 	{ TIE_SPECIES_HEAVY_LIFTER, "HeavyLifter", { 1.19f, 1.0f, 0.92f }, { 0.0f, -3.0f, -62.0f },
 	  .colours = 1, .engine_size = 1.05f },
-	{ TIE_SPECIES_FREIGHTER, "BulkFreighter", { 0.94f, 0.82f, 0.89f }, { 0.0f, 35.0f, 50.0f }, .colours = 1 },
+	{ TIE_SPECIES_FREIGHTER, "BulkFreighter", { 0.94f, 0.82f, 0.89f }, { 0.0f, 35.0f, 50.0f }, .colours = 1,
+	  .dock_lift = 165.0f },
 	{ TIE_SPECIES_CARGO_FERRY, "CargoFerryTFTC-C", { 1.0f, 1.0f, 1.0f }, { 0.0f, 22.0f, 4.0f }, .colours = 1 },
 	{ TIE_SPECIES_MODULAR_CONVEYOR, "ModularConveyorTFTC-C", { 1.0f, 1.0f, 1.0f }, { 0.0f, -121.0f, -12.0f },
 	  .colours = 1 },
@@ -91,11 +96,11 @@ static const TieRemasteredShipEntry kTieRemasteredShips[] = {
 	{ TIE_SPECIES_CORELLIAN_TRANSPORT, "CorellianTransport2", { 1.0f, 1.0f, 1.0f }, { 0.0f, -80.0f, -62.0f },
 	  .colours = 1 },
 	{ TIE_SPECIES_CORELLIAN_CORVETTE, "Corvette2TFTC-C", { 1.36f, 0.97f, 0.94f }, { 0.0f, -357.0f, -12.0f },
-	  .colours = 1, .engine_size = 1.1f, .engine_mounts = { 21, 12 } },
+	  .colours = 1, .engine_size = 1.1f, .engine_mounts = { 21, 12 }, .dock_lift = 83.0f },
 	{ TIE_SPECIES_MODIFIED_CORVETTE, "ModCorvetteTFTC-C", { 1.4f, 1.03f, 1.02f }, { 0.0f, -160.0f, 318.0f },
 	  .colours = 1, .engine_size = 1.1f, .engine_mounts = { 9, 6 } },
 	{ TIE_SPECIES_NEBULON_B_FRIGATE, "Frigate2CarrierTFTC-C", { 1.0f, 1.0f, 1.0f }, { 0.0f, -530.0f, -52.0f },
-	  .colours = 1 },
+	  .colours = 1, .dock_lift = -275.0f },
 	{ TIE_SPECIES_NEBULON_B_2_FRIGATE, "ModFrigateTFTC-C", { 0.97f, 0.97f, 0.82f }, { 0.0f, 222.0f, 174.0f },
 	  .colours = 1, .engine_size = 0.89f },
 	{ TIE_SPECIES_C_3_PASSENGER_LINER, "PassengerLiner", { 0.91f, 0.98f, 0.88f }, { 0.0f, -115.0f, 1.0f },

@@ -8,6 +8,7 @@
 #include "tie/gate.h"
 #include "tie/logbuf2.h"
 #include "tie/modelmesh.h"
+#include "tie/paiman.h"
 #include "tie/render_scene_tie98.h"
 #include "tie/rtsvga2.h"
 #include "tie/spec.h"
@@ -148,6 +149,43 @@ static uint8_t TieFlightSnapshot_CraftHighlight(uint16_t obj_idx, uint8_t ship_i
 
 static bool TieFlightSnapshot_HasCraftData(const FlightObject* obj) {
 	return obj->craft_ptr && (obj->genus <= GENUS_PLATFORM || obj->genus == GENUS_GATE);
+}
+
+/* The craft that this one boards or tows, and the distance to its place there. The place is the one that phase 1 of
+ * paiman_boardmaneuver steers to; it is worked out again here because pai_calcrotatedpoint writes to the engine's
+ * globals. Boarding a static object isn't reported. */
+static void TieFlightSnapshot_Docking(const FlightObject* obj, TieFlightObjectState* out) {
+	out->dock_slot = 0xFFFFu;
+	out->dock_distance = 0;
+	if (!TieFlightSnapshot_HasCraftData(obj))
+		return;
+	const CraftData* craft = obj->craft_ptr;
+	const uint16_t towed = (uint16_t)craft->tow_slave_ref;
+	if (towed < NUM_CRAFTS && objects[towed].ship_idx != 0) {
+		out->dock_slot = towed;
+		return;
+	}
+	const uint16_t target = (uint16_t)craft->ai_target_ref;
+	if (craft->mode_byte != MODE_Board || target >= NUM_CRAFTS || objects[target].ship_idx == 0 ||
+		!TieFlightSnapshot_HasCraftData(&objects[target]))
+		return;
+
+	const FlightObject* host = &objects[target];
+	const SpecData* host_spec = &spec_data[host->craft_ptr->species_idx];
+	const SpecData* spec = &spec_data[craft->species_idx];
+	const bool light_host = host->genus == GENUS_FIGHTER || host->genus == GENUS_TRANSPORT;
+	const bool light = obj->genus == GENUS_FIGHTER || obj->genus == GENUS_TRANSPORT;
+	const float up = (float)((light_host || light ? host_spec->dock_passive_light : host_spec->dock_passive_heavy) -
+							 (light_host ? spec->dock_active_light : spec->dock_active_heavy));
+	const float fwd = (float)host_spec->dock_fwd;
+	const float dx = (float)(obj->world_x_prev - host->world_x_prev) - up * TIE_SNAP_Q15_TO_F(host->up_x) -
+					 fwd * TIE_SNAP_Q15_TO_F(host->fwd_x);
+	const float dy = (float)(obj->world_y_prev - host->world_y_prev) - up * TIE_SNAP_Q15_TO_F(host->up_y) -
+					 fwd * TIE_SNAP_Q15_TO_F(host->fwd_y);
+	const float dz = (float)(obj->world_z_prev - host->world_z_prev) - up * TIE_SNAP_Q15_TO_F(host->up_z) -
+					 fwd * TIE_SNAP_Q15_TO_F(host->fwd_z);
+	out->dock_slot = target;
+	out->dock_distance = (uint16_t)fminf(sqrtf(dx * dx + dy * dy + dz * dz), 65535.0f);
 }
 
 /* Pull craftptr->mesh_state[num_meshes] for a craft slot.
@@ -691,6 +729,7 @@ static void TieFlightSnapshot_CaptureWorld(void) {
 		out->source_slot = obj->genus == GENUS_PROJECTILE_PLAYER || obj->genus == GENUS_PROJECTILE_NPC
 							   ? (uint16_t)obj->self_idx
 							   : 0xFFFFu;
+		TieFlightSnapshot_Docking(obj, out);
 		/* Components follow the parent record. */
 		out->component_start = TieSnapshotBuilder_FlightComponentCount();
 		out->component_count = TieFlightSnapshot_EmitComponents(obj, i, out->highlight);

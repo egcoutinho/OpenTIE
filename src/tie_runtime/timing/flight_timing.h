@@ -22,7 +22,7 @@ typedef struct TieFlightTimingCheckpoint {
 	uint16_t pending_animation_ticks;
 	/* These two bytes were padding before checkpoint version 5. */
 	uint8_t laser_hits;
-	uint8_t reserved;
+	uint8_t remastered_hits;
 	uint32_t dropped_legacy_periods;
 	uint32_t dropped_ai_periods;
 	uint32_t dropped_animation_periods;
@@ -36,6 +36,9 @@ uint16_t TieFlightTiming_CompatibilityTicks(void);
 bool TieFlightTiming_IsHighRate(void);
 /* The rule this flight started with. A replay restores the rule it was recorded with. */
 TieLaserHits TieFlightTiming_LaserHits(void);
+/* Whether shots count on some parts of the big ships where Remastered mode draws them (hit_parts.h). Also kept from
+ * the start of the flight, and by its replay. */
+bool TieFlightTiming_RemasteredHits(void);
 uint32_t TieFlightTiming_RecordFrameLimit(void);
 #ifdef TIE_MODERN
 uint64_t TieFlightTiming_RecordDurationLimitUs(void);

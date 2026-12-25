@@ -84,6 +84,8 @@ typedef struct TieFlightModelView {
 	const TieModelCollisionVertexSet* collision_vertex_sets;
 	uint32_t collision_face_count;
 	const TieModelCollisionFace* collision_faces;
+	/* The same model with some parts where Remastered mode draws them (hit_parts.h), or NULL. */
+	const struct TieFlightModelView* hits;
 } TieFlightModelView;
 
 typedef struct TieFlightModelApi {

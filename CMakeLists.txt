@@ -473,6 +473,8 @@ set(TIE_RUNTIME_SOURCES
     src/tie_runtime/flight_assets/store.h
     src/tie_runtime/flight_assets/model_cache.c
     src/tie_runtime/flight_assets/model_cache.h
+    src/tie_runtime/flight_assets/hit_parts.c
+    src/tie_runtime/flight_assets/hit_parts.h
     src/tie_runtime/flight_assets/native_opt_cache.c
     src/tie_runtime/flight_assets/native_opt_cache.h
     src/tie_runtime/flight_assets/original_archive.c

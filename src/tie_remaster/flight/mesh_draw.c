@@ -258,15 +258,75 @@ static void TieFlightRenderer_BuildProjectileAxialC2w(const TieFlightObjectState
 	c2w[15] = 1.0f;
 }
 
+/* Docked craft follow the original hulls. Where the TFTC-C hull of the craft they dock with is higher or lower at the
+ * docking point, they are drawn that much further along its up axis, so that they touch it. The shift fades in over the
+ * last stretch of the approach. */
+#define DOCK_LIFT_RANGE 1024.0f
+
+/* Where a craft is drawn, relative to `origin_world`. */
+static void TieFlightRenderer_DrawnPosition(const TieSnapshot* snap, const TieFlightObjectState* fl,
+											const int32_t origin_world[3], float out[3]) {
+	AeronWorld_LocalI32(origin_world, fl->world_pos, out);
+	if (fl->genus > TIE_GENUS_STARSHIP || fl->dock_slot == 0xFFFFu || fl->dock_distance >= DOCK_LIFT_RANGE)
+		return;
+	const TieFlightObjectState* host = NULL;
+	for (uint16_t i = 0; i < snap->flight_count && !host; ++i)
+		if (snap->flights[i].slot == fl->dock_slot)
+			host = &snap->flights[i];
+	const TieRemasteredShip* ship = host ? TieRemasteredShips_Get(host->ship_idx) : NULL;
+	if (!ship || ship->dock_lift == 0.0f)
+		return;
+	const float near_by = 1.0f - fl->dock_distance / DOCK_LIFT_RANGE;
+	const float lift = ship->dock_lift * near_by * near_by * (3.0f - 2.0f * near_by);
+	float basis[9];
+	TieRenderMath_QuaternionToRenderBasis(host->ori, basis);
+	for (int axis = 0; axis < 3; ++axis)
+		out[axis] += lift * basis[axis * 3 + 2];
+}
+
+/* The mesh table of a Remastered ship: its fixed one, or, once the original has lost a part, a copy in `scratch` that
+ * also hides what stands for that part. */
+static const AeronSceneMeshTable* TieFlightRenderer_RemasteredTable(const TieRemasteredShip* ship,
+																	const TieFlightObjectState* fl,
+																	const TieSnapshot* snap,
+																	AeronSceneMeshTable* scratch) {
+	const AeronSceneMeshTable* table = ship->table;
+	if (fl->component_count == 0 || !snap->flight_components)
+		return table;
+	for (uint32_t i = 0; i < ship->part_count; ++i) {
+		const TieRemasteredShipPart* part = &ship->parts[i];
+		if (part->original >= fl->component_count || part->part >= ship->mesh->component_count)
+			continue;
+		const TieFlightObjectComponent* original =
+			&snap->flight_components[fl->component_start + part->original];
+		if (original->mesh_idx != part->original || (original->flags & 0x1u))
+			continue;
+		if (table != scratch) {
+			if (table) {
+				*scratch = *table;
+			} else {
+				/* An object without component states gives the table with everything shown. */
+				const TieFlightObjectState whole = { .genus = TIE_GENUS_UTILITY };
+				TieFlightMesh_BuildmeshTable(ship->mesh, &whole, NULL, scratch);
+			}
+			table = scratch;
+		}
+		scratch->visibility_packed[part->part >> 2][part->part & 3] = 0.0f;
+	}
+	return table;
+}
+
 /* Static instances retain their transform so motion vectors contain only
  * camera motion. Matched dynamic instances use the previous snapshot pose;
  * projectiles retain their current camera-facing roll and replace position
  * only. Unmatched instances explicitly produce zero velocity.
- * `ship` is drawn in place of the original model `s` when it isn't NULL. */
+ * `ship` is drawn in place of the original model `s` when it isn't NULL.
+ * `position_local` is where the object is drawn, relative to `origin_world`. */
 static void TieFlightRenderer_BuildInstance(TieFlightRenderer* g, AeronSceneMeshInstance* in,
 											const TieFlightSpeciesSceneShip* s, const TieRemasteredShip* ship,
-											const TieFlightObjectState* fl, const float view_proj[16],
-											const float cam_pos[3], const int32_t origin_world[3],
+											const TieFlightObjectState* fl, const float position_local[3],
+											const float view_proj[16], const float cam_pos[3],
+											const int32_t origin_world[3],
 											const TieFlightMotionBlurPrevious* mb, uint16_t curr_index,
 											bool is_static, const AeronSceneMeshTable* table) {
 	memset(in, 0, sizeof *in);
@@ -280,8 +340,6 @@ static void TieFlightRenderer_BuildInstance(TieFlightRenderer* g, AeronSceneMesh
 
 	const bool is_projectile =
 		(fl->genus == TIE_GENUS_PROJECTILE_NPC || fl->genus == TIE_GENUS_PROJECTILE_PLAYER);
-	float position_local[3];
-	AeronWorld_LocalI32(origin_world, fl->world_pos, position_local);
 	if (is_projectile) {
 		TieFlightRenderer_BuildProjectileAxialC2w(fl, position_local, cam_pos, view_proj, s->mesh->bound_min,
 												  s->mesh->bound_max, g->rt_w, g->rt_h, in->transform);
@@ -296,7 +354,7 @@ static void TieFlightRenderer_BuildInstance(TieFlightRenderer* g, AeronSceneMesh
 		if (pj >= 0) {
 			const TieFlightObjectState* pfl = &mb->prev->flights[pj];
 			float previous_local[3];
-			AeronWorld_LocalI32(origin_world, pfl->world_pos, previous_local);
+			TieFlightRenderer_DrawnPosition(mb->prev, pfl, origin_world, previous_local);
 			if (is_projectile) {
 				in->prev_transform[3] = previous_local[0];
 				in->prev_transform[7] = previous_local[1];
@@ -383,10 +441,12 @@ static void TieFlightRenderer_SubmitStatics(TieFlightRenderer* g, const TieSnaps
 		memcpy(fl.ori, so->ori, sizeof fl.ori);
 
 		const TieRemasteredShip* ship = TieRemasteredShips_Get(species_idx);
+		float position_local[3];
+		AeronWorld_LocalI32(curr->camera.world_pos, fl.world_pos, position_local);
 		AeronSceneMeshInstance in;
-		TieFlightRenderer_BuildInstance(g, &in, s, ship, &fl, view_proj, (const float[3]) { 0.0f, 0.0f, 0.0f },
-										curr->camera.world_pos, mb, /*curr_index=*/0, /*is_static=*/true,
-										ship ? ship->table : NULL);
+		TieFlightRenderer_BuildInstance(g, &in, s, ship, &fl, position_local, view_proj,
+										(const float[3]) { 0.0f, 0.0f, 0.0f }, curr->camera.world_pos, mb,
+										/*curr_index=*/0, /*is_static=*/true, ship ? ship->table : NULL);
 		if (shadow_only)
 			AeronScene_AddShadowCaster(g->scene, &in);
 		else
@@ -421,7 +481,7 @@ void TieFlightRenderer_SceneSubmit(TieFlightRenderer* g, const TieSnapshot* curr
 			continue;
 		const bool camera_hidden = TieFlightRenderer_SceneMeshCameraHidden(fl, curr);
 		float position_local[3];
-		AeronWorld_LocalI32(curr->camera.world_pos, fl->world_pos, position_local);
+		TieFlightRenderer_DrawnPosition(curr, fl, curr->camera.world_pos, position_local);
 		const bool outside_frustum = TieFlightRenderer_SphereOutsideFrustum(
 			&fr, position_local,
 			TieFlightRenderer_DrawnRadius(s, TieFlightRenderer_RemasteredShip(fl, species_idx, curr)) *
@@ -448,19 +508,25 @@ void TieFlightRenderer_SceneSubmit(TieFlightRenderer* g, const TieSnapshot* curr
 		/* Mesh table: build only when the craft differs from the
 		 * identity default (hidden components / articulation / debris);
 		 * NULL lets the scene push its cached identity. A Remastered
-		 * ship has parts of its own, so it takes its fixed table. */
+		 * ship has parts of its own, so it takes its own table. */
 		const TieRemasteredShip* ship = TieFlightRenderer_RemasteredShip(fl, species_idx, curr);
 		const AeronSceneMeshTable* table = ship ? ship->table : NULL;
-		if (!ship && TieFlightRenderer_CraftNeedsCustomMeshTable(s, fl, curr) &&
-			table_pool_used < TIE_FLIGHT_SCENE_MAX_INSTANCES) {
+		if (ship && table_pool_used < TIE_FLIGHT_SCENE_MAX_INSTANCES) {
+			AeronSceneMeshTable* scratch = &g->hd_scene_tables[table_pool_used];
+			table = TieFlightRenderer_RemasteredTable(ship, fl, curr, scratch);
+			table_pool_used += table == scratch;
+		} else if (!ship && TieFlightRenderer_CraftNeedsCustomMeshTable(s, fl, curr) &&
+				   table_pool_used < TIE_FLIGHT_SCENE_MAX_INSTANCES) {
 			AeronSceneMeshTable* mtu = &g->hd_scene_tables[table_pool_used++];
 			TieFlightMesh_BuildmeshTable(s->mesh, fl, curr, mtu);
 			table = mtu;
 		}
 
+		float position_local[3];
+		TieFlightRenderer_DrawnPosition(curr, fl, curr->camera.world_pos, position_local);
 		AeronSceneMeshInstance in;
-		TieFlightRenderer_BuildInstance(g, &in, s, ship, fl, view_proj, cam_pos, curr->camera.world_pos, mb, i,
-										/*is_static=*/false, table);
+		TieFlightRenderer_BuildInstance(g, &in, s, ship, fl, position_local, view_proj, cam_pos,
+										curr->camera.world_pos, mb, i, /*is_static=*/false, table);
 		if (shadow_only)
 			AeronScene_AddShadowCaster(g->scene, &in);
 		else
@@ -491,13 +557,16 @@ bool TieFlightRenderer_SceneAddPipInstance(TieFlightRenderer* g, AeronScene3D* s
 	/* PIP draws exactly one craft — always build the per-craft mesh
 	 * table (the identity shortcut only pays off across a walk). */
 	const TieRemasteredShip* ship = TieRemasteredShips_Get(fl->ship_idx);
-	const AeronSceneMeshTable* table = ship ? ship->table : &g->pip_scene_table;
-	if (!ship)
+	const AeronSceneMeshTable* table = &g->pip_scene_table;
+	if (ship)
+		table = TieFlightRenderer_RemasteredTable(ship, fl, snap, &g->pip_scene_table);
+	else
 		TieFlightMesh_BuildmeshTable(s->mesh, fl, snap, &g->pip_scene_table);
 
+	/* The craft stays in the middle of its picture, so it isn't lifted when it is docked. */
 	AeronSceneMeshInstance in;
-	TieFlightRenderer_BuildInstance(g, &in, s, ship, fl, view_proj, cam_pos, fl->world_pos,
-									/*mb=*/NULL, /*curr_index=*/0, /*is_static=*/false, table);
+	TieFlightRenderer_BuildInstance(g, &in, s, ship, fl, (const float[3]) { 0.0f, 0.0f, 0.0f }, view_proj, cam_pos,
+									fl->world_pos, /*mb=*/NULL, /*curr_index=*/0, /*is_static=*/false, table);
 	AeronScene_AddMeshInstance(scene, &in);
 	return true;
 }
@@ -509,12 +578,12 @@ void TieFlightRenderer_SceneAddShot(TieFlightRenderer* g, AeronScene3D* scene, c
 		!g->scene_ships[shot->ship_idx].ready)
 		return;
 	const TieFlightSpeciesSceneShip* s = &g->scene_ships[shot->ship_idx];
-	AeronSceneMeshInstance in;
-	TieFlightRenderer_BuildInstance(g, &in, s, /*ship=*/NULL, shot, view_proj, cam_pos, origin_world, /*mb=*/NULL,
-									/*curr_index=*/0, /*is_static=*/false, /*table=*/NULL);
-	/* BuildInstance keeps a shot's minimum width for the main scene's size: this scene has its own. */
 	float position[3];
 	AeronWorld_LocalI32(origin_world, shot->world_pos, position);
+	AeronSceneMeshInstance in;
+	TieFlightRenderer_BuildInstance(g, &in, s, /*ship=*/NULL, shot, position, view_proj, cam_pos, origin_world,
+									/*mb=*/NULL, /*curr_index=*/0, /*is_static=*/false, /*table=*/NULL);
+	/* BuildInstance keeps a shot's minimum width for the main scene's size: this scene has its own. */
 	TieFlightRenderer_BuildProjectileAxialC2w(shot, position, cam_pos, view_proj, s->mesh->bound_min,
 											  s->mesh->bound_max, target_w, target_h, in.transform);
 	memcpy(in.prev_transform, in.transform, sizeof in.prev_transform);

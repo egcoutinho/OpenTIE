@@ -99,10 +99,12 @@ static char* ReadManifest(const char* folder) {
 	return data;
 }
 
-static bool ReadFormat(const char* text, int* format) {
+/* Reads the number of the line that starts with `key`, such as "format:". */
+static bool ReadNumber(const char* text, const char* key, int* number) {
+	const size_t length = strlen(key);
 	for (const char* line = text; line && *line;) {
-		if (strncmp(line, "format:", 7) == 0) {
-			*format = atoi(line + 7);
+		if (strncmp(line, key, length) == 0) {
+			*number = atoi(line + length);
 			return true;
 		}
 		line = strchr(line, '\n');
@@ -136,7 +138,7 @@ TieRemasterStatus TieRemasterFolder_Status(const char* folder, char* detail, siz
 		int format = 0;
 		if (foreign) {
 			status = TIE_REMASTER_STATUS_FOREIGN;
-		} else if (text && ReadFormat(text, &format)) {
+		} else if (text && ReadNumber(text, "format:", &format)) {
 			char date[32] = "";
 			const char* line = strstr(text, "imported:");
 			if (line)
@@ -154,6 +156,27 @@ TieRemasterStatus TieRemasterFolder_Status(const char* folder, char* detail, siz
 	if (detail && cap)
 		snprintf(detail, cap, "%s", note);
 	return status;
+}
+
+bool TieRemasterFolder_Outdated(const char* folder) {
+	static const struct {
+		const char* key;
+		int version;
+	} kParts[] = {
+		{ "sky_version:", TIE_REMASTER_SKY_VERSION },
+		{ "explosions_version:", TIE_REMASTER_EXPLOSIONS_VERSION },
+		{ "cockpit_version:", TIE_REMASTER_COCKPIT_VERSION },
+		{ "ships_version:", TIE_REMASTER_SHIPS_VERSION },
+	};
+	char* text = folder && folder[0] ? ReadManifest(folder) : NULL;
+	bool outdated = false;
+	for (size_t i = 0; text && i < sizeof kParts / sizeof kParts[0]; ++i) {
+		int version = 0; /* an importer that didn't know this part yet wrote no line for it */
+		ReadNumber(text, kParts[i].key, &version);
+		outdated |= version < kParts[i].version;
+	}
+	SDL_free(text);
+	return outdated;
 }
 
 /* ---- Applying a staged import at start ------------------------------------------- */

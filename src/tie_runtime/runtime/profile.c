@@ -43,6 +43,7 @@ static TieFlightProfile selected_flight_profile = {
 static TieFlightProfile pending_flight_profile;
 static bool flight_profile_pending;
 static bool tie98_original_renderer_pending;
+static bool remastered_hits;
 
 static bool TieProfile_FlightProfileValid(const TieFlightProfile* profile) {
 	return profile &&
@@ -151,6 +152,10 @@ bool TieProfile_SetLaserHits(TieLaserHits laser_hits) {
 	selected_flight_profile.laser_hits = laser_hits;
 	return true;
 }
+
+void TieProfile_SetRemasteredHits(bool on) { remastered_hits = on; }
+
+bool TieProfile_RemasteredHits(void) { return remastered_hits; }
 
 bool TieProfile_SetPlayerEngineSoundEnabled(bool enabled) {
 	if (selected_flight_profile.version != TIE_GAME_VERSION_TIE98)

@@ -254,6 +254,10 @@ typedef struct TieFlightObjectState {
 	uint8_t anim_frame;
 	/* A projectile's shooter: its FlightObject slot. 0xFFFF for everything else. */
 	uint16_t source_slot;
+	/* The craft that this one boards or tows: its FlightObject slot, or 0xFFFF. */
+	uint16_t dock_slot;
+	/* How far this craft still is from its place on that one, in native units: 0 while it is docked or tows. */
+	uint16_t dock_distance;
 	/* Indices into TieSnapshot.flight_components[] for this craft's
 	 * articulated mesh state. component_count == 0 means no
 	 * components (debris, lasers, missiles). When >0 the renderer

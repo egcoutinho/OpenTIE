@@ -6,6 +6,7 @@
 #include "tie_remaster/flight/remastered_explosions.h"
 #include "tie_remaster/flight/remastered_ships.h"
 #include "tie_remaster/flight/remastered_sky.h"
+#include "tie_runtime/runtime/profile.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -29,6 +30,11 @@ static bool TieRemasteredMode_FolderUsable(const char* cache_dir) {
 	return usable;
 }
 
+/* The next flight counts the shots on the parts of the big ships where this mode draws them. */
+static void TieRemasteredMode_UpdateHits(void) {
+	TieProfile_SetRemasteredHits(TieRemasteredMode_Active() && TieRemasteredShips_HasHitParts());
+}
+
 void TieRemasteredMode_Shutdown(void) {
 	TieFlightCockpit3d_Shutdown();
 	TieRemasteredExplosions_Release(); /* before the sky closes the folder it reads from */
@@ -36,6 +42,7 @@ void TieRemasteredMode_Shutdown(void) {
 	TieRemasteredSky_Shutdown();
 	free(g_mode.folder);
 	memset(&g_mode, 0, sizeof g_mode);
+	TieRemasteredMode_UpdateHits();
 }
 
 void TieRemasteredMode_Configure(bool active, const char* cache_dir, bool cockpit_3d) {
@@ -56,6 +63,7 @@ void TieRemasteredMode_Configure(bool active, const char* cache_dir, bool cockpi
 	/* Every Remastered feature is configured here, once. */
 	TieRemasteredSky_Configure(cache_dir);
 	TieFlightCockpit3d_Configure(cockpit_3d, cache_dir);
+	TieRemasteredMode_UpdateHits();
 }
 
 bool TieRemasteredMode_Reload(const char* cache_dir) {
@@ -67,6 +75,7 @@ bool TieRemasteredMode_Reload(const char* cache_dir) {
 	 * renderer, at the start of its frame, when it sees the new generation. */
 	TieRemasteredSky_Configure(cache_dir);
 	g_mode.generation++;
+	TieRemasteredMode_UpdateHits();
 	Aeron_LogInfo("tie.remastered", "Remastered folder %s was imported again; reading it again", cache_dir);
 	return true;
 }
@@ -80,5 +89,6 @@ void TieRemasteredMode_SetActive(bool on) {
 		return;
 	g_mode.active = on;
 	g_mode.generation++;
+	TieRemasteredMode_UpdateHits();
 	Aeron_LogInfo("tie.remastered", "Remastered mode %s", on ? "on" : "off");
 }

@@ -23,6 +23,13 @@
 #define TIE_REMASTER_FORMAT 1
 #define TIE_REMASTER_MANIFEST "remastered.yaml"
 
+/* The version of each part of the import, which the manifest records. Raise one when a change to the importer makes the
+ * same TFTC-C files give different output: the settings then ask for a new import. */
+#define TIE_REMASTER_SKY_VERSION 1
+#define TIE_REMASTER_EXPLOSIONS_VERSION 5
+#define TIE_REMASTER_COCKPIT_VERSION 10
+#define TIE_REMASTER_SHIPS_VERSION 2
+
 /* What a folder holds. */
 typedef enum TieRemasterStatus {
 	TIE_REMASTER_STATUS_NONE,       /* missing or empty */
@@ -39,6 +46,9 @@ bool TieRemasterFolder_Default(const char* tie98, const char* tie95, char* out, 
 /* What `folder` holds, with a one-line description in `detail` ("Imported
  * 2026-12-15.", ...). Either output can be NULL. */
 TieRemasterStatus TieRemasterFolder_Status(const char* folder, char* detail, size_t cap);
+
+/* Whether the import in `folder` was made by an older importer. It still works, without what was added since. */
+bool TieRemasterFolder_Outdated(const char* folder);
 
 /* At start: if "<folder>.staging" holds a complete import, replaces `folder`
  * with it. Returns true when it did. */

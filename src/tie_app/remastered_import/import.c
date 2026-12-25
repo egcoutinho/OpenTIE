@@ -39,19 +39,11 @@
 #include <string.h>
 #include <time.h>
 
-/* Raise it when a change makes the same TFTC-C files give different output. */
-#define TIE_REMASTER_SKY_VERSION 1
 /* How bright the sky is drawn. TFTC-C's faces are dark sRGB images with no unit;
  * 2 was chosen by eye in the first mission (XWA's 40 washes the sky out). */
 #define TIE_REMASTER_SKY_INTENSITY 2.0f
 #define TIE_REMASTER_SKY_MAX_FACE 2048
 #define TIE_REMASTER_MAX_MISSIONS 256
-/* Raise it when a change makes the same TFTC-C files give different explosion output. */
-#define TIE_REMASTER_EXPLOSIONS_VERSION 5
-/* Raise it when a change makes the same TFTC-C files give different cockpit models. */
-#define TIE_REMASTER_COCKPIT_VERSION 10
-/* Raise it when a change makes the same TFTC-C files give different ship models. */
-#define TIE_REMASTER_SHIPS_VERSION 2
 /* TFTC-C's explosion pictures play one every 64 ms, as OpenXWA's importer bakes them. */
 #define TIE_REMASTER_EXPLOSION_FPS 15.625
 /* The share of a big picture's side, from each edge, that fades out. */

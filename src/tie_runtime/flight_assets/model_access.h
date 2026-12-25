@@ -12,6 +12,9 @@ extern "C" {
 /* Host model view replacing the original TIE98 OPT registry handle lock.
  * Exits through shell_programexit when the model cannot be acquired. */
 const TieFlightModelView* modelmesh_require_model(uint16_t model_type);
+/* The same model with its parts where shots count in this flight: in Remastered mode a few are where they are drawn
+ * (hit_parts.h). The guns' hardpoints and the turning of the turrets stay with modelmesh_require_model. */
+const TieFlightModelView* modelmesh_require_hit_model(uint16_t model_type);
 /* The retained TIE95 CraftData has 39 component slots plus lightning. */
 void modelmesh_require_craft_capacity(uint16_t model_type);
 
