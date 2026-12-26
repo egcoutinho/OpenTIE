@@ -112,6 +112,7 @@ void TieSnapshotBuilder_SetDirectionalLight(const float dir3[3], const float rgb
  * global (tie.c). Value is 0 (flat) or 0x40 (Gouraud on); HD reads
  * `!= 0` as the live toggle. */
 void TieSnapshotBuilder_SetGouraudflag(uint8_t flag);
+void TieSnapshotBuilder_CaptureHullHits(void);
 
 /* Global marking-emission toggle. Mirrors tie_core's `drawmarkingsflag`
  * (tie.c). HD reads `!= 0`; the per-craft per-mesh override

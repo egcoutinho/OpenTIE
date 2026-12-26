@@ -1008,6 +1008,34 @@ uint16_t collide_craftstarshipcollision(uint16_t craft_obj_idx, int16_t lookahea
 	return 0xFFFFu;
 }
 
+#ifdef TIE_MODERN
+/* SNAPSHOT-ONLY: tells the renderer where a shot opened the hull of a craft, for its blast mark. It reads what the
+ * collision test left: the shot's and the craft's way in this tick, and how far the shot got. */
+static void collide_notehullhit(uint16_t projectile_obj_idx, uint16_t target_obj_idx, uint32_t look) {
+	const int32_t shot[3] = { laserx - laserxold, lasery - laseryold, laserz - laserzold };
+	const int32_t craft[3] = { craftx - craftxold, crafty - craftyold, craftz - craftzold };
+	const int32_t start[3] = { laserxold - craftxold, laseryold - craftyold, laserzold - craftzold };
+	const int32_t done[3] = { collidexoff, collideyoff, collidezoff };
+	float length_sq = 0.0f, along = 0.0f;
+	TieHullHit hit = {
+		.look = look,
+		.craft_slot = target_obj_idx,
+		.craft_id = objects[target_obj_idx].idnumber,
+		.weight = projectileweight[objects[projectile_obj_idx].ship_idx - WEAPON_SPECIES_BASE],
+	};
+	for (int i = 0; i < 3; ++i) {
+		length_sq += (float)shot[i] * (float)shot[i];
+		along += (float)shot[i] * (float)done[i];
+	}
+	along = length_sq > 0.0f ? along / length_sq : 0.0f;
+	for (int i = 0; i < 3; ++i) {
+		hit.way[i] = shot[i] - craft[i];
+		hit.point[i] = start[i] + (int32_t)(along * (float)hit.way[i]);
+	}
+	TieBillboardCapture_HullHit(&hit);
+}
+#endif
+
 /* ---------- 10. collide_laserhitcraft ---------- */
 // FUNCTION: TIE95 0x1433C
 void collide_laserhitcraft(uint16_t projectile_obj_idx, uint16_t target_obj_idx, int16_t hit_offset) {
@@ -1121,20 +1149,28 @@ void collide_laserhitcraft(uint16_t projectile_obj_idx, uint16_t target_obj_idx,
 
 #ifdef TIE_MODERN
 	{
-		/* SNAPSHOT-ONLY: tell the renderer whether this laser hit opened the hull of a craft that survives it, and
-		 * which craft it was (its slot and id), so the jet can follow it. Written for every laser hit (0 = no jet),
-		 * so a stale entry for this slot never survives. The 80-in-256 roll is a hash of the shot's id, so a replay
-		 * shows the same jets as the flight. */
+		/* SNAPSHOT-ONLY: tell the renderer whether this hit opened the hull of a craft that survives it. 80 in 256
+		 * lasers make a fire jet there and leave a blast mark; every warhead leaves a mark. The roll is a hash of the
+		 * craft's id and its hull damage, which is another one at each hit, so a replay shows the same as the flight.
+		 * The jet needs the craft's slot and id, to follow it. It's written for every laser hit (0 = no jet), so a
+		 * stale entry for this slot never survives. */
 		const uint16_t shot = objects[projectile_obj_idx].ship_idx;
-		if (!projectile_is_warhead_type[shot - WEAPON_SPECIES_BASE] && shot != 141 && shot != 142) {
-			uint32_t jet = 0;
-			const uint32_t h = (uint32_t)objects[projectile_obj_idx].idnumber * 2654435761u ^
-							   (uint32_t)projectile_obj_idx * 40503u;
-			if (hit_craft->hull_damage > hull_before &&
-				(hit_craft->flight_flag || hit_craft->hull_damage < hit_craft->hull_max) && ((h >> 16) & 255u) < 80u)
-				jet = (1u << 24) | ((uint32_t)target_obj_idx << 16) | objects[target_obj_idx].idnumber;
+		const bool warhead = projectile_is_warhead_type[shot - WEAPON_SPECIES_BASE];
+		const bool ion = shot == 141 || shot == 142;
+		uint32_t look = (uint32_t)hit_craft->hull_damage << 16 | (uint32_t)objects[target_obj_idx].idnumber;
+		look = (look ^ look >> 16) * 0x7FEB352Du;
+		look = (look ^ look >> 15) * 0x846CA68Bu;
+		look ^= look >> 16;
+		const bool opened = !ion && hit_craft->hull_damage > hull_before &&
+							(hit_craft->flight_flag || hit_craft->hull_damage < hit_craft->hull_max) &&
+							(warhead || (look >> 24) < 80u);
+		if (!warhead && !ion) {
+			const uint32_t jet =
+				opened ? (1u << 24) | ((uint32_t)target_obj_idx << 16) | objects[target_obj_idx].idnumber : 0;
 			TieBillboardCapture_ExplosionSource(projectile_obj_idx, objects[projectile_obj_idx].idnumber, jet);
 		}
+		if (opened)
+			collide_notehullhit(projectile_obj_idx, target_obj_idx, look);
 	}
 #endif
 

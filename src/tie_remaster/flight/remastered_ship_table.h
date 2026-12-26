@@ -10,6 +10,7 @@
 
 #include "tie_runtime/species_id.h"
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* The asteroid fields use species 100 to 105, which species_id.h doesn't name. */
@@ -190,5 +191,12 @@ static const TieRemasteredShipEntry kTieRemasteredShips[] = {
 	  .colours = 1, .axes = { 3, -2, 1 } },
 };
 #define TIE_REMASTERED_SHIP_COUNT (sizeof kTieRemasteredShips / sizeof kTieRemasteredShips[0])
+
+/* Whether the ship uses the effect pictures (hull wear and moving lights). The asteroids only have fine detail there and
+ * the factory only slow lights, 53 and 75 MB of pictures, so those aren't imported. */
+static inline bool TieRemasteredShip_HasEffects(const TieRemasteredShipEntry* entry) {
+	return entry->species != TIE_SPECIES_FACTORY &&
+		   (entry->species < TIE_REMASTERED_SHIP_ASTEROID || entry->species > TIE_REMASTERED_SHIP_ASTEROID + 5);
+}
 
 #endif

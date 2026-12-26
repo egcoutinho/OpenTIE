@@ -28,6 +28,7 @@
 #include "tie_remaster/flight/pbr.h"
 #include "tie_remaster/flight/point_lights.h"
 #include "tie_remaster/flight/remastered_bolts.h"
+#include "tie_remaster/flight/remastered_effects.h"
 #include "tie_remaster/flight/remastered_explosions.h"
 #include "tie_remaster/flight/remastered_ships.h"
 #include "tie_remaster/flight/render_math.h"
@@ -112,6 +113,7 @@ static void TieFlightRenderer_DestroySizedResources(TieFlightRenderer* g) {
 	g->mb_velocity_span_us = 0;
 	if (g->bloom)
 		AeronSceneBloom_Destroy(g->bloom);
+	TieRemasteredEffects_SetScene(NULL); /* it may be this one */
 	if (g->scene)
 		AeronScene_Destroy(g->scene);
 	g->bloom = NULL;
@@ -420,6 +422,7 @@ void TieFlightRenderer_Shutdown(TieFlightRenderer* g) {
 		return;
 	TieFlightRenderer_ReleaseMissionAssets(g);
 	TieFlightCockpit3d_Release();
+	TieRemasteredEffects_Release();
 	if (g->opt_sampler)
 		Aeron_DestroySampler(g->opt_sampler);
 	if (g->billboards)

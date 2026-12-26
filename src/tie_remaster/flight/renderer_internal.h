@@ -173,6 +173,8 @@ struct TieFlightRenderer {
 	TieFlightSceneFrame frame;
 	/* Per-frame custom mesh tables borrowed by scene instances until Render. */
 	AeronSceneMeshTable hd_scene_tables[TIE_FLIGHT_SCENE_MAX_INSTANCES];
+	/* The hull wear of the Remastered ships, borrowed in the same way. */
+	AeronSceneMaterialAnim ship_anims[TIE_MAX_FLIGHT_OBJECTS];
 	TieFlightClassicMeshTables classic_mesh_tables;
 	uint32_t classic_pip_table_index;
 	int rt_w;

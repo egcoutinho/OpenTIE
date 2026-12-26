@@ -16,7 +16,10 @@ add_library(tie_remaster STATIC
     flight/cockpit3d.c
     flight/engine_glows.c
     flight/hull_arcs.c
+    flight/hull_decal.c
+    flight/hull_marks.c
     flight/remastered_bolts.c
+    flight/remastered_effects.c
     flight/remastered_explosions.c
     flight/remastered_fit.c
     flight/remastered_hull.c

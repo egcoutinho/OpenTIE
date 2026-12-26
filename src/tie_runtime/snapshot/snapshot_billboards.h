@@ -9,6 +9,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "tie_runtime/snapshot/snapshot_types.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -53,6 +55,17 @@ void TieBillboardCapture_Lightning(uint16_t craft_slot, uint16_t op, uint16_t pi
  * cleared each tick: the explosion lasts several. */
 void TieBillboardCapture_ExplosionSource(uint16_t slot, uint16_t idnumber, uint32_t extent);
 uint32_t TieBillboardCapture_ExplosionSourceFor(uint16_t slot, uint16_t idnumber);
+
+/* A shot opened a craft's hull and leaves a blast mark there. The serial of `hit` is set here. */
+void TieBillboardCapture_HullHit(const TieHullHit* hit);
+
+/* The flight went back to a saved moment, as a replay does when it starts: the hits up to now didn't happen. */
+void TieBillboardCapture_VoidHullHits(void);
+/* The serial of the last hit that didn't happen. */
+uint32_t TieBillboardCapture_HullHitVoid(void);
+
+/* Copies the newest hits, the oldest first, and returns how many. */
+uint16_t TieBillboardCapture_HullHits(TieHullHit out[TIE_MAX_HULL_HITS]);
 
 /* Whether the last rendered tick had an explosion of species `ship_idx` in the slot, drawn or not. An explosion that
  * the engine makes after rendering has no valid previous position until the next tick moves it. */

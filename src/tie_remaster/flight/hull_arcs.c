@@ -7,6 +7,7 @@
 #include "aeron/scene/ktx2_reader.h"
 #include "aeron/scene/mesh_overlay.h"
 #include "aeron/vfs.h"
+#include "tie_remaster/flight/hull_decal.h"
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/flight/remastered_sky.h"
 
@@ -20,17 +21,13 @@
 #define ARC_MAX_BYTES ((size_t)64 * 1024 * 1024)
 #define ARC_MAX_FRAMES 64
 
-/* A scene takes 64 overlays, and each arc is one. A craft beyond these keeps the flat picture. */
-#define ARC_MAX_CRAFT 16
+/* A scene takes 64 overlays: these arcs and the 32 blast marks. A craft beyond these keeps the flat picture. */
+#define ARC_MAX_CRAFT 8
 #define ARCS_PER_CRAFT 4
 /* An arc's width, as a share of the largest side of what is left of the craft. OpenXWA picks it between 0 and 0.75;
  * the smallest ones hardly show. */
 #define ARC_WIDTH_MIN 0.25f
 #define ARC_WIDTH_MAX 0.75f
-/* An arc covers what is up to this far above and below its point, as a share of its width. */
-#define ARC_DEPTH 0.25f
-/* Only triangles within 70 degrees of the arc's direction: the picture would stretch over steeper ones. */
-#define ARC_MIN_FACING 0.35f
 #define ARC_DEPTH_BIAS 0.05f /* OpenXWA's */
 /* Twice an explosion's (TIE_EXPLOSION_EMISSIVE), as OpenXWA's glow marks. */
 #define ARC_BRIGHTNESS 4.0f
@@ -47,8 +44,7 @@ typedef struct ArcFrame {
 typedef struct HullArc {
 	bool placed;
 	uint64_t cycle; /* the play of the clip that it was placed for */
-	AeronSceneMeshOverlayVertex* vertices;
-	uint32_t vertex_count, vertex_capacity;
+	TieHullDecal decal;
 } HullArc;
 
 typedef struct ArcCraft {
@@ -175,7 +171,7 @@ bool TieHullArcs_Prepare(void) {
 void TieHullArcs_Reset(void) {
 	for (int c = 0; c < ARC_MAX_CRAFT; ++c)
 		for (int a = 0; a < ARCS_PER_CRAFT; ++a)
-			free(g_arcs.craft[c].arcs[a].vertices);
+			TieHullDecal_Free(&g_arcs.craft[c].arcs[a].decal);
 	memset(g_arcs.craft, 0, sizeof g_arcs.craft);
 }
 
@@ -188,87 +184,21 @@ void TieHullArcs_Release(void) {
 
 /* ---- Placing an arc ------------------------------------------------------- */
 
-static float Dot(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-
-static void Cross(const float a[3], const float b[3], float out[3]) {
-	out[0] = a[1] * b[2] - a[2] * b[1];
-	out[1] = a[2] * b[0] - a[0] * b[2];
-	out[2] = a[0] * b[1] - a[1] * b[0];
-}
-
-static float Normalize(float v[3]) {
-	const float length = sqrtf(Dot(v, v));
-	for (int j = 0; j < 3 && length > 0.0f; ++j)
-		v[j] /= length;
-	return length;
-}
-
-/* A triangle of the mesh, with the direction it faces: its normals say which side that is. */
-typedef struct HullTriangle {
-	const AeronSceneMeshCpuVertex* v[3];
-	float normal[3];
-	float area; /* twice the area */
-} HullTriangle;
-
-/* Reads triangle `t`. False when the craft doesn't show its part, or it has no area. */
-static bool HullArcs_Triangle(const AeronSceneMesh* mesh, const AeronSceneMeshTable* table, uint32_t t,
-							  HullTriangle* out) {
-	float e1[3], e2[3];
-	for (int c = 0; c < 3; ++c)
-		out->v[c] = &mesh->cpu_vertices[mesh->cpu_indices[3 * t + (uint32_t)c]];
-	const uint32_t part = (uint32_t)out->v[0]->component;
-	if (part >= mesh->component_count || (table && table->visibility_packed[part >> 2][part & 3] < 0.5f))
-		return false;
-	for (int j = 0; j < 3; ++j) {
-		e1[j] = out->v[1]->pos[j] - out->v[0]->pos[j];
-		e2[j] = out->v[2]->pos[j] - out->v[0]->pos[j];
-	}
-	Cross(e1, e2, out->normal);
-	out->area = Normalize(out->normal);
-	if (!(out->area > 1e-8f))
-		return false;
-	float facing = 0.0f;
-	for (int c = 0; c < 3; ++c)
-		facing += Dot(out->normal, out->v[c]->normal);
-	for (int j = 0; j < 3 && facing < 0.0f; ++j)
-		out->normal[j] = -out->normal[j];
-	return true;
-}
-
-/* How far along `direction` from `from` the line meets the triangle, or -FLT_MAX when it doesn't. */
-static float HullArcs_LineHit(const HullTriangle* triangle, const float from[3], const float direction[3]) {
-	float e1[3], e2[3], p[3], s[3], q[3];
-	for (int j = 0; j < 3; ++j) {
-		e1[j] = triangle->v[1]->pos[j] - triangle->v[0]->pos[j];
-		e2[j] = triangle->v[2]->pos[j] - triangle->v[0]->pos[j];
-		s[j] = from[j] - triangle->v[0]->pos[j];
-	}
-	Cross(direction, e2, p);
-	const float det = Dot(e1, p);
-	if (fabsf(det) < 1e-12f)
-		return -FLT_MAX;
-	const float u = Dot(s, p) / det;
-	Cross(s, e1, q);
-	const float v = Dot(direction, q) / det;
-	return u < 0.0f || v < 0.0f || u + v > 1.0f ? -FLT_MAX : Dot(e2, q) / det;
-}
-
 /* Picks a point of the hull that is left, any part of its surface with the same chance, and moves it out to the
  * outermost surface there, so that no arc is lost inside the craft. `size` is the largest side of what is left. */
-static bool HullArcs_PickPoint(const AeronSceneMesh* mesh, const AeronSceneMeshTable* table, float point[3],
-							   float normal[3], float* size) {
-	const uint32_t count = mesh->index_count / 3;
+static bool HullArcs_PickPoint(const TieHull* hull, float point[3], float normal[3], float* size) {
+	const uint32_t count = TieHull_TriangleCount(hull);
 	float low[3] = { FLT_MAX, FLT_MAX, FLT_MAX }, high[3] = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
 	double total = 0.0;
-	HullTriangle triangle;
+	TieHullTriangle triangle;
 	for (uint32_t t = 0; t < count; ++t) {
-		if (!HullArcs_Triangle(mesh, table, t, &triangle))
+		if (!TieHull_Triangle(hull, t, &triangle))
 			continue;
 		total += triangle.area;
 		for (int c = 0; c < 3; ++c)
 			for (int j = 0; j < 3; ++j) {
-				low[j] = fminf(low[j], triangle.v[c]->pos[j]);
-				high[j] = fmaxf(high[j], triangle.v[c]->pos[j]);
+				low[j] = fminf(low[j], triangle.pos[c][j]);
+				high[j] = fmaxf(high[j], triangle.pos[c][j]);
 			}
 	}
 	if (!(total > 0.0))
@@ -282,12 +212,12 @@ static bool HullArcs_PickPoint(const AeronSceneMesh* mesh, const AeronSceneMeshT
 		b = 1.0f - b;
 	}
 	for (uint32_t t = 0; t < count; ++t) {
-		if (!HullArcs_Triangle(mesh, table, t, &triangle))
+		if (!TieHull_Triangle(hull, t, &triangle))
 			continue;
 		/* rounding may leave a little past the last triangle: then that one stays */
 		for (int j = 0; j < 3; ++j) {
-			const float corner = triangle.v[0]->pos[j];
-			point[j] = corner + a * (triangle.v[1]->pos[j] - corner) + b * (triangle.v[2]->pos[j] - corner);
+			const float corner = triangle.pos[0][j];
+			point[j] = corner + a * (triangle.pos[1][j] - corner) + b * (triangle.pos[2][j] - corner);
 			normal[j] = triangle.normal[j];
 		}
 		left -= triangle.area;
@@ -297,9 +227,9 @@ static bool HullArcs_PickPoint(const AeronSceneMesh* mesh, const AeronSceneMeshT
 
 	float outermost = 0.0f, out_normal[3] = { normal[0], normal[1], normal[2] };
 	for (uint32_t t = 0; t < count; ++t) {
-		if (!HullArcs_Triangle(mesh, table, t, &triangle) || Dot(triangle.normal, normal) <= ARC_MIN_FACING)
+		if (!TieHull_Triangle(hull, t, &triangle) || TieHull_Dot(triangle.normal, normal) <= TIE_HULL_MIN_FACING)
 			continue;
-		const float along = HullArcs_LineHit(&triangle, point, normal);
+		const float along = TieHull_LineHit(&triangle, point, normal);
 		if (along > outermost) {
 			outermost = along;
 			memcpy(out_normal, triangle.normal, sizeof out_normal);
@@ -311,72 +241,15 @@ static bool HullArcs_PickPoint(const AeronSceneMesh* mesh, const AeronSceneMeshT
 	return true;
 }
 
-/* Room for one more triangle. */
-static bool HullArcs_Reserve(HullArc* arc) {
-	if (arc->vertex_count + 3 <= arc->vertex_capacity)
-		return true;
-	const uint32_t capacity = arc->vertex_capacity ? 2 * arc->vertex_capacity : 192;
-	AeronSceneMeshOverlayVertex* grown = realloc(arc->vertices, capacity * sizeof *grown);
-	if (!grown)
-		return false;
-	arc->vertices = grown;
-	arc->vertex_capacity = capacity;
-	return true;
-}
-
 /* Gives an arc a new place, size and roll. Its picture is projected on the hull along the direction that the hull
  * faces at its point. */
-static void HullArcs_Place(HullArc* arc, const AeronSceneMesh* mesh, const AeronSceneMeshTable* table) {
+static void HullArcs_Place(HullArc* arc, const TieHull* hull) {
 	float point[3], normal[3], size;
-	arc->vertex_count = 0;
-	if (!HullArcs_PickPoint(mesh, table, point, normal, &size))
+	arc->decal.count = 0;
+	if (!HullArcs_PickPoint(hull, point, normal, &size))
 		return;
 	const float width = size * (ARC_WIDTH_MIN + (ARC_WIDTH_MAX - ARC_WIDTH_MIN) * HullArcs_Random());
-	if (!(width > 0.0f))
-		return;
-	const float roll = 6.2831853f * HullArcs_Random();
-	const float helper[3] = { fabsf(normal[0]) < 0.9f ? 1.0f : 0.0f, fabsf(normal[0]) < 0.9f ? 0.0f : 1.0f, 0.0f };
-	float side[3], up[3], axis[2][3];
-	Cross(normal, helper, side);
-	Normalize(side);
-	Cross(normal, side, up);
-	for (int j = 0; j < 3; ++j) {
-		axis[0][j] = (cosf(roll) * side[j] + sinf(roll) * up[j]) / width;
-		axis[1][j] = (cosf(roll) * up[j] - sinf(roll) * side[j]) / width;
-	}
-	for (uint32_t t = 0; t < mesh->index_count / 3; ++t) {
-		HullTriangle triangle;
-		if (!HullArcs_Triangle(mesh, table, t, &triangle) || Dot(triangle.normal, normal) <= ARC_MIN_FACING)
-			continue;
-		/* across, down and out, in widths from the point; the triangle is left out when it is all past one side */
-		static const float limit[3] = { 0.5f, 0.5f, ARC_DEPTH };
-		float at[3][3];
-		bool outside = false;
-		for (int k = 0; k < 3; ++k) {
-			float lowest = FLT_MAX, highest = -FLT_MAX;
-			for (int c = 0; c < 3; ++c) {
-				float d[3];
-				for (int j = 0; j < 3; ++j)
-					d[j] = triangle.v[c]->pos[j] - point[j];
-				at[c][k] = k < 2 ? Dot(d, axis[k]) : Dot(d, normal) / width;
-				lowest = fminf(lowest, at[c][k]);
-				highest = fmaxf(highest, at[c][k]);
-			}
-			outside |= lowest > limit[k] || highest < -limit[k];
-		}
-		if (outside)
-			continue;
-		if (!HullArcs_Reserve(arc))
-			return;
-		for (int c = 0; c < 3; ++c) {
-			AeronSceneMeshOverlayVertex* v = &arc->vertices[arc->vertex_count++];
-			memcpy(v->pos, triangle.v[c]->pos, sizeof v->pos);
-			v->uv[0] = at[c][0];
-			v->uv[1] = at[c][1];
-			v->component = triangle.v[c]->component;
-			memcpy(v->normal, triangle.normal, sizeof v->normal);
-		}
-	}
+	TieHullDecal_Paint(&arc->decal, hull, point, normal, width, 6.2831853f * HullArcs_Random());
 }
 
 /* ---- The craft that have arcs --------------------------------------------- */
@@ -433,9 +306,9 @@ bool TieHullArcs_Submit(AeronScene3D* scene, const TieFlightObjectState* craft, 
 		if (!arc->placed || arc->cycle != cycle) {
 			arc->placed = true;
 			arc->cycle = cycle;
-			HullArcs_Place(arc, ship->mesh, instance->mesh_table);
+			HullArcs_Place(arc, &(TieHull) { ship->mesh, instance->mesh_table });
 		}
-		if (arc->vertex_count == 0)
+		if (arc->decal.count == 0)
 			continue;
 		const float t = (float)((clock_us - start) % g_arcs.duration_us) * 1e-6f;
 		uint32_t f = 0;
@@ -444,8 +317,8 @@ bool TieHullArcs_Submit(AeronScene3D* scene, const TieFlightObjectState* craft, 
 		const ArcFrame* frame = &g_arcs.frames[f];
 		AeronSceneMeshOverlayDesc d;
 		memset(&d, 0, sizeof d);
-		d.vertices = arc->vertices;
-		d.vertex_count = arc->vertex_count;
+		d.vertices = arc->decal.vertices;
+		d.vertex_count = arc->decal.count;
 		d.texture_array = g_arcs.texture;
 		d.texture_layer = frame->page;
 		d.texture_max_lod = g_arcs.max_lod;

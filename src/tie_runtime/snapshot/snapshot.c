@@ -8,6 +8,7 @@
 #include "tie_runtime/input/input.h"
 #include "tie_runtime/runtime/exports.h"
 #include "tie_runtime/runtime/profile.h"
+#include "tie_runtime/snapshot/snapshot_billboards.h"
 #include "tie_runtime/snapshot/snapshot_internal.h"
 #include "tie_runtime/storage/storage.h"
 #include "tie_runtime/storage/string_table.h"
@@ -210,6 +211,8 @@ void TieSnapshotBuilder_BeginTick(void) {
 	memset(&slot->header.backdrops, 0, sizeof slot->header.backdrops);
 	memset(&slot->header.hyperspace, 0, sizeof slot->header.hyperspace);
 	slot->header.battle_id = 0;
+	slot->header.hull_hit_count = 0;
+	slot->header.hull_hit_void = 0;
 	memset(slot->header.palette, 0, sizeof slot->header.palette);
 
 	TieSnapshot_WireSlotPointers(slot);
@@ -371,6 +374,11 @@ void TieSnapshotBuilder_SetDirectionalLight(const float dir3[3], const float rgb
 		h->directional_color[1] = rgb3[1];
 		h->directional_color[2] = rgb3[2];
 	}
+}
+
+void TieSnapshotBuilder_CaptureHullHits(void) {
+	s_slots[s_cur].header.hull_hit_void = TieBillboardCapture_HullHitVoid();
+	s_slots[s_cur].header.hull_hit_count = TieBillboardCapture_HullHits(s_slots[s_cur].header.hull_hits);
 }
 
 void TieSnapshotBuilder_SetGouraudflag(uint8_t flag) { s_slots[s_cur].header.gouraudflag = flag; }

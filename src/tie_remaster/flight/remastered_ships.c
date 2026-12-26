@@ -7,6 +7,7 @@
 #include "aeron/scene/present.h"
 #include "aeron/vfs.h"
 #include "tie_remaster/flight/mesh_common.h"
+#include "tie_remaster/flight/remastered_effects.h"
 #include "tie_remaster/flight/remastered_fit.h"
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/flight/remastered_ship_table.h"
@@ -235,9 +236,10 @@ void TieRemasteredShips_Prepare(uint16_t species) {
 	for (uint32_t c = 0; c < variants.count; ++c)
 		colours[c] = Aeron_GltfMarkingsVariant(&model.render, c);
 
-	/* No effect atlas: the 3D cockpit owns the only one, and drops it when the mode is switched. */
+	/* The pictures of the ship's hull wear and of its moving lights. */
 	const AeronSceneMeshCreateInfo create = {
 		.model = &model,
+		.effect_atlas = TieRemasteredShip_HasEffects(entry) ? TieRemasteredEffects_Atlas() : NULL,
 		.debug_name = file,
 		.variants = variants.count ? &variants : NULL,
 	};
@@ -247,9 +249,8 @@ void TieRemasteredShips_Prepare(uint16_t species) {
 	AeronSceneMeshCreateStatus status = AERON_SCENE_MESH_CREATE_RESOURCE_FAILURE;
 	if (cmd)
 		ship->mesh = AeronScene_MeshCreateEx(cmd, &create, &status);
-	if (!ship->mesh) {
-		Aeron_CancelCommandBuffer(cmd);
-	} else if (!Aeron_SubmitCommandBuffer(cmd)) {
+	/* It's submitted even without a mesh: the atlas may have grown, and the copy of its pictures is in there. */
+	if (cmd && !Aeron_SubmitCommandBuffer(cmd) && ship->mesh) {
 		AeronScene_MeshDestroy(ship->mesh);
 		ship->mesh = NULL;
 		status = AERON_SCENE_MESH_CREATE_RESOURCE_FAILURE;

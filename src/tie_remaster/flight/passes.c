@@ -7,12 +7,14 @@
 #include "tie_remaster/flight/cockpit3d.h"
 #include "tie_remaster/flight/engine_glows.h"
 #include "tie_remaster/flight/hull_arcs.h"
+#include "tie_remaster/flight/hull_marks.h"
 #include "tie_remaster/flight/hyperstars.h"
 #include "tie_remaster/flight/line_draw.h"
 #include "tie_remaster/flight/mesh_common.h"
 #include "tie_remaster/flight/pbr.h"
 #include "tie_remaster/flight/point_lights.h"
 #include "tie_remaster/flight/remastered_bolts.h"
+#include "tie_remaster/flight/remastered_effects.h"
 #include "tie_remaster/flight/remastered_explosions.h"
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/flight/remastered_ships.h"
@@ -797,6 +799,7 @@ static void TieFlightRenderer_ApplyRemasteredMode(TieFlightRenderer* g) {
 	TieFlightCockpit3d_Release(); /* Prepare loads it again while the mode is active */
 	TieRemasteredShips_Release();
 	TieRemasteredBolts_Release();
+	TieRemasteredEffects_Release(); /* after the cockpit and the ships, which use it */
 	TieRemasteredExplosions_Release();
 	TieHullArcs_Release();
 	TieEngineGlows_Release();
@@ -804,11 +807,13 @@ static void TieFlightRenderer_ApplyRemasteredMode(TieFlightRenderer* g) {
 	TieFlightRenderer_WarmExplosions(g); /* loads the explosions again while the mode is active */
 }
 
-/* Loads the Remastered ships of the mission's species, their engine glow, and the shots. Each one is tried once per
- * mission, and once more after Remastered mode is switched, so on most frames this does nothing. */
+/* Loads the effect pictures, the Remastered ships of the mission's species, their engine glow, and the shots. Each one
+ * is tried once per mission, and once more after Remastered mode is switched, so on most frames this does nothing. */
 static void TieFlightRenderer_PrepareRemasteredShips(TieFlightRenderer* g, const TieSnapshot* snapshot) {
 	if (!g->scene_model_backend || !TieRemasteredMode_Active())
 		return;
+	if (TieRemasteredEffects_Prepare() && g->scene)
+		(void)AeronScene_PrepareMeshOverlays(g->scene); /* so that the first blast mark doesn't stall */
 	for (uint16_t index = 0; index < snapshot->required_model_species_count; ++index)
 		TieRemasteredShips_Prepare(snapshot->required_model_species[index]);
 	TieEngineGlows_Prepare();
@@ -825,6 +830,7 @@ bool TieFlightRenderer_PrepareMissionAssets(TieFlightRenderer* g, AeronCommandBu
 		return true;
 
 	TieFlightRenderer_ApplyRemasteredMode(g);
+	TieRemasteredEffects_BeginFrame();
 	TieFlightRenderer_RefreshSkybox(g, cmd, snapshot);
 	if (Aeron_FatalErrorRequested())
 		return false;
@@ -1086,6 +1092,8 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 
 	/* Snapshot → mesh instances (HD only; classic geometry draws via
 	 * the BEFORE_OPAQUE hook instead). */
+	TieRemasteredEffects_SetScene(g->scene);
+	TieHullMarks_Update(curr);
 	TieFlightRenderer_SceneSubmit(g, curr, view_proj, fcam.camera.pos, &mb);
 	if (g->scene_model_backend)
 		TieFlightCockpit3d_Submit(g->scene, curr, fsr_on && mb.enabled ? prev : NULL, &fcam.camera,

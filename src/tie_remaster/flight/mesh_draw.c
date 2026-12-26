@@ -8,6 +8,7 @@
 #include "aeron/scene/world.h"
 #include "tie_remaster/flight/engine_glows.h"
 #include "tie_remaster/flight/hull_arcs.h"
+#include "tie_remaster/flight/hull_marks.h"
 #include "tie_remaster/flight/mesh_common.h"
 #include "tie_remaster/flight/remastered_bolts.h"
 #include "tie_remaster/flight/remastered_ships.h"
@@ -585,9 +586,20 @@ void TieFlightRenderer_SceneSubmit(TieFlightRenderer* g, const TieSnapshot* curr
 		AeronSceneMeshInstance in;
 		TieFlightRenderer_BuildInstance(g, &in, s, ship, fl, position_local, view_proj, cam_pos,
 										curr->camera.world_pos, mb, i, /*is_static=*/false, table);
-		/* The arcs are on the triangles of the most detailed level. */
+		/* The arcs and the marks are on the triangles of the most detailed level. */
 		if (ship && !shadow_only && TieHullArcs_Submit(g->scene, fl, ship, &in, g->explosion_clock_us))
 			in.full_detail = 1;
+		if (ship && !shadow_only &&
+			TieHullMarks_Submit(g->scene, fl, ship, &in, view_proj, g->rt_h, g->explosion_clock_us))
+			in.full_detail = 1;
+		if (ship && !shadow_only && fl->hull_wear) {
+			/* As OpenXWA (fl_hull_stage): the seed picks the pictures and their places, the same on every frame. */
+			AeronSceneMaterialAnim* anim = &g->ship_anims[i];
+			memset(anim, 0, sizeof *anim);
+			anim->seed = (uint32_t)fl->slot << 16 | (fl->id & 0xFFFFu);
+			anim->damage_stage = fl->hull_wear;
+			in.anim = anim;
+		}
 		if (ship && !shadow_only && fl->genus != TIE_GENUS_DEBRIS)
 			TieEngineGlows_Submit(g->scene, fl, &in, view_proj, cam_pos, curr->flight_frame);
 		if (shadow_only)

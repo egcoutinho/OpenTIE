@@ -9,13 +9,13 @@
 #include "aeron/asset/opt_model.h"
 #include "aeron/log.h"
 #include "aeron/render.h"
-#include "aeron/scene/effect_atlas.h"
 #include "aeron/scene/mesh.h"
 #include "aeron/scene/present.h"
 #include "aeron/scene/scene3d.h"
 #include "aeron/scene/world.h"
 #include "aeron/vfs.h"
 #include "tie_remaster/flight/remastered_bolts.h"
+#include "tie_remaster/flight/remastered_effects.h"
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/flight/render_math.h"
 #include "tie_remaster/flight/target_display.h"
@@ -110,9 +110,6 @@ typedef struct TieCockpit3dSlot {
 static struct {
 	bool enabled;
 	AeronVfs* vfs;
-	AeronEffectAtlas* atlas; /* the cockpits' effect libraries, cockpits/effects */
-	bool atlas_tried;
-	AeronScene3D* scene; /* last scene given the atlas, cleared in Release */
 	float light_gain;    /* TieFlightCockpit3d_LightGain */
 	float seconds;       /* the animations' clock at the last Submit */
 	AeronSceneMeshTable tables[2]; /* the moving parts now and a frame ago; the instance keeps only the pointers */
@@ -121,17 +118,6 @@ static struct {
 	float eye[3];				   /* the pilot's eye with the sway, in the model */
 	TieCockpit3dSlot slots[COCKPIT3D_ENTRY_COUNT];
 } g_cockpit3d;
-
-#define COCKPIT3D_EFFECTS_DIR "cockpits/effects"
-
-/* The libraries of the cockpit models' material animations (OpenXWA ship.c:553). A missing folder or library only
- * leaves those animations on the static material. */
-static void TieFlightCockpit3d_EnsureAtlas(void) {
-	if (g_cockpit3d.atlas_tried)
-		return;
-	g_cockpit3d.atlas_tried = true;
-	g_cockpit3d.atlas = AeronEffectAtlas_Create(g_cockpit3d.vfs, AERON_VFS_ROOT_ASSET, COCKPIT3D_EFFECTS_DIR);
-}
 
 /* The craft whose cockpit view this is, or whose view without a cockpit, which has the HUD but not the cockpit. */
 static int TieFlightCockpit3d_FindEntry(const TieSnapshot* snap) {
@@ -153,12 +139,6 @@ void TieFlightCockpit3d_Release(void) {
 			Aeron_FlightModelFree(&s->model);
 		memset(s, 0, sizeof *s);
 	}
-	if (g_cockpit3d.scene)
-		AeronScene_SetEffectAtlas(g_cockpit3d.scene, NULL);
-	g_cockpit3d.scene = NULL;
-	AeronEffectAtlas_Destroy(g_cockpit3d.atlas);
-	g_cockpit3d.atlas = NULL;
-	g_cockpit3d.atlas_tried = false;
 	g_cockpit3d.drawn = false;
 }
 
@@ -439,8 +419,6 @@ static void TieFlightCockpit3d_ScaleBakedLight(AeronFlightEmissiveLight* light, 
 void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap) {
 	if (!cmd || !g_cockpit3d.enabled || !TieRemasteredMode_Active())
 		return;
-	if (g_cockpit3d.atlas)
-		AeronEffectAtlas_Commit(g_cockpit3d.atlas);
 	const int index = TieFlightCockpit3d_FindEntry(snap);
 	if (index < 0)
 		return;
@@ -464,7 +442,6 @@ void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap
 	}
 	TieFlightCockpit3d_ResolveScreens(&s->model.render, path);
 	TieFlightCockpit3d_PlaceTexts(&s->model.render, &k_entries[index].text_place);
-	TieFlightCockpit3d_EnsureAtlas();
 	/* The importer bakes emission in W/m^2/sr (CLASSIC_RADIANCE 59.2056).
 	 * OpenXWA shows it at exposure.ev100 15; this renderer presents at
 	 * exposure 1.0. */
@@ -477,7 +454,9 @@ void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap
 		TieFlightCockpit3d_ScaleBakedLight(s->model.emissive_light, emission_exposure);
 	const AeronSceneMeshCreateInfo create = { .model = &s->model,
 											  .debug_name = "cockpit3d",
-											  .effect_atlas = g_cockpit3d.atlas };
+											  /* The pictures of the material animations (OpenXWA ship.c:553). Without
+											   * them those materials don't move. */
+											  .effect_atlas = TieRemasteredEffects_Atlas() };
 	AeronSceneMeshCreateStatus status = AERON_SCENE_MESH_CREATE_SUCCESS;
 	s->mesh = AeronScene_MeshCreateEx(cmd, &create, &status);
 	if (!s->mesh) {
@@ -1077,10 +1056,7 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, con
 	if (!scene)
 		return;
 	AeronScene_SetMotionBlurStill(scene, 0.0f);
-	/* Set on every frame, even when there is no atlas, so the scene never keeps a destroyed one. */
-	AeronScene_SetEffectAtlas(scene, g_cockpit3d.atlas);
 	AeronScene_SetAnimationTime(scene, animation_seconds);
-	g_cockpit3d.scene = scene;
 	g_cockpit3d.seconds = (float)animation_seconds;
 	if (!TieFlightCockpit3d_Active(snap))
 		return;

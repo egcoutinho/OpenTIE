@@ -22,6 +22,10 @@ static struct {
 	uint32_t extent;
 } s_explosion_source[NUM_OBJECTS];
 
+/* A ring: the hit with serial s is at s % TIE_MAX_HULL_HITS. */
+static TieHullHit s_hull_hits[TIE_MAX_HULL_HITS];
+static uint32_t s_hull_hit_serial, s_hull_hit_void;
+
 /* The species of the explosion that each slot had when the tick was rendered; 0 = none. */
 static uint8_t s_rendered_explosion[NUM_OBJECTS];
 
@@ -36,6 +40,23 @@ uint32_t TieBillboardCapture_ExplosionSourceFor(uint16_t slot, uint16_t idnumber
 	if (slot >= NUM_OBJECTS || s_explosion_source[slot].id != idnumber)
 		return 0;
 	return s_explosion_source[slot].extent;
+}
+
+void TieBillboardCapture_HullHit(const TieHullHit* hit) {
+	const uint32_t serial = ++s_hull_hit_serial;
+	s_hull_hits[serial % TIE_MAX_HULL_HITS] = *hit;
+	s_hull_hits[serial % TIE_MAX_HULL_HITS].serial = serial;
+}
+
+void TieBillboardCapture_VoidHullHits(void) { s_hull_hit_void = s_hull_hit_serial; }
+
+uint32_t TieBillboardCapture_HullHitVoid(void) { return s_hull_hit_void; }
+
+uint16_t TieBillboardCapture_HullHits(TieHullHit out[TIE_MAX_HULL_HITS]) {
+	const uint32_t count = s_hull_hit_serial < TIE_MAX_HULL_HITS ? s_hull_hit_serial : TIE_MAX_HULL_HITS;
+	for (uint32_t h = 0; h < count; ++h)
+		out[h] = s_hull_hits[(s_hull_hit_serial - count + 1 + h) % TIE_MAX_HULL_HITS];
+	return (uint16_t)count;
 }
 
 void TieBillboardCapture_BeginTick(void) {

@@ -19,6 +19,9 @@
 #include "tie_runtime/runtime/profile.h"
 #include "tie_runtime/runtime/replay_format.h"
 #include "tie_runtime/runtime/replay_viewer_task.h"
+#ifdef TIE_MODERN
+#include "tie_runtime/snapshot/snapshot_billboards.h"
+#endif
 #include "tie_runtime/storage/storage.h"
 #include "tie_runtime/timing/flight_checkpoint.h"
 
@@ -408,6 +411,7 @@ int16_t replayio_copyfromsave(const char* fname) {
 	TieInput_ResetThrottle();
 	inputthrottle = UINT32_MAX;
 	TieFlightCheckpoint_RebindPointers();
+	TieBillboardCapture_VoidHullHits();
 #endif
 	msg_clearmessagequeue();
 	TieStorage_Close(fileptr);

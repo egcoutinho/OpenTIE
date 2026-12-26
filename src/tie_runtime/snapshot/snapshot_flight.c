@@ -215,6 +215,15 @@ static void TieFlightSnapshot_Engines(const FlightObject* obj, TieFlightObjectSt
 	out->max_speed = craft->max_speed_cache;
 }
 
+/* How worn the hull is: TFTC-C's ships change at 75, 50 and 25% of it. */
+static uint8_t TieFlightSnapshot_HullWear(const FlightObject* obj) {
+	if (!TieFlightSnapshot_HasCraftData(obj) || obj->craft_ptr->hull_max == 0)
+		return 0;
+	const int32_t max = obj->craft_ptr->hull_max;
+	const int32_t left = 4 * (max - obj->craft_ptr->hull_damage); /* below 0 for a craft that is dying */
+	return left <= max ? 3 : left <= 2 * max ? 2 : left <= 3 * max ? 1 : 0;
+}
+
 /* Pull craftptr->mesh_state[num_meshes] for a craft slot.
  * The byte at index num_meshes (one past the per-mesh state range)
  * is overlaid as the craft-level lightning-arc anim frame counter
@@ -764,6 +773,7 @@ static void TieFlightSnapshot_CaptureWorld(void) {
 		out->current_speed = obj->current_speed;
 		out->death_timer = obj->death_timer;
 		TieFlightSnapshot_Engines(obj, out);
+		out->hull_wear = TieFlightSnapshot_HullWear(obj);
 		out->highlight = TieFlightSnapshot_CraftHighlight(i, obj->ship_idx);
 		out->lightning_state = TieFlightSnapshot_LightningState(obj);
 		out->decal_color = obj->decal_color;
@@ -920,4 +930,5 @@ static void TieFlightSnapshot_CaptureWorld(void) {
 void TieFlightSnapshot_Capture(void) {
 	TieFlightSnapshot_CaptureFrameState();
 	TieFlightSnapshot_CaptureWorld();
+	TieSnapshotBuilder_CaptureHullHits();
 }

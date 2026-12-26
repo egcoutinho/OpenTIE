@@ -238,6 +238,7 @@ typedef struct TieFlightObjectState {
 	uint16_t throttle;     /* 0..65535 */
 	uint8_t engine_power;  /* what the shields, the lasers and the beam leave to the engines, of 16 */
 	uint8_t engine_state;  /* TIE_ENGINES_* */
+	uint8_t hull_wear;     /* 0, or 1, 2 and 3 when 75, 50 and 25% of the hull or less is left */
 	/* 0 = none, 1 = beam target, 3 = player target during blink-on.
 	 * Component overrides use TieFlightObjectComponent.flags bit 2. */
 	uint8_t highlight;
@@ -277,6 +278,18 @@ typedef struct TieFlightObjectState {
 	uint16_t component_start;
 	uint16_t component_count;
 } TieFlightObjectState;
+
+/* A shot that opened a craft's hull and leaves a blast mark on it (Remastered mode). */
+#define TIE_MAX_HULL_HITS 32
+typedef struct TieHullHit {
+	uint32_t serial; /* grows by one with each hit, from 1 */
+	uint32_t look;	 /* a random number, the same again in a replay */
+	uint16_t craft_slot, craft_id;
+	uint16_t weight; /* the shot's projectileweight */
+	/* From the craft's origin, along the world's axes, in native units: where the shot met the craft, and how far it
+	 * goes in a tick as the craft sees it. */
+	int32_t point[3], way[3];
+} TieHullHit;
 
 /* Per-craft articulated mesh state. One record per visible
  * mesh of a craft. Sized for the LOD-controlled mesh count
@@ -1052,6 +1065,11 @@ typedef struct TieSnapshot {
 	 * by the HD overlay to resolve <remaster_dir>/flight/skyboxes/
 	 * battle<N>.ktx2 (or any other per-battle asset selector). */
 	uint8_t battle_id;
+	/* The newest hits that leave a mark, the oldest first. They stay here for many ticks: `serial` tells the new
+	 * ones. */
+	uint16_t hull_hit_count;
+	uint32_t hull_hit_void; /* the hits up to this serial didn't happen: the flight went back in time (a replay) */
+	TieHullHit hull_hits[TIE_MAX_HULL_HITS];
 	/* Mission file name in lower case, without folder and extension (for
 	 * example "b1m3fm"). Remastered mode keys its per-mission sky on it. */
 	char mission_name[16];

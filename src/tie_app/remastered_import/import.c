@@ -1031,19 +1031,28 @@ static bool TakeLibraryInput(void* context, const char* name, uint8_t** rgba, in
 	return false;
 }
 
-/* Builds the effect libraries the cockpit models name (Effects/<name>.dat of TFTC-C) into
- * <target>/cockpits/effects, with the surface_effects.yaml the atlas reads. They are what plays the cockpit's
- * material animations. A failure only leaves those animations out. */
-static void ImportCockpitEffects(const char* source, const char* target, const char* const* glbs, size_t count,
-								 TieRemasterImportProgress* progress) {
+/* Some models replace several original ones, but they are only converted once. */
+static bool ShipListedBefore(size_t index) {
+	for (size_t i = 0; i < index; ++i)
+		if (strcmp(kTieRemasteredShips[i].model, kTieRemasteredShips[index].model) == 0)
+			return true;
+	return false;
+}
+
+/* Builds the effect libraries that the models name (Effects/<name>.dat of TFTC-C) into <target>/cockpits/effects, with
+ * the surface_effects.yaml the atlas reads. They have the pictures of the cockpits' and the ships' moving lights, of
+ * the ships' hull wear and of the blast marks. A failure only leaves those out. */
+static void ImportEffects(const char* source, const char* target, const char* const* glbs, size_t count,
+						  TieRemasterImportProgress* progress) {
 	char out[TIE_REMASTER_PATH_MAX];
 	if (count == 0 || !PathFormat(out, sizeof out, "%s/cockpits/effects", target) || !MakeDirs(out)) {
-		Report("cockpits/effects", "could not be prepared; the cockpit animations are left out.");
+		Report("cockpits/effects", "could not be prepared; the moving lights and the hull damage are left out.");
 		return;
 	}
 	XwauLibrarySet* set = XwauLibrary_Read(source, glbs, count, out);
 	if (!set) {
-		Report("Effects", "the effect libraries could not be read; the cockpit animations are left out.");
+		Report("Effects", "the effect libraries could not be read; the moving lights and the hull damage"
+						  " are left out.");
 		return;
 	}
 	for (size_t i = 0; i < XwauLibrary_Count(set) && !Cancelled(progress); ++i) {
@@ -1055,9 +1064,34 @@ static void ImportCockpitEffects(const char* source, const char* target, const c
 		XwauLibrary_FreeInputs(inputs.items, inputs.count);
 		cJSON_Delete(library);
 		if (!ok)
-			Report(name, "the effect library could not be built; its animations are left out.");
+			Report(name, "the effect library could not be built; its pictures are left out.");
 	}
 	XwauLibrary_FreeSet(set);
+}
+
+/* Builds the effect libraries of the cockpits and the ships that were converted. Returns false only when out of
+ * memory. */
+static bool ImportModelEffects(const char* source, const char* target, TieRemasterImportProgress* progress) {
+	enum { COCKPITS = sizeof kCockpits / sizeof kCockpits[0], MODELS = COCKPITS + TIE_REMASTERED_SHIP_COUNT };
+	char(*paths)[TIE_REMASTER_PATH_MAX] = malloc(MODELS * sizeof *paths);
+	const char* list[MODELS];
+	size_t count = 0;
+	if (!paths)
+		return false;
+	for (size_t i = 0; i < MODELS; ++i) {
+		const size_t ship = i - COCKPITS;
+		if (i >= COCKPITS && (ShipListedBefore(ship) || !TieRemasteredShip_HasEffects(&kTieRemasteredShips[ship])))
+			continue;
+		const char* folder = i < COCKPITS ? "cockpits" : "ships";
+		const char* model = i < COCKPITS ? kCockpits[i] : kTieRemasteredShips[ship].model;
+		if (PathFormat(paths[count], sizeof paths[0], "%s/%s/%s.glb", target, folder, model) && IsFile(paths[count])) {
+			list[count] = paths[count];
+			++count;
+		}
+	}
+	ImportEffects(source, target, list, count, progress);
+	free(paths);
+	return true;
 }
 
 static bool ImportCockpits(const char* source, const char* target, TieRemasterImportProgress* progress,
@@ -1065,9 +1099,6 @@ static bool ImportCockpits(const char* source, const char* target, TieRemasterIm
 	const int total = (int)(sizeof kCockpits / sizeof kCockpits[0]);
 	char dir[TIE_REMASTER_PATH_MAX];
 	SetPhase(progress, TIE_REMASTER_PHASE_COCKPITS, total + 2);
-	char glb_paths[sizeof kCockpits / sizeof kCockpits[0]][TIE_REMASTER_PATH_MAX];
-	const char* glb_list[sizeof kCockpits / sizeof kCockpits[0]];
-	size_t glb_count = 0;
 	if (!PathFormat(dir, sizeof dir, "%s/cockpits", target) || !MakeDirs(dir))
 		return Fail(progress, "Could not create %s. Check that the destination can be written to.", dir);
 	SetReportProgram("opt2gltf");
@@ -1089,18 +1120,13 @@ static bool ImportCockpits(const char* source, const char* target, TieRemasterIm
 		else if (!PathFormat(glb, sizeof glb, "%s/%s.glb", dir, kCockpits[i]) ||
 				 !CookModel(&mc, &cook, opt, kCockpits[i], glb))
 			Report(rel, "not converted; that craft keeps the 2D cockpit.");
-		else {
+		else
 			++*count;
-			memcpy(glb_paths[glb_count], glb, sizeof glb_paths[0]);
-			glb_list[glb_count] = glb_paths[glb_count];
-			++glb_count;
-		}
 		Step(progress);
 	}
 	ModelConversion_Free(&mc);
-	if (!Cancelled(progress)) {
-		ImportCockpitEffects(source, target, glb_list, glb_count, progress);
-	}
+	if (!Cancelled(progress) && !ImportModelEffects(source, target, progress))
+		return Fail(progress, "The computer ran out of memory.");
 	Step(progress);
 	int hud_pictures = 0;
 	if (!Cancelled(progress) && !ImportCockpitHud(source, target, progress, &hud_pictures))
@@ -1228,14 +1254,6 @@ static bool UseShipSkins(ModelConversion* mc, const char* dir) {
 	XwauMissions_Free(mc->missions);
 	mc->missions = missions;
 	return true;
-}
-
-/* Some models replace several original ones, but they are only converted once. */
-static bool ShipListedBefore(size_t index) {
-	for (size_t i = 0; i < index; ++i)
-		if (strcmp(kTieRemasteredShips[i].model, kTieRemasteredShips[index].model) == 0)
-			return true;
-	return false;
 }
 
 /* Converts the laser bolts and warheads of remastered_bolt_table.h. */
@@ -1583,8 +1601,8 @@ void TieRemasterImport_ProgressInit(TieRemasterImportProgress* progress) {
 const char* TieRemasterImport_PhaseName(TieRemasterImportPhase phase) {
 	static const char* const names[TIE_REMASTER_PHASE_COUNT] = { "Checking the folders", "Importing music",
 																  "Converting skyboxes", "Converting explosions",
-																  "Converting cockpits", "Computing the cockpit light",
-																  "Converting ships", "Importing sounds",
+																  "Converting ships", "Converting cockpits",
+																  "Computing the cockpit light", "Importing sounds",
 																  "Finishing" };
 	return (unsigned)phase < TIE_REMASTER_PHASE_COUNT ? names[phase] : "";
 }
@@ -1621,11 +1639,11 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	if (ok && !Cancelled(progress))
 		ok = ImportExplosions(options->source, target, options->jobs, progress, &clips);
 	if (ok && !Cancelled(progress))
+		ok = ImportShips(options->source, target, progress, &ships);
+	if (ok && !Cancelled(progress)) /* after the ships: it also builds their effect pictures */
 		ok = ImportCockpits(options->source, target, progress, &cockpits);
 	if (ok && !Cancelled(progress))
 		ImportCockpitLight(target, options->jobs, progress);
-	if (ok && !Cancelled(progress))
-		ok = ImportShips(options->source, target, progress, &ships);
 	if (ok && !Cancelled(progress))
 		ok = ImportSounds(options->source, target, progress, &sounds);
 	if (ok && !Cancelled(progress)) {
