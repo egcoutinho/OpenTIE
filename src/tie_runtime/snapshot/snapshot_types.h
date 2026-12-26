@@ -271,6 +271,7 @@ typedef struct TieFlightObjectState {
  * (species-dependent; peak ~12). The rotation is normalized to the
  * visible convention of the selected classic engine. */
 #define TIE_FLIGHT_COMPONENT_TIE95_TRAINING_ROTATION 0x08u
+#define TIE_FLIGHT_COMPONENT_HAS_TARGET 0x10u
 
 typedef struct TieFlightObjectComponent {
 	uint8_t mesh_idx;       /* index inside ship-model mesh table */
@@ -283,7 +284,8 @@ typedef struct TieFlightObjectComponent {
 							 * bit 1 = articulated (has rotation_offset)
 							 * bit 2 = component-highlight active (matches
 							 *         classic currenttargetcomp resolution)
-							 * bit 3 = TIE95 training synthetic rotation */
+							 * bit 3 = TIE95 training synthetic rotation
+							 * bit 4 = the part's gunner has a target */
 	uint8_t hp_remaining;   /* mirrors CraftData.mesh_component_hp[mesh_idx]:
 							 * 0 = destroyed, 0xFF = indestructible, else live
 							 * HP. Use with TieRecoveredData_MeshTypeInitialHp() to
@@ -292,6 +294,10 @@ typedef struct TieFlightObjectComponent {
 	/* Exact pivot produced by TIE95 fview_componentrotation, in classic
 	 * transformed-coordinate units. Valid only when flags bit 3 is set. */
 	int16_t tie95_training_pivot_fwd;
+	/* Where that target is, in the craft's frame (side, -forward, up) and
+	 * native world units: TieTurningPart_Target. Valid only when flags bit
+	 * 4 is set. */
+	float target[3];
 } TieFlightObjectComponent;
 
 /* Classic drawitems billboard captured for HD composition.

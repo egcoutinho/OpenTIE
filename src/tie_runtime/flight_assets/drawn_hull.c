@@ -37,13 +37,23 @@ typedef struct HullPart {
 	float reach; /* the hits within this distance are for this part */
 } HullPart;
 
+/* A gun that turns. Its faces come after those of the tree, at rest: the shot is turned back instead. */
+typedef struct HullTurn {
+	TieTurningPart part;
+	uint32_t first, count;
+	float radius; /* of the sphere around the pivot that holds it however it is turned */
+} HullTurn;
+
 struct TieDrawnHull {
 	TieFlightModelView view;
 	TieModelMeshView meshes[HULL_MAX_PARTS];
 	uint32_t face_count;
 	TieDrawnFace* faces;
 	TieModelVec3f* normals; /* one per face, to the drawn side */
-	AeronFaceBvh* bvh;
+	uint32_t still_count;   /* the first faces: those that don't turn */
+	AeronFaceBvh* bvh;      /* of the faces that don't turn */
+	uint32_t turn_count;
+	HullTurn* turns;
 	HullPart parts[HULL_MAX_PARTS];
 	TieModelVec3f* surfaces; /* three corners per face */
 };
@@ -179,15 +189,48 @@ static int Hull_NearestPart(const TieDrawnHull* hull, const CraftData* craft, Ti
 	return found_reached ? found_reached : found_nearest;
 }
 
+/* Looks for a face of the guns that the segment meets before *fraction. */
+static uint32_t Hull_FirstTurningFace(const TieDrawnHull* hull, const FlightObject* ship, TieModelVec3f start,
+									  TieModelVec3f end, float behind, float* fraction) {
+	const CraftData* craft = ship ? ship->craft_ptr : NULL;
+	const TieModelVec3f way = Hull_Sub(end, start);
+	uint32_t hit = UINT32_MAX;
+	for (uint32_t t = 0; t < hull->turn_count; ++t) {
+		const HullTurn* turn = &hull->turns[t];
+		const uint8_t original = turn->part.original;
+		if (!Hull_FaceIsThere(craft, original) ||
+			Hull_EdgeDistance(start, way, turn->part.pivot) > turn->radius + behind)
+			continue;
+		TieModelVec3f from = start;
+		TieModelVec3f to = end;
+		if (craft) {
+			TieModelVec3f target;
+			const bool aims = TieTurningPart_Target(ship, original, &target);
+			const float angle = TieTurningPart_Angle(&turn->part, craft->mesh_rotation[original], aims ? &target : NULL);
+			from = TieTurningPart_Turn(&turn->part, start, -angle);
+			to = TieTurningPart_Turn(&turn->part, end, -angle);
+		}
+		for (uint32_t face = turn->first; face < turn->first + turn->count; ++face) {
+			float at;
+			if (Hull_SweepFace(hull, face, from, Hull_Sub(to, from), behind, &at) && at < *fraction) {
+				*fraction = at;
+				hit = face;
+			}
+		}
+	}
+	return hit;
+}
+
 /* The first face that the segment meets, or UINT32_MAX. */
-static uint32_t Hull_FirstFace(const TieDrawnHull* hull, const CraftData* craft, TieModelVec3f start, TieModelVec3f end,
-							   float behind, float* fraction) {
+static uint32_t Hull_FirstFace(const TieDrawnHull* hull, const FlightObject* ship, TieModelVec3f start,
+							   TieModelVec3f end, float behind, float* fraction) {
+	const CraftData* craft = ship ? ship->craft_ptr : NULL;
 	const TieModelVec3f way = Hull_Sub(end, start);
 	const uint32_t candidates = AeronFaceBvh_Collect(hull->bvh, (const float[3]) { start.x, start.y, start.z },
 													 (const float[3]) { end.x, end.y, end.z }, behind,
 													 &g_hulls.scratch);
 	const bool all = candidates == UINT32_MAX; /* out of memory: test every face */
-	const uint32_t count = all ? hull->face_count : candidates;
+	const uint32_t count = all ? hull->still_count : candidates;
 	uint32_t hit = UINT32_MAX;
 	*fraction = 2.0f;
 	for (uint32_t i = 0; i < count; ++i) {
@@ -199,18 +242,19 @@ static uint32_t Hull_FirstFace(const TieDrawnHull* hull, const CraftData* craft,
 			hit = face;
 		}
 	}
-	return hit;
+	const uint32_t turning = Hull_FirstTurningFace(hull, ship, start, end, behind, fraction);
+	return turning != UINT32_MAX ? turning : hit;
 }
 
-int TieDrawnHull_Sweep(const TieDrawnHull* hull, const CraftData* craft, const TieModelVec3f* start,
+int TieDrawnHull_Sweep(const TieDrawnHull* hull, const FlightObject* ship, const TieModelVec3f* start,
 					   const TieModelVec3f* end, float turned, float* fraction) {
-	const uint32_t hit = Hull_FirstFace(hull, craft, *start, *end, fmaxf(turned, HULL_TOUCH), fraction);
+	const uint32_t hit = Hull_FirstFace(hull, ship, *start, *end, fmaxf(turned, HULL_TOUCH), fraction);
 	if (hit == UINT32_MAX)
 		return 0;
 	const uint8_t part = hull->faces[hit].part;
 	if (part != TIE_DRAWN_HULL_NO_PART)
 		return part + 1;
-	return Hull_NearestPart(hull, craft, Hull_Along(*start, Hull_Sub(*end, *start), *fraction));
+	return Hull_NearestPart(hull, ship ? ship->craft_ptr : NULL, Hull_Along(*start, Hull_Sub(*end, *start), *fraction));
 }
 
 /* ---- Building -------------------------------------------------------------- */
@@ -221,8 +265,49 @@ static void Hull_Free(TieDrawnHull* hull) {
 	AeronFaceBvh_Free(hull->bvh);
 	free(hull->faces);
 	free(hull->normals);
+	free(hull->turns);
 	free(hull->surfaces);
 	free(hull);
+}
+
+/* Puts the faces of the pieces that turn after the others, each piece together. */
+static bool Hull_SortFaces(TieDrawnHull* hull, const TieDrawnModel* model) {
+	hull->faces = malloc((model->face_count + 1u) * sizeof *hull->faces);
+	hull->turns = calloc(model->turn_count + 1u, sizeof *hull->turns);
+	if (!hull->faces || !hull->turns)
+		return false;
+	uint8_t turn_of[256] = { 0 }; /* by piece, from 1 */
+	for (uint32_t t = 0; t < model->turn_count; ++t) {
+		hull->turns[t].part = model->turns[t];
+		turn_of[model->turns[t].part] = (uint8_t)(t + 1u);
+	}
+	hull->turn_count = model->turn_count;
+	for (uint32_t t = 0; t <= model->turn_count; ++t)
+		for (uint32_t f = 0; f < model->face_count; ++f)
+			if (turn_of[model->faces[f].piece] == t)
+				hull->faces[hull->face_count++] = model->faces[f];
+	return true;
+}
+
+/* Finds the faces of the pieces that turn. */
+static void Hull_BuildTurns(TieDrawnHull* hull) {
+	hull->still_count = hull->face_count;
+	for (uint32_t t = 0; t < hull->turn_count; ++t) {
+		HullTurn* turn = &hull->turns[t];
+		float radius_sq = 0.0f;
+		for (uint32_t f = 0; f < hull->face_count; ++f) {
+			if (hull->faces[f].piece != turn->part.part)
+				continue;
+			if (turn->count++ == 0)
+				turn->first = f;
+			for (int corner = 0; corner < 3; ++corner) {
+				const TieModelVec3f away = Hull_Sub(hull->faces[f].corners[corner], turn->part.pivot);
+				radius_sq = fmaxf(radius_sq, Hull_Dot(away, away));
+			}
+		}
+		turn->radius = sqrtf(radius_sq);
+		hull->still_count -= turn->count;
+	}
 }
 
 /* The normals, without the faces that are too thin to have one or name a part that the original hasn't, and the tree
@@ -243,21 +328,23 @@ static bool Hull_BuildFaces(TieDrawnHull* hull) {
 		hull->normals[kept++] = Hull_Along((TieModelVec3f) { 0 }, normal, 1.0f / length);
 	}
 	hull->face_count = kept;
+	Hull_BuildTurns(hull);
 
-	TieModelVec3f* corners = malloc((kept * 3u + 1u) * sizeof *corners);
-	uint32_t* indices = malloc((kept * 3u + 1u) * sizeof *indices);
+	const uint32_t still = hull->still_count;
+	TieModelVec3f* corners = malloc((still * 3u + 1u) * sizeof *corners);
+	uint32_t* indices = malloc((still * 3u + 1u) * sizeof *indices);
 	if (corners && indices) {
-		for (uint32_t i = 0; i < kept * 3u; ++i) {
+		for (uint32_t i = 0; i < still * 3u; ++i) {
 			corners[i] = hull->faces[i / 3u].corners[i % 3u];
 			indices[i] = i;
 		}
 		hull->bvh = AeronFaceBvh_Build(&(AeronFaceBvhGeometry) {
 			.positions = &corners[0].x,
 			.position_stride = sizeof *corners,
-			.position_count = kept * 3u,
+			.position_count = still * 3u,
 			.triangles = indices,
 			.triangle_stride = 3u * sizeof *indices,
-			.triangle_count = kept,
+			.triangle_count = still,
 			.normals = &hull->normals[0].x,
 			.normal_stride = sizeof *hull->normals,
 		});
@@ -409,16 +496,12 @@ static void Hull_WidenReach(TieDrawnHull* hull, uint32_t index) {
 	}
 }
 
-static TieDrawnHull* Hull_Build(const TieFlightModelView* original, TieDrawnFace* faces, uint32_t face_count) {
+static TieDrawnHull* Hull_Build(const TieFlightModelView* original, const TieDrawnModel* model) {
 	TieDrawnHull* hull = calloc(1, sizeof *hull);
-	if (!hull) {
-		free(faces);
+	if (!hull)
 		return NULL;
-	}
-	hull->faces = faces;
-	hull->face_count = face_count;
 	hull->view = *original;
-	if (!Hull_BuildFaces(hull) || !Hull_BuildParts(hull, original)) {
+	if (!Hull_SortFaces(hull, model) || !Hull_BuildFaces(hull) || !Hull_BuildParts(hull, original)) {
 		Hull_Free(hull);
 		return NULL;
 	}
@@ -458,11 +541,12 @@ const TieDrawnHull* TieDrawnHull_Get(const TieFlightModelView* original) {
 		original->mesh_count > HULL_MAX_PARTS || original->max_extent <= TIE_DRAWN_HULL_MIN_EXTENT)
 		return NULL;
 	if (!g_hulls.tried[species]) {
-		TieDrawnFace* faces = NULL;
-		uint32_t face_count = 0;
+		TieDrawnModel model = { 0 };
 		g_hulls.tried[species] = true;
-		if (g_hulls.loader(species, &faces, &face_count)) {
-			g_hulls.hulls[species] = Hull_Build(original, faces, face_count);
+		if (g_hulls.loader(original, &model)) {
+			g_hulls.hulls[species] = Hull_Build(original, &model);
+			free(model.faces);
+			free(model.turns);
 			if (!g_hulls.hulls[species])
 				Aeron_LogWarn("tie.assets", "species %u: no hull from its drawn model; shots hit the original one",
 							  (unsigned)species);

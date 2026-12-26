@@ -12,12 +12,14 @@
 
 #include "aeron/scene/mesh.h"
 #include "aeron/scene/scene3d.h"
+#include "tie_runtime/flight_assets/turning_part.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* A part of a TFTC-C model that stands for one of the original's: a gun, a launcher, an antenna or a shield dome. */
+/* A part of a TFTC-C model that stands for one of the original's: a gun, a launcher, an antenna, a shield dome, a wing
+ * or an engine. */
 typedef struct TieRemasteredShipPart {
 	uint16_t species;
 	uint8_t part;     /* the number of the TFTC-C part */
@@ -25,6 +27,16 @@ typedef struct TieRemasteredShipPart {
 	int16_t move[3];  /* takes it to the original's place, in OPT units: side, length, height */
 	int16_t roll;     /* then turns it about the ship's length, in degrees, to stand on the hull there */
 } TieRemasteredShipPart;
+
+/* The most parts of one ship that turn; the X-wing has the most. */
+#define TIE_SHIP_MAX_TURNS 32
+
+/* A part that turns. The renderer turns it before the ship goes to its place, so it needs the hinge there too: in the
+ * fitted model, in metres along the model's own axes. */
+typedef struct TieShipTurn {
+	TieTurningPart turn;
+	float pivot[3], axis[3];
+} TieShipTurn;
 
 typedef struct TieRemasteredShip {
 	AeronSceneMesh* mesh;
@@ -37,6 +49,8 @@ typedef struct TieRemasteredShip {
 	/* Those of this species, or none: remastered_ship_parts.h. */
 	const TieRemasteredShipPart* parts;
 	uint32_t part_count;
+	TieShipTurn* turns; /* those that turn: S-foils, guns and antennas; NULL when none does */
+	uint32_t turn_count;
 	float dock_lift; /* TieRemasteredShipEntry.dock_lift */
 } TieRemasteredShip;
 

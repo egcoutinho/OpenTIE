@@ -17,6 +17,7 @@
 #include "tie/tie.h"
 #include "tie/transfm2.h"
 #include "tie_runtime/display/classic_display.h"
+#include "tie_runtime/flight_assets/turning_part.h"
 #include "tie_runtime/runtime/exports.h"
 #include "tie_runtime/runtime/profile.h"
 #include "tie_runtime/snapshot/animop.h"
@@ -289,6 +290,13 @@ static uint16_t TieFlightSnapshot_EmitComponents(const FlightObject* obj, uint16
 					}
 				}
 			}
+		}
+		TieModelVec3f target;
+		if (tie98 && !is_static && TieTurningPart_Target(obj, mi, &target)) {
+			f |= TIE_FLIGHT_COMPONENT_HAS_TARGET;
+			c->target[0] = target.x;
+			c->target[1] = target.y;
+			c->target[2] = target.z;
 		}
 		c->mesh_idx = mi;
 		c->state = state;

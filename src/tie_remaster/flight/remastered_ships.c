@@ -11,6 +11,8 @@
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/flight/remastered_ship_table.h"
 #include "tie_remaster/flight/remastered_sky.h"
+#include "tie_remaster/flight/remastered_split.h"
+#include "tie_runtime/flight_assets/service.h"
 #include "tie_runtime/snapshot/snapshot.h"
 
 #include <float.h>
@@ -45,6 +47,7 @@ void TieRemasteredShips_Release(void) {
 		if (g_ships.ships[i].mesh)
 			AeronScene_MeshDestroy(g_ships.ships[i].mesh);
 		free(g_ships.ships[i].table);
+		free(g_ships.ships[i].turns);
 	}
 	memset(&g_ships, 0, sizeof g_ships);
 }
@@ -59,7 +62,7 @@ static void TieRemasteredShips_GrowBox(AeronFlightBounds* box, const float pos[3
 }
 
 /* Gives the model the size of the original, and its parts their places. Hardpoints, engine glows and rotation axes keep
- * their old places: nothing reads them. */
+ * their old places: TieShipFit_Turns needs them so, and nothing else reads them. */
 static void TieRemasteredShips_Fit(AeronFlightModel* model, const TieShipFit* fit) {
 	/* The fit reads the bounds of the model, so the new ones are only stored at the end. */
 	AeronFlightBounds boxes[AERON_MAX_MESH_COMPONENTS];
@@ -120,6 +123,25 @@ static bool TieRemasteredShips_HideParts(TieRemasteredShip* ship, const AeronFli
 	return true;
 }
 
+/* Finds the parts that turn. Without the original model, or without memory, the ship is drawn with all at rest. */
+static void TieRemasteredShips_FindTurns(TieRemasteredShip* ship, const TieShipFit* fit) {
+	char error[256];
+	const TieFlightModelApi models = TieFlightAssets_ModelApi();
+	const TieFlightModelView* original =
+		models.acquire ? models.acquire(models.context, fit->entry->species, error, sizeof error) : NULL;
+	if (!original)
+		return;
+	TieShipTurn turns[TIE_SHIP_MAX_TURNS];
+	const uint32_t count = TieShipFit_Turns(fit, original, turns);
+	if (count == 0)
+		return;
+	ship->turns = malloc(count * sizeof *turns);
+	if (!ship->turns)
+		return;
+	memcpy(ship->turns, turns, count * sizeof *turns);
+	ship->turn_count = count;
+}
+
 void TieRemasteredShips_Prepare(uint16_t species) {
 	const int index = TieRemasteredMode_Active() ? TieRemasteredShips_Find(species) : -1;
 	if (index < 0 || g_ships.tried[index])
@@ -145,11 +167,14 @@ void TieRemasteredShips_Prepare(uint16_t species) {
 		Aeron_LogWarn("tie.remastered", "%s is not a valid flight model; using the original ship", file);
 		return;
 	}
+	if (!TieShipSplit_Apply(species, entry->parts, &model))
+		Aeron_LogWarn("tie.remastered", "cannot divide the parts of %s", file);
 	TieShipFit fit;
 	TieShipFit_Init(&fit, entry, &model, file);
 	ship->parts = fit.parts;
 	ship->part_count = fit.part_count;
 	ship->dock_lift = entry->dock_lift;
+	TieRemasteredShips_FindTurns(ship, &fit);
 	TieRemasteredShips_Fit(&model, &fit);
 
 	/* The importer bakes emission in W/m^2/sr, which OpenXWA shows at EV100 15; this renderer presents at

@@ -15,7 +15,7 @@ extern "C" {
 #endif
 
 /* A TieDrawnHullLoader. */
-bool TieRemasteredHull_Load(uint16_t species, TieDrawnFace** faces, uint32_t* face_count);
+bool TieRemasteredHull_Load(const TieFlightModelView* original, TieDrawnModel* model);
 
 #ifdef __cplusplus
 }

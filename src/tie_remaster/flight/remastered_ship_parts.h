@@ -3,20 +3,199 @@
 
 /* Which part of each TFTC-C model stands for which part of the original, and how it gets to the original's place.
  *
- * A shot at one of these parts counts for the original's part, and the guns fire from there, but TFTC-C often has them
- * somewhere else: up to 145 m away on the Star Destroyer. The places were worked out from both models: the nearest spot
- * on the TFTC-C hull where the part stands on it as well, and shows as much, as where TFTC-C had it. A part that was
- * already in place, or has no better spot, doesn't move. */
+ * On the small craft these are the parts that can break off, and the S-foils: each TFTC-C part goes with the original's
+ * part that it lies on.
+ *
+ * On the big ships a shot at one of these parts counts for the original's part, and the guns fire from there, but TFTC-C
+ * often has them somewhere else: up to 145 m away on the Star Destroyer. The places were worked out from both models:
+ * the nearest spot on the TFTC-C hull where the part stands on it as well, and shows as much, as where TFTC-C had it. A
+ * part that was already in place, or has no better spot, doesn't move. */
 
 #include "tie_remaster/flight/remastered_ships.h"
 #include "tie_runtime/species_id.h"
 
 static const TieRemasteredShipPart kTieRemasteredShipParts[] = {
 	/* species, TFTC-C part, original part, move, roll */
-	{ TIE_SPECIES_ESCORT_SHUTTLE, 6, 2, { 0, 0, 0 }, 0 },
-	{ TIE_SPECIES_ESCORT_SHUTTLE, 7, 2, { 0, 0, 0 }, 0 },
-	{ TIE_SPECIES_ESCORT_SHUTTLE, 8, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 3, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 4, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 5, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 6, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 7, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 8, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 9, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 10, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 11, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 12, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 13, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 14, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 15, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 16, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 17, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 18, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 19, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 20, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 21, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 22, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 36, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 37, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 38, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_X_WING, 39, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 0, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 1, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 2, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 3, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 4, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 5, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 6, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 7, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 9, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 10, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 11, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 12, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 13, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 15, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 16, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 17, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 18, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 19, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 28, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 29, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 32, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 33, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 34, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 35, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 36, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Y_WING, 37, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_A_WING, 1, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_A_WING, 2, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_A_WING, 3, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_A_WING, 4, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_A_WING, 5, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_A_WING, 6, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_A_WING, 7, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_A_WING, 8, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 3, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 4, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 5, 5, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 6, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 7, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 8, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 10, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 11, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 12, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 13, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 16, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 19, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 20, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 21, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 22, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 23, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 24, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 25, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 26, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 27, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 28, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 29, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_B_WING, 30, 0, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_FIGHTER, 1, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_FIGHTER, 2, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_FIGHTER, 3, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_FIGHTER, 4, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_FIGHTER, 5, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_FIGHTER, 6, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_FIGHTER, 7, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_FIGHTER, 8, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_FIGHTER, 15, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_FIGHTER, 16, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_INTERCEPTOR, 2, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_INTERCEPTOR, 3, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_INTERCEPTOR, 9, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_INTERCEPTOR, 10, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_INTERCEPTOR, 11, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_INTERCEPTOR, 12, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_INTERCEPTOR, 13, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_INTERCEPTOR, 14, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_INTERCEPTOR, 15, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_INTERCEPTOR, 16, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_BOMBER, 4, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_BOMBER, 5, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_BOMBER, 10, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_BOMBER, 11, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_BOMBER, 12, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_ADVANCED, 3, 5, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_ADVANCED, 4, 5, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_ADVANCED, 5, 5, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_ADVANCED, 6, 5, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_ADVANCED, 7, 5, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_ADVANCED, 8, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_ADVANCED, 9, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_ADVANCED, 10, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_ADVANCED, 11, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_ADVANCED, 12, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_DEFENDER, 10, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_DEFENDER, 11, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_DEFENDER, 12, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_DEFENDER, 13, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_DEFENDER, 14, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_DEFENDER, 15, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_DEFENDER, 16, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_DEFENDER, 17, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_TIE_DEFENDER, 18, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_MISSILE_BOAT, 7, 5, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_MISSILE_BOAT, 8, 7, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_MISSILE_BOAT, 9, 6, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_MISSILE_BOAT, 10, 7, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_MISSILE_BOAT, 11, 6, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_T_WING, 1, 5, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_T_WING, 2, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_T_WING, 3, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_T_WING, 5, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_T_WING, 27, 6, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_T_WING, 28, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_T_WING, 29, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Z_95_HEADHUNTER, 1, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Z_95_HEADHUNTER, 2, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Z_95_HEADHUNTER, 3, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Z_95_HEADHUNTER, 4, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Z_95_HEADHUNTER, 5, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Z_95_HEADHUNTER, 6, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Z_95_HEADHUNTER, 9, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_Z_95_HEADHUNTER, 10, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_R_41_STARCHASER, 4, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_R_41_STARCHASER, 5, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_R_41_STARCHASER, 9, 8, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_R_41_STARCHASER, 10, 6, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_R_41_STARCHASER, 11, 7, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_R_41_STARCHASER, 12, 5, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ASSAULT_GUNBOAT, 1, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ASSAULT_GUNBOAT, 2, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ASSAULT_GUNBOAT, 3, 7, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ASSAULT_GUNBOAT, 4, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ASSAULT_GUNBOAT, 5, 5, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ASSAULT_GUNBOAT, 6, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ASSAULT_GUNBOAT, 7, 6, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ASSAULT_GUNBOAT, 8, 7, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ASSAULT_GUNBOAT, 9, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ASSAULT_GUNBOAT, 25, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ASSAULT_GUNBOAT, 26, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ASSAULT_GUNBOAT, 28, 7, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ASSAULT_GUNBOAT, 29, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_SHUTTLE, 1, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_SHUTTLE, 28, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_SHUTTLE, 29, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_SHUTTLE, 30, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_SHUTTLE, 31, 1, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ESCORT_SHUTTLE, 2, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ESCORT_SHUTTLE, 3, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ESCORT_SHUTTLE, 4, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ESCORT_SHUTTLE, 5, 5, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ESCORT_SHUTTLE, 6, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ESCORT_SHUTTLE, 7, 3, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_ESCORT_SHUTTLE, 8, 5, { 0, 0, 0 }, 0 },
 	{ TIE_SPECIES_ESCORT_SHUTTLE, 9, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_UTILITY_TUG, 2, 4, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_UTILITY_TUG, 5, 2, { 0, 0, 0 }, 0 },
+	{ TIE_SPECIES_UTILITY_TUG, 6, 3, { 0, 0, 0 }, 0 },
 	{ TIE_SPECIES_PATROL_CRAFT, 7, 10, { 0, 0, 0 }, 0 },
 	{ TIE_SPECIES_PATROL_CRAFT, 8, 12, { -132, -84, -211 }, 0 },
 	{ TIE_SPECIES_PATROL_CRAFT, 9, 11, { 132, -84, -211 }, 0 },
@@ -264,5 +443,34 @@ static const TieRemasteredShipPart kTieRemasteredShipParts[] = {
 };
 
 #define TIE_REMASTERED_SHIP_PART_COUNT (sizeof kTieRemasteredShipParts / sizeof kTieRemasteredShipParts[0])
+
+/* Some TFTC-C parts hold what are two parts of the original, not joined to each other: a wing and its engine. Each row
+ * makes a new part of everything that is joined to what lies in the box. The new parts of a ship get the numbers after
+ * its own, in this order. The boxes are in the model's own size and axes, in OPT units: side, length, height. */
+typedef struct TieRemasteredShipSplit {
+	uint16_t species;
+	uint8_t part;
+	int16_t min[3], max[3];
+} TieRemasteredShipSplit;
+
+#define ANY_LOW INT16_MIN
+#define ANY_HIGH INT16_MAX
+
+static const TieRemasteredShipSplit kTieRemasteredShipSplits[] = {
+	/* T-wing: the lower engines (27, 28) and the wings, the upper engine (29) and its pylon. */
+	{ TIE_SPECIES_T_WING, 1, { 115, ANY_LOW, ANY_LOW }, { ANY_HIGH, ANY_HIGH, ANY_HIGH } },
+	{ TIE_SPECIES_T_WING, 2, { ANY_LOW, ANY_LOW, ANY_LOW }, { -115, ANY_HIGH, ANY_HIGH } },
+	{ TIE_SPECIES_T_WING, 3, { 6, ANY_LOW, ANY_LOW }, { ANY_HIGH, ANY_HIGH, ANY_HIGH } },
+	/* Assault Gunboat: the left gun (29) and the right one. */
+	{ TIE_SPECIES_ASSAULT_GUNBOAT, 9, { ANY_LOW, ANY_LOW, ANY_LOW }, { 0, ANY_HIGH, ANY_HIGH } },
+	/* Utility tug: the upper (5) and the lower (6) nozzle, and those on the sides. */
+	{ TIE_SPECIES_UTILITY_TUG, 2, { -40, ANY_LOW, -30 }, { 40, ANY_HIGH, ANY_HIGH } },
+	{ TIE_SPECIES_UTILITY_TUG, 2, { -40, ANY_LOW, ANY_LOW }, { 40, ANY_HIGH, -62 } },
+};
+
+#undef ANY_LOW
+#undef ANY_HIGH
+
+#define TIE_REMASTERED_SHIP_SPLIT_COUNT (sizeof kTieRemasteredShipSplits / sizeof kTieRemasteredShipSplits[0])
 
 #endif

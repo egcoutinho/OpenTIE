@@ -8,6 +8,7 @@
 #include "aeron/scene/world.h"
 #include "tie_remaster/flight/mesh_common.h"
 #include "tie_remaster/flight/remastered_ships.h"
+#include "tie_remaster/flight/remastered_turns.h"
 #include "tie_remaster/flight/render_math.h"
 #include "tie_remaster/flight/renderer_internal.h"
 #include <stdio.h>
@@ -101,15 +102,22 @@ static bool TieFlightRenderer_SceneSpeciesReady(TieFlightRenderer* g, uint16_t s
 	return false;
 }
 
-/* The Remastered ship that is drawn for a craft, or NULL for the original model. Two cases keep the original:
- *   - debris, because its part number is one of the original's parts;
+/* The Remastered ship that is drawn for a craft or for a part that broke off one, or NULL for the original model. Two
+ * cases keep the original:
+ *   - debris of a part that nothing on the Remastered ship stands for;
  *   - the player's own craft while the view is from inside it. It only casts shadows then, and the larger TFTC-C
  *     hull would put the 3D cockpit in the dark. */
 static const TieRemasteredShip* TieFlightRenderer_RemasteredShip(const TieFlightObjectState* fl,
 																 uint16_t species_idx, const TieSnapshot* curr) {
-	if (fl->genus == TIE_GENUS_DEBRIS || TieFlightRenderer_SceneMeshCameraHidden(fl, curr))
+	if (TieFlightRenderer_SceneMeshCameraHidden(fl, curr))
 		return NULL;
-	return TieRemasteredShips_Get(species_idx);
+	const TieRemasteredShip* ship = TieRemasteredShips_Get(species_idx);
+	if (!ship || fl->genus != TIE_GENUS_DEBRIS)
+		return ship;
+	for (uint32_t i = 0; i < ship->part_count; ++i)
+		if (ship->parts[i].original == fl->submesh_idx)
+			return ship;
+	return NULL;
 }
 
 /* The radius of the sphere that holds what is drawn, around the craft's origin, in metres. */
@@ -284,15 +292,53 @@ static void TieFlightRenderer_DrawnPosition(const TieSnapshot* snap, const TieFl
 		out[axis] += lift * basis[axis * 3 + 2];
 }
 
-/* The mesh table of a Remastered ship: its fixed one, or, once the original has lost a part, a copy in `scratch` that
- * also hides what stands for that part. */
+/* Copies the fixed table of a Remastered ship to `out`, for a craft that needs one of its own. */
+static void TieFlightRenderer_CopyRemasteredTable(const TieRemasteredShip* ship, AeronSceneMeshTable* out) {
+	if (ship->table) {
+		*out = *ship->table;
+		return;
+	}
+	/* An object without component states gives the table with everything shown. */
+	const TieFlightObjectState whole = { .genus = TIE_GENUS_UTILITY };
+	TieFlightMesh_BuildmeshTable(ship->mesh, &whole, NULL, out);
+}
+
+/* The table of a part that broke off: only what stands for that part. The parts that TFTC-C hides stay hidden. */
+static void TieFlightRenderer_RemasteredDebrisTable(const TieRemasteredShip* ship, uint8_t original,
+													AeronSceneMeshTable* out) {
+	bool lost[AERON_MAX_MESH_COMPONENTS] = { false };
+	for (uint32_t i = 0; i < ship->part_count; ++i)
+		if (ship->parts[i].original == original)
+			lost[ship->parts[i].part] = true;
+	TieFlightRenderer_CopyRemasteredTable(ship, out);
+	for (uint32_t c = 0; c < ship->mesh->component_count; ++c)
+		if (!lost[c])
+			out->visibility_packed[c >> 2][c & 3] = 0.0f;
+}
+
+/* The mesh table of a Remastered ship: its fixed one, or a copy in `scratch` when parts of it turn, when the original
+ * has lost a part, or when it is itself a part that broke off. */
 static const AeronSceneMeshTable* TieFlightRenderer_RemasteredTable(const TieRemasteredShip* ship,
 																	const TieFlightObjectState* fl,
 																	const TieSnapshot* snap,
 																	AeronSceneMeshTable* scratch) {
+	if (fl->genus == TIE_GENUS_DEBRIS) {
+		TieFlightRenderer_RemasteredDebrisTable(ship, fl->submesh_idx, scratch);
+		return scratch;
+	}
 	const AeronSceneMeshTable* table = ship->table;
 	if (fl->component_count == 0 || !snap->flight_components)
 		return table;
+	if (ship->turn_count) {
+		float angles[TIE_SHIP_MAX_TURNS];
+		TieRemasteredTurns_Angles(snap, fl, ship, angles);
+		TieFlightRenderer_CopyRemasteredTable(ship, scratch);
+		table = scratch;
+		for (uint32_t t = 0; t < ship->turn_count; ++t) {
+			const TieShipTurn* turn = &ship->turns[t];
+			TieRenderMath_Mat3x4RotationAboutPivot(scratch->rows[turn->turn.part], turn->axis, turn->pivot, angles[t]);
+		}
+	}
 	for (uint32_t i = 0; i < ship->part_count; ++i) {
 		const TieRemasteredShipPart* part = &ship->parts[i];
 		if (part->original >= fl->component_count || part->part >= ship->mesh->component_count)
@@ -302,13 +348,7 @@ static const AeronSceneMeshTable* TieFlightRenderer_RemasteredTable(const TieRem
 		if (original->mesh_idx != part->original || (original->flags & 0x1u))
 			continue;
 		if (table != scratch) {
-			if (table) {
-				*scratch = *table;
-			} else {
-				/* An object without component states gives the table with everything shown. */
-				const TieFlightObjectState whole = { .genus = TIE_GENUS_UTILITY };
-				TieFlightMesh_BuildmeshTable(ship->mesh, &whole, NULL, scratch);
-			}
+			TieFlightRenderer_CopyRemasteredTable(ship, scratch);
 			table = scratch;
 		}
 		scratch->visibility_packed[part->part >> 2][part->part & 3] = 0.0f;
@@ -376,10 +416,9 @@ static void TieFlightRenderer_BuildInstance(TieFlightRenderer* g, AeronSceneMesh
 	/* is_static with mb enabled: prev_transform == transform + the
 	 * scene's previous view_proj → camera-induced velocity. */
 
-	in->variant = mesh->variant_count ? (uint32_t)fl->model_variant < mesh->variant_count
-											? fl->model_variant
-											: mesh->variant_count - 1
-									  : 0;
+	/* model_variant follows the species, and debris has one of its own, without colours. */
+	const uint32_t variant = ship && fl->genus == TIE_GENUS_DEBRIS ? fl->decal_color : fl->model_variant;
+	in->variant = mesh->variant_count == 0 ? 0 : variant < mesh->variant_count ? variant : mesh->variant_count - 1;
 
 	if (is_projectile)
 		in->shadow_flags |= AERON_SCENE_INSTANCE_NO_CAST_SHADOW | AERON_SCENE_INSTANCE_NO_RECEIVE_SHADOW;

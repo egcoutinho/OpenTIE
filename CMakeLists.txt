@@ -475,6 +475,8 @@ set(TIE_RUNTIME_SOURCES
     src/tie_runtime/flight_assets/model_cache.h
     src/tie_runtime/flight_assets/drawn_hull.c
     src/tie_runtime/flight_assets/drawn_hull.h
+    src/tie_runtime/flight_assets/turning_part.c
+    src/tie_runtime/flight_assets/turning_part.h
     src/tie_runtime/flight_assets/native_opt_cache.c
     src/tie_runtime/flight_assets/native_opt_cache.h
     src/tie_runtime/flight_assets/original_archive.c

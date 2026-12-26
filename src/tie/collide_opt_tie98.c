@@ -158,7 +158,7 @@ int collide_checksweptmodelcollision(uint16_t source_object_index, uint16_t targ
 	drawn_hull = TieFlightTiming_RemasteredHits() ? collide_drawnhull(source_object_index, target, &drawn_start) : NULL;
 	if (drawn_hull)
 		g_opt_collision_hit_mesh_one_based =
-			TieDrawnHull_Sweep(drawn_hull, craftptr, &drawn_start, &g_opt_collision_segment_end,
+			TieDrawnHull_Sweep(drawn_hull, target, &drawn_start, &g_opt_collision_segment_end,
 							   source_object_index < NUM_CRAFTS ? 0.0f : DRAWN_HULL_TURN,
 							   &g_opt_collision_nearest_fraction);
 	for (mesh_index = 0; !drawn_hull && mesh_index < model->mesh_count; ++mesh_index) {

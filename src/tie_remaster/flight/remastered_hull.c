@@ -20,27 +20,10 @@ static void RemasteredHull_Parts(const TieShipFit* fit, uint8_t out[AERON_MAX_ME
 		out[fit->parts[p].part] = fit->parts[p].original;
 }
 
-/* A point of the model file, in metres, in the game's place and units. */
-static TieModelVec3f RemasteredHull_Point(const TieShipFit* fit, const float matrix[16], uint32_t part,
-										  AeronFlightVec3 point) {
-	float p[3] = { point.x, point.y, point.z };
-	TieShipFit_Vertex(fit, part, p, NULL, NULL);
-	float out[3];
-	for (int axis = 0; axis < 3; ++axis) {
-		const float* row = &matrix[axis * 4];
-		out[axis] = (row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]) * AERON_OPT_UNITS_PER_METER;
-	}
-	return (TieModelVec3f) { out[0], out[1], out[2] };
-}
-
-static bool RemasteredHull_Faces(const TieRemasteredShipEntry* entry, const AeronFlightModel* model, const char* file,
-								 TieDrawnFace** faces, uint32_t* face_count) {
-	TieShipFit fit;
+static bool RemasteredHull_Faces(const TieShipFit* fit, TieDrawnModel* drawn) {
+	const AeronFlightModel* model = fit->model;
 	uint8_t originals[AERON_MAX_MESH_COMPONENTS];
-	float matrix[16];
-	TieShipFit_Init(&fit, entry, model, file);
-	TieShipFit_Matrix(entry, matrix);
-	RemasteredHull_Parts(&fit, originals);
+	RemasteredHull_Parts(fit, originals);
 	const AeronFlightComponentSet* hidden = TieShipFit_HiddenParts(model);
 
 	size_t count = 0;
@@ -61,17 +44,29 @@ static bool RemasteredHull_Faces(const TieRemasteredShipEntry* entry, const Aero
 			/* The loader mirrors the model into the game's axes, which turns every face inside out. In the opposite
 			 * order the corners face the drawn side again. */
 			for (int corner = 0; corner < 3; ++corner)
-				face->corners[corner] = RemasteredHull_Point(
-					&fit, matrix, c, topology->positions[topology->faces[f].indices[2 - corner]]);
+				face->corners[corner] =
+					TieShipFit_Point(fit, c, topology->positions[topology->faces[f].indices[2 - corner]]);
 		}
 	}
-	*faces = out;
-	*face_count = written;
+	drawn->faces = out;
+	drawn->face_count = written;
 	return true;
 }
 
-bool TieRemasteredHull_Load(uint16_t species, TieDrawnFace** faces, uint32_t* face_count) {
-	const TieRemasteredShipEntry* entry = TieShipFit_Find(species);
+static bool RemasteredHull_Turns(const TieShipFit* fit, const TieFlightModelView* original, TieDrawnModel* drawn) {
+	TieShipTurn turns[TIE_SHIP_MAX_TURNS];
+	const uint32_t count = TieShipFit_Turns(fit, original, turns);
+	drawn->turns = malloc((count + 1u) * sizeof *drawn->turns);
+	if (!drawn->turns)
+		return false;
+	for (uint32_t t = 0; t < count; ++t)
+		drawn->turns[t] = turns[t].turn;
+	drawn->turn_count = count;
+	return true;
+}
+
+bool TieRemasteredHull_Load(const TieFlightModelView* original, TieDrawnModel* drawn) {
+	const TieRemasteredShipEntry* entry = TieShipFit_Find(original->model_type);
 	if (!entry)
 		return false;
 	char file[96]; /* relative to the TFRemastered folder */
@@ -91,9 +86,14 @@ bool TieRemasteredHull_Load(uint16_t species, TieDrawnFace** faces, uint32_t* fa
 		Aeron_LogWarn("tie.remastered", "%s is not a valid flight model; shots hit the original hull", file);
 		return false;
 	}
-	const bool loaded = RemasteredHull_Faces(entry, &model, file, faces, face_count);
+	TieShipFit fit;
+	TieShipFit_Init(&fit, entry, &model, file);
+	*drawn = (TieDrawnModel) { 0 };
+	const bool loaded = RemasteredHull_Faces(&fit, drawn) && RemasteredHull_Turns(&fit, original, drawn);
 	Aeron_FlightModelFreeSemantics(&model);
-	if (!loaded)
+	if (!loaded) {
 		Aeron_LogWarn("tie.remastered", "out of memory for the hull of %s; shots hit the original one", file);
+		free(drawn->faces);
+	}
 	return loaded;
 }
