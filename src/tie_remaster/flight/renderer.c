@@ -870,7 +870,7 @@ bool TieFlightRenderer_ApplyBloom(TieFlightRenderer* g, AeronCommandBuffer* cmd,
 		return false;
 	/* The bolts' glow is only hidden by the scene's depth, so it would show through a 2D cockpit. */
 	const bool no_panel =
-		snap->cockpit.view_idx == 18 || !snap->cockpit.view_name[0] || TieFlightCockpit3d_Active(snap);
+		snap->cockpit.view_idx == 18 || !snap->cockpit.view_name[0] || TieFlightCockpit3d_ModernHud(snap);
 	return AeronSceneBloom_Apply(g->bloom, cmd, Aeron_RenderTargetGetTexture(scene), g->rt_w, g->rt_h,
 								 max_y, /*mesh=*/NULL, no_panel ? TieFlightRenderer_BloomBolts : NULL,
 								 g->scene) != 0;

@@ -24,6 +24,7 @@
 #include "tie_runtime/runtime/profile.h"
 #include "tie_runtime/runtime/runtime.h"
 #include "tie_runtime/snapshot/snapshot.h"
+#include "tie_runtime/snapshot/snapshot_hud.h"
 
 static uint64_t TieFrameLoop_PresentationIntervalUs(void) {
 	const double rate = Aeron_PresentationRate();
@@ -100,8 +101,12 @@ static void TieFrameLoop_SubmitGameLayers(TieClassicOutputKind* previous_output_
 		TieClassicLayer_Submit(corrected_vga);
 	TieRemaster_Frame(snapshot, delta_us, paused);
 	/* OpenXWA draws no virtual-stick marker over the 3D cockpit, and the 3D stick shows the deflection. */
-	if (!TieFlightCockpit3d_Active(snapshot))
-		TieFlightMarker_Submit(snapshot);
+	if (snapshot && !TieFlightCockpit3d_Active(snapshot)) {
+		TieCameraState camera = snapshot->camera;
+		if (suppress_classic)
+			TieFlightCockpit3d_AdjustCamera(snapshot, &camera);
+		TieFlightMarker_Submit(snapshot, &camera);
+	}
 }
 
 static void TieFrameLoop_DiscoverControllers(const AeronInputSnapshot* input) {
@@ -166,6 +171,9 @@ void TieFrameLoop_Run(void) {
 		TieInput_UpdateKeyboard(input, menu_open || hotkey_frame.paused || focus_paused);
 		if (!menu_open)
 			TieInput_BeginFrame(delta_us);
+		/* Not while the classic picture shows (the Tab key): it would get the target's picture without its panel. */
+		TieHudSnapshot_SetFullHudView(TieFlightCockpit3d_Enabled() &&
+									  TieRemaster_SuppressesClassicFlight(TieSnapshot_Current()));
 		if (!hotkey_frame.paused && !menu_open && !focus_paused)
 			TieRuntime_Tick(delta_us);
 		if (TieRuntime_ConsumeSettingsMenuRequest()) {

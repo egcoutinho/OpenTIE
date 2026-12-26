@@ -39,6 +39,10 @@ bool TieFlightCockpit3d_Enabled(void);
 /* True when this frame's cockpit view is drawn in 3D instead of as 2D art. */
 bool TieFlightCockpit3d_Active(const struct TieSnapshot* snap);
 
+/* True when this frame has Remastered mode's HUD: on the screens of the 3D cockpit, or, in the view without a cockpit
+ * (the "." key), on the screen itself. Both views have the same camera and reticle. */
+bool TieFlightCockpit3d_ModernHud(const struct TieSnapshot* snap);
+
 /* The pilot's eye in the cockpit model's frame, in metres (x right, y backward, z up). False without a cockpit. */
 bool TieFlightCockpit3d_EyeMeters(const struct TieSnapshot* snap, float eye[3]);
 
@@ -46,7 +50,7 @@ bool TieFlightCockpit3d_EyeMeters(const struct TieSnapshot* snap, float eye[3]);
  * Anything nearer than this in the scene's depth is the cockpit. */
 float TieFlightCockpit3d_ExtentUnits(const struct TieSnapshot* snap);
 
-/* While the 3D cockpit is drawn, makes `camera` look through the whole output
+/* With Remastered mode's HUD (ModernHud), makes `camera` look through the whole output
  * with the cockpit's own field of view instead of the classic cockpit window,
  * with the forward axis at the height where OpenXWA has it.
  * Call it on a copy of the snapshot's camera, before TieRenderMath_BuildCamera. */

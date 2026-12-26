@@ -68,15 +68,14 @@ static bool TieFlightMarker_ViewVisible(const TieCameraState* camera) {
 	return camera->zoom_active || camera->pilotview == 0 || camera->pilotview == 19;
 }
 
-void TieFlightMarker_Submit(const TieSnapshot* snapshot) {
+void TieFlightMarker_Submit(const TieSnapshot* snapshot, const TieCameraState* camera) {
 	int yaw;
 	int pitch;
-	if (!marker_texture || !snapshot || snapshot->scene_kind != TIE_SCENE_FLIGHT ||
+	if (!marker_texture || !snapshot || !camera || snapshot->scene_kind != TIE_SCENE_FLIGHT ||
 		snapshot->flight_screen != TIE_FLIGHT_SCREEN_NORMAL || !snapshot->classic_w || !snapshot->classic_h ||
-		!TieFlightMarker_ViewVisible(&snapshot->camera) || !TieMouseFlight_GetHudMarker(&yaw, &pitch))
+		!TieFlightMarker_ViewVisible(camera) || !TieMouseFlight_GetHudMarker(&yaw, &pitch))
 		return;
 	const TiePresentationLayout* layout = TiePresentation_Layout();
-	const TieCameraState* camera = &snapshot->camera;
 	if (!layout || layout->classic.height <= 0 || camera->viewport_frac_h <= 0.0f)
 		return;
 

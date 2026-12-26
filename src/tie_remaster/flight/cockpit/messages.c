@@ -178,7 +178,7 @@ bool TieCockpitMessages_Floating(const TieCockpitMessages* messages, const TieSn
 	if (!messages || !messages->ready || !snap || !TieFlightCockpit3d_Enabled())
 		return false;
 	return snap->replay_pod.active || snap->cockpit.view_idx == 18 || !snap->cockpit.view_name[0] ||
-		   TieFlightCockpit3d_Active(snap);
+		   TieFlightCockpit3d_ModernHud(snap);
 }
 
 uint64_t TieCockpitMessages_Hash(const TieCockpitMessages* messages, const TieSnapshot* snap) {

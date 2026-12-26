@@ -548,8 +548,8 @@ static bool TieFlightRenderer_PreparePip(TieFlightRenderer* g, AeronCommandBuffe
 	if (!TieFlightRenderer_PrepareClassicMeshTables(g, cmd, snap, fl))
 		return false;
 
-	/* The 3D cockpit's targeting computer has a picture of its own, and nothing else shows the classic one. */
-	if (TieFlightCockpit3d_Active(snap)) {
+	/* The modern targeting computer has a picture of its own, and nothing else shows the classic one. */
+	if (TieFlightCockpit3d_ModernHud(snap)) {
 		TieFlightTargetDisplay_Prepare(g, cmd, snap, fl);
 		return true;
 	}

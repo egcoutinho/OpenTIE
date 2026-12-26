@@ -186,14 +186,10 @@ void TieCockpitReticle_Record(const TieCockpitScreens* screens, AeronDrawList2D*
 							  int rt_w, int rt_h) {
 	if (!screens || !list || !snap || rt_w <= 0 || rt_h <= 0)
 		return;
-	/* Flying, in the cockpit view, outside hyperspace and alive. The Remastered mode draws the 3D cockpit in the
-	 * cockpit view only, so the camera looks along the craft's forward axis. */
-	if (snap->scene_kind != TIE_SCENE_FLIGHT || snap->flight_screen != TIE_FLIGHT_SCREEN_NORMAL ||
-		snap->replay_pod.active || snap->hyperspace.phase != 0)
+	/* The Remastered mode has this HUD in the forward views only, so the camera looks along the craft's forward axis. */
+	if (!TieCockpitCommon_Flying(snap))
 		return;
 	const TieHudState* hud = &snap->hud;
-	if (hud->hull_max <= 0 || hud->hull_damage >= hud->hull_max)
-		return;
 
 	/* The centre is where the craft's forward axis crosses the screen: the camera's projection offsets, as the
 	 * target box takes them (renderer.c, DrawMainTargetBox). */
@@ -206,8 +202,7 @@ void TieCockpitReticle_Record(const TieCockpitScreens* screens, AeronDrawList2D*
 	const float cx = fcam.flight_vp_x + (fcam.proj_x_offset + 1.0f) * 0.5f * fcam.flight_vp_w;
 	const float cy = fcam.flight_vp_y + (1.0f - fcam.proj_y_offset) * 0.5f * fcam.flight_vp_h;
 
-	const float scale_h = (float)rt_h / 600.0f, scale_w = (float)rt_w / 800.0f;
-	const float unit = scale_h < scale_w ? scale_h : scale_w;
+	const float unit = TieCockpitCommon_HudUnit(rt_w, rt_h);
 	const float ring_w = RETICLE_RING_WIDTH * unit, pip_w = RETICLE_PIP_WIDTH * unit;
 
 	if (hud->weapon_mode != 0) {

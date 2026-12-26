@@ -21,6 +21,11 @@ void TieHudSnapshot_RecordLaserCharge(uint16_t index, int16_t led_count, uint8_t
 void TieHudSnapshot_RecordInstrumentDisplay(uint16_t index, int16_t value, uint8_t color, uint8_t digits);
 /* Scrolls the goals on the 3D cockpit's screen, down when `lines` is positive. */
 void TieHudSnapshot_ScrollGoals(int lines);
+/* Whether the view without a cockpit (19) updates every instrument, as the cockpit view does. Off by default: only
+ * Remastered mode shows them in that view. */
+void TieHudSnapshot_SetFullHudView(bool on);
+/* True while that view is shown and it is on. */
+bool TieHudSnapshot_FullHudView(void);
 void TieHudSnapshot_Capture(void);
 /* Bounded, always NUL-terminated copy of recovered HUD text. */
 void TieHudSnapshot_CopyText(char* dst, size_t dst_size, const uint8_t* src);

@@ -133,9 +133,10 @@ static void TieFlightCockpit3d_EnsureAtlas(void) {
 	g_cockpit3d.atlas = AeronEffectAtlas_Create(g_cockpit3d.vfs, AERON_VFS_ROOT_ASSET, COCKPIT3D_EFFECTS_DIR);
 }
 
+/* The craft whose cockpit view this is, or whose view without a cockpit, which has the HUD but not the cockpit. */
 static int TieFlightCockpit3d_FindEntry(const TieSnapshot* snap) {
-	if (!snap || snap->scene_kind != TIE_SCENE_FLIGHT || snap->cockpit.view_idx != 0 ||
-		!snap->cockpit.view_name[0])
+	if (!snap || snap->scene_kind != TIE_SCENE_FLIGHT ||
+		(snap->cockpit.view_idx != 0 && snap->cockpit.view_idx != 19) || !snap->cockpit.view_name[0])
 		return -1;
 	for (size_t i = 0; i < COCKPIT3D_ENTRY_COUNT; ++i)
 		if (strncmp(snap->cockpit.view_name, k_entries[i].view_prefix, strlen(k_entries[i].view_prefix)) == 0)
@@ -189,6 +190,10 @@ void TieFlightCockpit3d_Configure(bool enabled, const char* cache_dir) {
 bool TieFlightCockpit3d_Enabled(void) { return g_cockpit3d.enabled && TieRemasteredMode_Active(); }
 
 bool TieFlightCockpit3d_Active(const TieSnapshot* snap) {
+	return TieFlightCockpit3d_ModernHud(snap) && snap->cockpit.view_idx == 0;
+}
+
+bool TieFlightCockpit3d_ModernHud(const TieSnapshot* snap) {
 	if (!TieFlightCockpit3d_Enabled())
 		return false;
 	const int index = TieFlightCockpit3d_FindEntry(snap);
@@ -253,7 +258,7 @@ float TieFlightCockpit3d_ExtentUnits(const TieSnapshot* snap) {
 }
 
 uint64_t TieFlightCockpit3d_ScreenSources(const TieSnapshot* snap) {
-	const int index = TieFlightCockpit3d_FindEntry(snap);
+	const int index = TieFlightCockpit3d_Active(snap) ? TieFlightCockpit3d_FindEntry(snap) : -1;
 	const TieCockpit3dSlot* s = index >= 0 ? &g_cockpit3d.slots[index] : NULL;
 	return s && s->ready ? s->mesh->screen_source_mask : 0;
 }
@@ -358,12 +363,12 @@ static void TieFlightCockpit3d_EyeFromTable(TieCockpit3dSlot* s, const float eye
 	s->has_eye = true;
 }
 
-/* While the 3D cockpit is drawn, the camera keeps the engine's aperture and
+/* With the modern HUD, the camera keeps the engine's aperture and
  * takes the cockpit's own field of view and gunsight height. The vertical
  * angle follows OpenXWA (XwauModel_VerticalFov); the horizontal one is set
  * so BuildCamera gives square pixels. */
 void TieFlightCockpit3d_AdjustCamera(const TieSnapshot* snap, TieCameraState* camera) {
-	if (!snap || !camera || !TieFlightCockpit3d_Active(snap))
+	if (!snap || !camera || !TieFlightCockpit3d_ModernHud(snap))
 		return;
 	const int index = TieFlightCockpit3d_FindEntry(snap);
 	if (index < 0)
@@ -1077,7 +1082,7 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, con
 	AeronScene_SetAnimationTime(scene, animation_seconds);
 	g_cockpit3d.scene = scene;
 	g_cockpit3d.seconds = (float)animation_seconds;
-	if (!g_cockpit3d.enabled || !TieRemasteredMode_Active())
+	if (!TieFlightCockpit3d_Active(snap))
 		return;
 	const int index = TieFlightCockpit3d_FindEntry(snap);
 	if (index < 0)

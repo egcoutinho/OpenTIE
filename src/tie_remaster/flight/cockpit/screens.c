@@ -30,24 +30,27 @@
 
 #define CELL_SCALE 3.0f
 
-enum { CELL_LEFT_POWER, CELL_RIGHT_POWER, CELL_SHIELDS, CELL_BEAM, CELL_LASERS, CELL_COUNT };
+enum { CELL_LEFT_POWER, CELL_RIGHT_POWER, CELL_SHIELDS, CELL_BEAM, CELL_LASERS, CELL_TOP, CELL_COUNT };
 
 typedef struct Cell {
 	float anchor_x, anchor_y; /* classic position of the anchor image's centre */
 	float image_w, image_h;   /* the anchor image's size */
 	float origin_x, origin_y; /* where its top left corner falls in the target */
-	AeronRectI area;          /* the part of the target that the cell may draw to */
+	float scale;              /* target pixels to the classic pixel */
+	AeronRectI area;          /* the part of the target that the cell may draw to, 0 wide for all of it */
 } Cell;
 
 /* The classic position of each cell's anchor image: the centre of the image that dc_anchor_records names
  * (hud_fixed.c: left scope 55,433; right scope 585,433; shield base 38,338; beam base 602,338; target display
  * 320,62). y counts from the bottom of the 640 x 480 HUD, as hud_fixed.c's fixed_emit takes it. */
 static const Cell kCells[CELL_COUNT] = {
-	[CELL_LEFT_POWER] = { 55.0f, 433.0f, 128.0f, 128.0f, 0.0f, 256.0f, { 0, 256, 384, 384 } },
-	[CELL_RIGHT_POWER] = { 585.0f, 433.0f, 128.0f, 128.0f, 384.0f, 256.0f, { 384, 256, 384, 384 } },
-	[CELL_SHIELDS] = { 38.0f, 338.0f, 128.0f, 128.0f, 768.0f, 256.0f, { 768, 256, 384, 384 } },
-	[CELL_BEAM] = { 602.0f, 338.0f, 128.0f, 128.0f, 1152.0f, 256.0f, { 1152, 256, 384, 384 } },
-	[CELL_LASERS] = { 320.0f, 62.0f, 256.0f, 128.0f, -138.0f, 736.0f, { 0, 640, 512, 128 } },
+	[CELL_LEFT_POWER] = { 55.0f, 433.0f, 128.0f, 128.0f, 0.0f, 256.0f, CELL_SCALE, { 0, 256, 384, 384 } },
+	[CELL_RIGHT_POWER] = { 585.0f, 433.0f, 128.0f, 128.0f, 384.0f, 256.0f, CELL_SCALE, { 384, 256, 384, 384 } },
+	[CELL_SHIELDS] = { 38.0f, 338.0f, 128.0f, 128.0f, 768.0f, 256.0f, CELL_SCALE, { 768, 256, 384, 384 } },
+	[CELL_BEAM] = { 602.0f, 338.0f, 128.0f, 128.0f, 1152.0f, 256.0f, CELL_SCALE, { 1152, 256, 384, 384 } },
+	[CELL_LASERS] = { 320.0f, 62.0f, 256.0f, 128.0f, -138.0f, 736.0f, CELL_SCALE, { 0, 640, 512, 128 } },
+	/* The panel behind the top texts, which only the view without a cockpit has: no place in the atlas. */
+	[CELL_TOP] = { 320.0f, 464.0f, 640.0f, 32.0f, 0.0f, 0.0f, CELL_SCALE, { 0, 0, 1, 1 } },
 };
 
 /* The text cells in the text target, in columns of two, next to nothing of the graphics (the radar slots take x < 512
@@ -102,12 +105,32 @@ static const SourceRect kShieldsBack = { CELL_SHIELDS, 34, 99, 63, 115 };
 #define HULL_GROUP 26000
 #define LASER_SEGMENT 2400
 
+/* The panels behind the instruments, in the view without a cockpit (hud_fixed.c:195-228, 419-503): the halves of the
+ * top one with the warheads' icon, the scopes, the one on the right with and without a beam, the shield's, the beam's,
+ * the target display's, and the box of a gun's bar. */
+enum {
+	PANEL_TOP_LEFT = 2700,
+	PANEL_TOP_RIGHT = 2800,
+	PANEL_WARHEADS = 4900,
+	PANEL_LEFT_SCOPE = 4500,
+	PANEL_RIGHT_SCOPE_BEAM = 4600,
+	PANEL_RIGHT_SCOPE = 400,
+	PANEL_SHIELDS = 4300,
+	PANEL_BEAM = 4400,
+	PANEL_TARGET = 1100,
+	PANEL_LASER_BAR = 2300,
+};
+/* HUDInnerColor of TFTC-C's FlightModels ini files, 0.2, 0.2, 0.22, as the reticle's rings have it. */
+#define PANEL_COLOR 0xff333338u
+
 typedef struct Picture {
 	int group, id;
 	int x, y, w, h; /* in the atlas texture */
 } Picture;
 
 struct TieCockpitScreens {
+	const Cell* cells; /* where the instruments go: kCells, or hud_cells while RecordHud draws */
+	Cell hud_cells[CELL_COUNT];
 	bool tried, ready;
 	unsigned generation; /* TieRemasteredMode_Generation when the pictures were loaded */
 	AeronTexture* texture;
@@ -134,6 +157,7 @@ struct TieCockpitScreens {
 TieCockpitScreens* TieCockpitScreens_Create(void) {
 	TieCockpitScreens* screens = (TieCockpitScreens*)calloc(1, sizeof(TieCockpitScreens));
 	if (screens) {
+		screens->cells = kCells;
 		screens->target_screen = TieTargetScreen_Create();
 		screens->text_screens = TieTextScreens_Create();
 	}
@@ -316,6 +340,9 @@ bool TieCockpitScreens_Prepare(TieCockpitScreens* screens, AeronCommandBuffer* c
 	}
 	if (!FindPicture(screens, HUD_GROUP, LASER_SEGMENT))
 		Aeron_LogWarn("tie.cockpit3d", "the Remastered folder has no laser bar picture (import it again); the bars stay blank");
+	if (!FindPicture(screens, HUD_GROUP, PANEL_LEFT_SCOPE))
+		Aeron_LogWarn("tie.cockpit3d",
+					  "the Remastered folder has no HUD panels (import it again); the view without a cockpit has none");
 	screens->ready = true;
 	return true;
 }
@@ -345,7 +372,7 @@ static void DrawHudPicture(const TieCockpitScreens* screens, AeronDrawList2D* li
 	const Picture* p = FindPicture(screens, group, id);
 	if (!p)
 		return;
-	const Cell* c = &kCells[cell];
+	const Cell* c = &screens->cells[cell];
 	const float w = classic_size > 0.0f ? classic_size : (float)p->w;
 	const float h = classic_size > 0.0f ? classic_size : (float)p->h;
 	/* The image's pixel of the classic point: the image's centre is the anchor. */
@@ -361,10 +388,10 @@ static void DrawHudPicture(const TieCockpitScreens* screens, AeronDrawList2D* li
 	sprite.src_v0 = ((float)p->y + 0.5f) / (float)screens->texture_h;
 	sprite.src_u1 = ((float)(p->x + p->w) - 0.5f) / (float)screens->texture_w;
 	sprite.src_v1 = ((float)(p->y + p->h) - 0.5f) / (float)screens->texture_h;
-	sprite.dst_w = w * CELL_SCALE;
-	sprite.dst_h = h * CELL_SCALE;
-	sprite.dst_x = c->origin_x + image_x * CELL_SCALE - sprite.dst_w * 0.5f;
-	sprite.dst_y = c->origin_y + image_y * CELL_SCALE - sprite.dst_h * 0.5f;
+	sprite.dst_w = w * c->scale;
+	sprite.dst_h = h * c->scale;
+	sprite.dst_x = c->origin_x + image_x * c->scale - sprite.dst_w * 0.5f;
+	sprite.dst_y = c->origin_y + image_y * c->scale - sprite.dst_h * 0.5f;
 	sprite.tint[0] = r * a;
 	sprite.tint[1] = g * a;
 	sprite.tint[2] = b * a;
@@ -494,9 +521,27 @@ static void DrawChargeBar(const TieCockpitScreens* screens, AeronDrawList2D* lis
 					   strong && i < filled ? high : low);
 }
 
-/* The charge bars of the guns, where hud_fixed.c:326-417 puts them: the left guns' on the left and the right ones' on the
- * right, and a single one's in the middle; two lasers on one line, four on two, with the upper guns' on top; the ion
+static int GunCount(const TieHudState* hud) {
+	return hud->weapon_group_cnt < TIE_MAX_WEAPON_GROUPS ? hud->weapon_group_cnt : TIE_MAX_WEAPON_GROUPS;
+}
+
+/* The place of a gun's charge bar, where hud_fixed.c:326-417 puts it: the left guns' on the left and the right ones' on
+ * the right, and a single one's in the middle; two lasers on one line, four on two, with the upper guns' on top; the ion
  * cannons' line above the lasers'. */
+static void ChargeBarPlace(const TieHudState* hud, int gun, float* x, float* y) {
+	int lasers = 0;
+	for (int g = 0; g < GunCount(hud); ++g)
+		lasers += !hud->laser_is_ion[g];
+	const bool ion = hud->laser_is_ion[gun] != 0;
+	const float side_x = TieCockpitCommon_LaserIsRight(hud, gun) ? 358.0f : 284.0f;
+	*x = lasers == 1 && !ion ? 320.0f : side_x;
+	if (ion)
+		*y = lasers == 4 ? 140.0f : 133.0f;
+	else
+		*y = lasers == 4 && TieCockpitCommon_LaserIsUpper(hud, gun) ? 133.0f : 126.0f;
+}
+
+/* The charge bars of the guns. */
 static void DrawLasers(const TieCockpitScreens* screens, AeronDrawList2D* list, const TieHudState* hud) {
 	/* EnergyBarColorLaserHigh, LaserLow, IonHigh and IonLow of TFTC-C's FlightModels ini files. */
 	static const uint32_t kLaserHigh = 0xff00ff00u, kLaserLow = 0xff009e00u;
@@ -504,19 +549,12 @@ static void DrawLasers(const TieCockpitScreens* screens, AeronDrawList2D* list, 
 	/* The masks are XWA's too. */
 	if (!(hud->working_subsystems & 2u) || !(hud->working_subsystems & 4u) || !(hud->status_flags & 0x10u))
 		return;
-	const int guns = hud->weapon_group_cnt < TIE_MAX_WEAPON_GROUPS ? hud->weapon_group_cnt : TIE_MAX_WEAPON_GROUPS;
-	int lasers = 0;
-	for (int g = 0; g < guns; ++g)
-		lasers += !hud->laser_is_ion[g];
-	for (int g = 0; g < guns; ++g) {
-		const int charge = (int8_t)hud->laser_charge[g];
-		const float side_x = TieCockpitCommon_LaserIsRight(hud, g) ? 358.0f : 284.0f;
-		const float x = lasers == 1 && !hud->laser_is_ion[g] ? 320.0f : side_x;
-		if (hud->laser_is_ion[g])
-			DrawChargeBar(screens, list, charge, x, lasers == 4 ? 140.0f : 133.0f, kIonHigh, kIonLow);
-		else
-			DrawChargeBar(screens, list, charge, x,
-						  lasers == 4 && TieCockpitCommon_LaserIsUpper(hud, g) ? 133.0f : 126.0f, kLaserHigh, kLaserLow);
+	for (int g = 0; g < GunCount(hud); ++g) {
+		const bool ion = hud->laser_is_ion[g] != 0;
+		float x, y;
+		ChargeBarPlace(hud, g, &x, &y);
+		DrawChargeBar(screens, list, (int8_t)hud->laser_charge[g], x, y, ion ? kIonHigh : kLaserHigh,
+					  ion ? kIonLow : kLaserLow);
 	}
 }
 
@@ -589,7 +627,7 @@ void TieCockpitScreens_RecordGraphics(TieCockpitScreens* screens, AeronDrawList2
 	SetWantedSource(frame, want, screens->src_shields_back, &kShieldsBack);
 	if (Wants(want, screens->src_targeting_computer)) {
 		float rect[4];
-		TieTargetScreen_RecordGraphics(screens->target_screen, list, snap);
+		TieTargetScreen_RecordGraphics(screens->target_screen, list, snap, &kTieTargetScreenCell);
 		TieTargetScreen_SourceRect(rect);
 		SetPixelSource(frame, screens->src_targeting_computer, rect);
 	}
@@ -689,13 +727,10 @@ static void DrawTextSource(TieCockpitScreens* screens, AeronDrawList2D* list, Ae
 	SetPixelSource(frame, source, screens->text_box[cell]);
 }
 
-/* Draws a text on a small cell, `x` text pane pixels from its left, and adds it to the cell's box. Returns the x after
- * it. */
-static int DrawSmallText(TieCockpitScreens* screens, AeronDrawList2D* list, const TieSnapshot* snap, int cell, int x,
-						 const char* text) {
-	enum { COLOR_TEXT = 0x43 };
-	const float scale = TIE_SCREEN_TEXT_IMAGE_SCALE / TIE_SCREEN_TEXT_PANE_SCALE;
-	const TieScreenFont* font = &screens->small_font;
+/* The game's text colour of the name, the numbers and their labels. */
+#define COLOR_TEXT 0x43
+
+static TieScreenTextOutput SmallCell(AeronDrawList2D* list, const TieSnapshot* snap, int cell) {
 	const int cell_x = TEXT_CELL_X + cell * SMALL_CELL_W;
 	const TieScreenTextOutput out = {
 		.list = list,
@@ -704,13 +739,21 @@ static int DrawSmallText(TieCockpitScreens* screens, AeronDrawList2D* list, cons
 		.y = (float)SMALL_CELL_Y + TEXT_MARGIN,
 		.area = { cell_x, SMALL_CELL_Y, SMALL_CELL_W, SMALL_CELL_H },
 	};
-	const int end = TieScreenText_Draw(&out, font, x, 0, text, TieCockpitText_RemapColor(COLOR_TEXT));
-	const float limit = (float)(cell_x + SMALL_CELL_W);
-	const float box[4] = { out.x + (float)x * scale, out.y, fminf(out.x + (float)end * scale, limit),
-						   out.y + (float)font->atlas.cell_h };
+	return out;
+}
+
+/* Adds a text of a small cell, from `x` to `end` in text pane pixels, to the cell's box. */
+static void GrowSmallBox(TieCockpitScreens* screens, const TieScreenTextOutput* out, int cell, int x, int end) {
+	const float scale = TIE_SCREEN_TEXT_IMAGE_SCALE / TIE_SCREEN_TEXT_PANE_SCALE;
+	const float limit = (float)(out->area.x + out->area.width);
+	const float box[4] = { out->x + (float)x * scale, out->y, fminf(out->x + (float)end * scale, limit),
+						   out->y + (float)screens->small_font.atlas.cell_h };
 	if (end > x)
 		GrowTextBox(screens, TEXT_CELLS + cell, box);
-	return end;
+}
+
+static int DrawSmallText(const TieCockpitScreens* screens, const TieScreenTextOutput* out, int x, const char* text) {
+	return TieScreenText_Draw(out, &screens->small_font, x, 0, text, TieCockpitText_RemapColor(COLOR_TEXT));
 }
 
 static void SetSmallSource(const TieCockpitScreens* screens, AeronSceneScreenFrame* frame, int source, int cell) {
@@ -720,24 +763,26 @@ static void SetSmallSource(const TieCockpitScreens* screens, AeronSceneScreenFra
 
 /* What is left in the launchers of every bank on one line, "20:20 20:20" (hud.c:12150-12290). A number has the room of
  * two digits and starts at its first one. One bank has a space around the colon; between two there is the room of a
- * dash. */
-static void DrawAllMissiles(TieCockpitScreens* screens, AeronDrawList2D* list, const TieSnapshot* snap) {
-	const TieHudState* hud = &snap->hud;
+ * dash. Gives where the text starts and ends. */
+static void DrawAllMissiles(const TieCockpitScreens* screens, const TieScreenTextOutput* out, int* start, int* end) {
+	const TieHudState* hud = &out->snap->hud;
 	const TieScreenFont* font = &screens->small_font;
 	const int digit = TieScreenText_Advance(font, '0');
 	const int banks = hud->missile_bank_count < 2 ? hud->missile_bank_count : 2;
 	const int space = banks == 1 ? TieScreenText_Advance(font, ' ') : 0;
+	*start = banks == 0 || hud->missile_ammo[0] < 10 ? digit : 0;
+	*end = 2 * digit;
 	if (banks == 0)
-		DrawSmallText(screens, list, snap, SMALL_MISSILES, digit, "0");
+		DrawSmallText(screens, out, digit, "0");
 	int x = 0;
 	for (int launcher = 0; launcher < banks * 2; ++launcher) {
 		const unsigned left = hud->missile_ammo[launcher];
 		char text[8];
 		snprintf(text, sizeof text, "%u", left);
-		DrawSmallText(screens, list, snap, SMALL_MISSILES, left < 10 ? x + digit : x, text);
+		*end = DrawSmallText(screens, out, left < 10 ? x + digit : x, text);
 		x += 2 * digit;
 		if (launcher % 2 == 0)
-			x = DrawSmallText(screens, list, snap, SMALL_MISSILES, x + space, ":") + space;
+			x = DrawSmallText(screens, out, x + space, ":") + space;
 		else
 			x += TieScreenText_Advance(font, '-');
 	}
@@ -746,18 +791,19 @@ static void DrawAllMissiles(TieCockpitScreens* screens, AeronDrawList2D* list, c
 /* The percentages of the front and the rear shield, right aligned in the panes that OpenXWA has for them in the shield
  * image (Hud_UpdateShieldPercentLabels, hud.c). Blank without a shield generator, or while it is broken. */
 static void DrawShieldPercents(const TieCockpitScreens* screens, AeronDrawList2D* list, const TieSnapshot* snap) {
-	enum { PANE_X = 10, PANE_W = 43, FRONT_Y = 131, BACK_Y = 257, COLOR_TEXT = 0x43 };
+	enum { PANE_X = 10, PANE_W = 43, FRONT_Y = 131, BACK_Y = 257 };
 	const TieHudState* hud = &snap->hud;
 	if (!(hud->installed_subsystems & 0x800u) || !(hud->working_subsystems & 0x20u) || !screens->small_font.size)
 		return;
-	const Cell* c = &kCells[CELL_SHIELDS];
+	const Cell* c = &screens->cells[CELL_SHIELDS];
 	/* The panes count from the HUD's top left corner. */
 	const TieScreenTextOutput out = {
 		.list = list,
 		.snap = snap,
-		.x = c->origin_x + (c->image_w * 0.5f - c->anchor_x) * CELL_SCALE,
-		.y = c->origin_y + (c->image_h * 0.5f - (480.0f - c->anchor_y)) * CELL_SCALE,
+		.x = c->origin_x + (c->image_w * 0.5f - c->anchor_x) * c->scale,
+		.y = c->origin_y + (c->image_h * 0.5f - (480.0f - c->anchor_y)) * c->scale,
 		.area = c->area,
+		.zoom = c->scale / TIE_SCREEN_TEXT_IMAGE_SCALE,
 	};
 	for (int half = 0; half < 2; ++half) {
 		char text[8];
@@ -795,7 +841,7 @@ void TieCockpitScreens_RecordText(TieCockpitScreens* screens, AeronDrawList2D* l
 		screens->text_box_craft = craft;
 	}
 	if (Wants(want, screens->src_targeting_computer))
-		TieTargetScreen_RecordText(screens->target_screen, list, snap);
+		TieTargetScreen_RecordText(screens->target_screen, list, snap, &kTieTargetScreenCell);
 	for (int side = 0; side < TIE_TEXT_SCREEN_COUNT; ++side) {
 		const int source = screens->src_text_screens[side];
 		if (!Wants(want, source))
@@ -830,11 +876,142 @@ void TieCockpitScreens_RecordText(TieCockpitScreens* screens, AeronDrawList2D* l
 	if (!screens->small_font.size)
 		return;
 	if (Wants(want, screens->src_autosize_missiles)) {
-		DrawAllMissiles(screens, list, snap);
+		const TieScreenTextOutput out = SmallCell(list, snap, SMALL_MISSILES);
+		int start, end;
+		DrawAllMissiles(screens, &out, &start, &end);
+		GrowSmallBox(screens, &out, SMALL_MISSILES, start, end);
 		SetSmallSource(screens, frame, screens->src_autosize_missiles, SMALL_MISSILES);
 	}
 	if (Wants(want, screens->src_autosize_name)) {
-		DrawSmallText(screens, list, snap, SMALL_NAME, 0, hud->player_name);
+		const TieScreenTextOutput out = SmallCell(list, snap, SMALL_NAME);
+		GrowSmallBox(screens, &out, SMALL_NAME, 0, DrawSmallText(screens, &out, 0, hud->player_name));
 		SetSmallSource(screens, frame, screens->src_autosize_name, SMALL_NAME);
 	}
+}
+
+/* ---- The view without a cockpit ------------------------------------------------------------------------------- */
+
+/* The panels, all in the same colour: the instruments are drawn on them. */
+static void DrawPanels(const TieCockpitScreens* screens, AeronDrawList2D* list, const TieHudState* hud) {
+	/* As DrawPower tells whether there is a beam (hud_fixed.c:219). */
+	const int right_scope = hud->subsystem_active & 0x100u ? PANEL_RIGHT_SCOPE_BEAM : PANEL_RIGHT_SCOPE;
+	DrawHudPicture(screens, list, CELL_TOP, HUD_GROUP, PANEL_TOP_LEFT, 206.0f, 464.0f, 0.0f, PANEL_COLOR);
+	DrawHudPicture(screens, list, CELL_TOP, HUD_GROUP, PANEL_TOP_RIGHT, 434.0f, 464.0f, 0.0f, PANEL_COLOR);
+	/* The place that OpenXWA's importer gives it for TFTC (xwau_craft.c:1775-1783). */
+	if (!hud->training.active)
+		DrawHudPicture(screens, list, CELL_TOP, HUD_GROUP, PANEL_WARHEADS, 320.0f - 48.0f / 1.44f,
+					   480.0f - 16.0f / 1.44f, 0.0f, 0xffffffffu);
+	DrawHudPicture(screens, list, CELL_LEFT_POWER, HUD_GROUP, PANEL_LEFT_SCOPE, 55.0f, 433.0f, 0.0f, PANEL_COLOR);
+	DrawHudPicture(screens, list, CELL_RIGHT_POWER, HUD_GROUP, right_scope, 585.0f, 433.0f, 0.0f, PANEL_COLOR);
+	DrawHudPicture(screens, list, CELL_SHIELDS, HUD_GROUP, PANEL_SHIELDS, 38.0f, 338.0f, 0.0f, PANEL_COLOR);
+	if (hud->installed_subsystems & 0x10u)
+		DrawHudPicture(screens, list, CELL_BEAM, HUD_GROUP, PANEL_BEAM, 602.0f, 338.0f, 0.0f, PANEL_COLOR);
+	DrawHudPicture(screens, list, CELL_LASERS, HUD_GROUP, PANEL_TARGET, 320.0f, 62.0f, 0.0f, PANEL_COLOR);
+	if (!(hud->installed_subsystems & 2u) || !(hud->installed_subsystems & 4u))
+		return;
+	for (int g = 0; g < GunCount(hud); ++g) {
+		float x, y;
+		ChargeBarPlace(hud, g, &x, &y);
+		DrawHudPicture(screens, list, CELL_LASERS, HUD_GROUP, PANEL_LASER_BAR, x, y, 0.0f, PANEL_COLOR);
+	}
+}
+
+/* A number with the room of three digits, aligned to the right. Returns the x after it. */
+static int DrawThreeDigits(const TieCockpitScreens* screens, const TieScreenTextOutput* out, int x, int value) {
+	char text[8];
+	const int end = x + 3 * TieScreenText_Advance(&screens->small_font, '0');
+	if (value < 0)
+		return end; /* the game hasn't shown it yet */
+	snprintf(text, sizeof text, "%d", value > 999 ? 999 : value);
+	return DrawSmallText(screens, out, end - TieScreenText_Width(&screens->small_font, text), text);
+}
+
+/* The texts at the top (Hud_InitHUD for their places, Hud_UpdateHUDText for what they say): the speed over the throttle,
+ * the warheads, the craft's name over the mission's clock. The labels are TFTC-C's (STRINGS.TXT). */
+static void DrawTopTexts(const TieCockpitScreens* screens, AeronDrawList2D* list, const TieSnapshot* snap,
+						 float centre_x, float unit) {
+	enum { LEFT_X = -160, RIGHT_X = 100, UPPER_Y = 2, LOWER_Y = 11, ONE_BANK_X = -25, TWO_BANKS_X = -35 };
+	const TieHudState* hud = &snap->hud;
+	const TieScreenFont* font = &screens->small_font;
+	TieScreenTextOutput out = {
+		.list = list,
+		.snap = snap,
+		.x = centre_x + LEFT_X * unit,
+		.y = UPPER_Y * unit,
+		.zoom = unit / TIE_SCREEN_TEXT_IMAGE_SCALE,
+	};
+	/* The two values are in one column. The game stops updating them while the engines are broken. */
+	if (hud->working_subsystems & 0x40u) {
+		const int value_x = TieScreenText_Width(font, "Throttle ");
+		DrawSmallText(screens, &out, 0, "Speed");
+		DrawThreeDigits(screens, &out, value_x, hud->instruments[TIE_HUDI_SPEED_DIGITS].value);
+		out.y = LOWER_Y * unit;
+		DrawSmallText(screens, &out, 0, "Throttle");
+		DrawSmallText(screens, &out,
+					  DrawThreeDigits(screens, &out, value_x, hud->instruments[TIE_HUDI_THROTTLE_DIGITS].value), "%");
+	}
+	out.x = centre_x + RIGHT_X * unit;
+	out.y = UPPER_Y * unit;
+	DrawSmallText(screens, &out, 0, hud->player_name);
+	out.y = LOWER_Y * unit;
+	DrawSmallText(screens, &out, DrawSmallText(screens, &out, 0, "Time "), hud->mission_clock_text);
+	/* A training course has no warheads. */
+	if (hud->training.active)
+		return;
+	int start, end;
+	out.x = centre_x + (hud->missile_bank_count >= 2 ? TWO_BANKS_X : ONE_BANK_X) * unit;
+	DrawAllMissiles(screens, &out, &start, &end);
+}
+
+/* The letters of the four power gauges: lasers, shields, engines and beam, for the systems that the craft has
+ * (Hud_UpdateLeftSubsystemLabels, Hud_UpdateRightSubsystemLabels). */
+static void DrawPowerLetters(const TieCockpitScreens* screens, AeronDrawList2D* list, const TieSnapshot* snap,
+							 float right_x, float unit) {
+	static const struct {
+		uint16_t system;
+		bool right;
+		float y;
+		const char* text;
+	} kLetters[4] = { { 0x10u, false, 6.0f, "L" }, { 1u, false, 80.0f, "S" }, { 0x40u, true, 6.0f, "E" }, { 0x100u, true, 80.0f, "B" } };
+	enum { COLOR_LETTER = 0x42 };
+	for (int i = 0; i < 4; ++i)
+		if (snap->hud.subsystem_active & kLetters[i].system)
+			TieCockpitScreens_DrawReticleText(screens, list, snap, kLetters[i].right ? right_x - 14.0f * unit : 9.0f * unit,
+											  kLetters[i].y * unit, unit, 0, 0, kLetters[i].text, COLOR_LETTER);
+}
+
+void TieCockpitScreens_RecordHud(TieCockpitScreens* screens, AeronDrawList2D* list, const TieSnapshot* snap, int rt_w,
+								 int rt_h, float unit) {
+	if (!screens || !screens->ready || !list || !snap)
+		return;
+	/* The instruments keep their distance from the nearest corner, or from the middle of the edge (hud_layout.c). */
+	for (int i = 0; i < CELL_COUNT; ++i) {
+		Cell* c = &screens->hud_cells[i];
+		*c = kCells[i];
+		c->scale = unit;
+		c->area = (AeronRectI) { 0 };
+		const float x = c->anchor_x == 320.0f ? (float)rt_w * 0.5f
+						: c->anchor_x < 320.0f ? c->anchor_x * unit
+											   : (float)rt_w - (640.0f - c->anchor_x) * unit;
+		const float y = c->anchor_y < 240.0f ? (float)rt_h - c->anchor_y * unit : (480.0f - c->anchor_y) * unit;
+		c->origin_x = x - c->image_w * 0.5f * unit;
+		c->origin_y = y - c->image_h * 0.5f * unit;
+	}
+	screens->cells = screens->hud_cells;
+	DrawPanels(screens, list, &snap->hud);
+	DrawPower(screens, list, &snap->hud);
+	DrawShields(screens, list, &snap->hud, TieFlightCockpit3d_HullIcon(snap));
+	DrawShieldPercents(screens, list, snap);
+	DrawBeam(screens, list, &snap->hud);
+	DrawLasers(screens, list, &snap->hud);
+	if (screens->small_font.size) {
+		DrawTopTexts(screens, list, snap, (float)rt_w * 0.5f, unit);
+		DrawPowerLetters(screens, list, snap, (float)rt_w, unit);
+	}
+	/* The lasers' cell is the target display's image. */
+	const Cell* target = &screens->hud_cells[CELL_LASERS];
+	const TieTargetScreenPlace place = { target->origin_x, target->origin_y, unit, { 0 } };
+	TieTargetScreen_RecordGraphics(screens->target_screen, list, snap, &place);
+	TieTargetScreen_RecordText(screens->target_screen, list, snap, &place);
+	screens->cells = kCells;
 }

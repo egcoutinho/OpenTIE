@@ -7,6 +7,7 @@
 #include "tie_runtime/runtime/exports.h"
 #include "tie_runtime/snapshot/snapshot.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +23,13 @@
 #define PANE_X 8.0f
 #define PANE_Y 1.0f
 #define PANE_W 345
+
+const TieTargetScreenPlace kTieTargetScreenCell = {
+	TIE_TARGET_SCREEN_X,
+	TIE_TARGET_SCREEN_Y,
+	IMAGE_SCALE,
+	{ TIE_TARGET_SCREEN_X, TIE_TARGET_SCREEN_Y, TIE_TARGET_SCREEN_W, TIE_TARGET_SCREEN_H },
+};
 
 static const float kSource[4] = { 12.5f, 5.5f, 245.5f, 128.0f }; /* dc_sources[] "targeting_computer" */
 static const float kPicture[4] = { 58.0f, 12.0f, 140.0f, 114.0f }; /* x, y, w, h */
@@ -157,16 +165,18 @@ static void DrawTraining(const TieScreenTextOutput* out, const TieScreenFont* fo
 	}
 }
 
-void TieTargetScreen_RecordText(const TieTargetScreen* screen, AeronDrawList2D* list, const TieSnapshot* snap) {
+void TieTargetScreen_RecordText(const TieTargetScreen* screen, AeronDrawList2D* list, const TieSnapshot* snap,
+								const TieTargetScreenPlace* place) {
 	if (!screen || !screen->ready || !list || !snap)
 		return;
 	const TieHudState* hud = &snap->hud;
 	const TieScreenTextOutput out = {
 		.list = list,
 		.snap = snap,
-		.x = (float)TIE_TARGET_SCREEN_X + PANE_X * IMAGE_SCALE,
-		.y = (float)TIE_TARGET_SCREEN_Y + PANE_Y * IMAGE_SCALE,
-		.area = { TIE_TARGET_SCREEN_X, TIE_TARGET_SCREEN_Y, TIE_TARGET_SCREEN_W, TIE_TARGET_SCREEN_H },
+		.x = place->x + PANE_X * place->scale,
+		.y = place->y + PANE_Y * place->scale,
+		.area = place->area,
+		.zoom = place->scale / IMAGE_SCALE,
 	};
 	const TieScreenFont *large = &screen->large, *small = &screen->small;
 	if (hud->training.active) {
@@ -206,14 +216,16 @@ void TieTargetScreen_RecordText(const TieTargetScreen* screen, AeronDrawList2D* 
 
 /* ---- Picture -------------------------------------------------------------------------------------------------- */
 
-void TieTargetScreen_RecordGraphics(const TieTargetScreen* screen, AeronDrawList2D* list, const TieSnapshot* snap) {
+void TieTargetScreen_RecordGraphics(const TieTargetScreen* screen, AeronDrawList2D* list, const TieSnapshot* snap,
+									const TieTargetScreenPlace* place) {
 	TieTargetPicture picture;
 	if (!screen || !list || !snap || !TieFlightTargetDisplay_Picture(&picture))
 		return;
-	const float x = (float)TIE_TARGET_SCREEN_X + kPicture[0] * IMAGE_SCALE;
-	const float y = (float)TIE_TARGET_SCREEN_Y + kPicture[1] * IMAGE_SCALE;
-	const float w = kPicture[2] * IMAGE_SCALE, h = kPicture[3] * IMAGE_SCALE;
-	const AeronRectI area = { (int)x, (int)y, (int)w, (int)h };
+	const float x = place->x + kPicture[0] * place->scale;
+	const float y = place->y + kPicture[1] * place->scale;
+	const float w = kPicture[2] * place->scale, h = kPicture[3] * place->scale;
+	const int left = (int)floorf(x), top = (int)floorf(y);
+	const AeronRectI area = { left, top, (int)ceilf(x + w) - left, (int)ceilf(y + h) - top };
 	AeronDrawList2DSprite sprite = { 0 };
 	sprite.texture = picture.texture;
 	sprite.src_u1 = sprite.src_v1 = 1.0f;

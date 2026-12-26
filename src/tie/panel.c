@@ -337,7 +337,7 @@ void panel_updatepanel(void) {
 	if (pstate.hyperin_state)
 		return;
 
-	if (camera.pilotview == 0) {
+	if (camera.pilotview == 0 || TieHudSnapshot_FullHudView()) {
 		festring_setfontsize(2);
 		panel_updateradar();
 		panel_updatelasers();
@@ -3342,7 +3342,8 @@ void panel_Update3DCrtIfVisible(void) {
 			return;
 	}
 	if ((pstate.player_craft->status_flags & 4) != 0 && pstate.hyperin_state == 0 && mission.end_flag == 0 &&
-		camera.pilotview == 0 && (objects[pstate.object_idx].craft_ptr->working_subsystems & 1) != 0) {
+		(camera.pilotview == 0 || TieHudSnapshot_FullHudView()) &&
+		(objects[pstate.object_idx].craft_ptr->working_subsystems & 1) != 0) {
 		panel_update3Dcrt_tie98(instruments[2].x, instruments[2].y, instruments[2].param1,
 								instruments[2].param2, 1);
 	}

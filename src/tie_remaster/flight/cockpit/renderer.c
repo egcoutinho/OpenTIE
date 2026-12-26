@@ -2981,7 +2981,15 @@ static bool TieCockpitRenderer_EnsureScreenTargets(TieCockpitRenderer* cg) {
 	return true;
 }
 
-static void TieCockpitRenderer_AddRadarCircle(TieCockpitRenderer* cg, int slot_x, float x, float y,
+/* Where a radar goes in the target of the list. */
+typedef struct TieCockpitRadarPlace {
+	float x, y;          /* its centre */
+	float classic_pixel; /* the target pixels to a pixel of the classic radar */
+	float point;         /* and to one of the points that the blips' sizes are in */
+	AeronRectI area;     /* what it may draw to, 0 wide for all of the target */
+} TieCockpitRadarPlace;
+
+static void TieCockpitRenderer_AddRadarCircle(TieCockpitRenderer* cg, const AeronRectI* area, float x, float y,
 											  float diameter, float r, float g, float b) {
 	AeronDrawList2DRRect circle = { 0 };
 	circle.dst_x = x - diameter * 0.5f;
@@ -2994,37 +3002,73 @@ static void TieCockpitRenderer_AddRadarCircle(TieCockpitRenderer* cg, int slot_x
 	circle.fill_top[1] = circle.fill_bottom[1] = g;
 	circle.fill_top[2] = circle.fill_bottom[2] = b;
 	circle.fill_top[3] = circle.fill_bottom[3] = 1.0f;
-	circle.scissor = (AeronRectI) { slot_x, 0, SCREEN_SLOT, SCREEN_SLOT };
+	circle.scissor = *area;
 	AeronDrawList_AddRRect(cg->record_list, &circle);
 }
 
-/* Draws radar `idx` into its slot of the atlas the way OpenXWA draws it: the blips as filled circles of their
- * colour and the current target as a larger yellow circle over its blip. The scope art is not drawn: the cockpit's
- * .dc erases the sensor regions, and OpenXWA then skips those HUD.dat images (hud_fixed.c:1330-1332). */
-static void TieCockpitRenderer_CaptureRadar(TieCockpitRenderer* cg, int idx, int slot_x, const TieSnapshot* snap) {
+/* Draws radar `idx` the way OpenXWA draws it: the blips as filled circles of their colour and the current target as a
+ * larger yellow circle over its blip. */
+static void TieCockpitRenderer_DrawRadar(TieCockpitRenderer* cg, int idx, const TieCockpitRadarPlace* place,
+										 const TieSnapshot* snap) {
 	const int radar_id = idx == 0 ? TIE_HUDI_RADAR_LEFT : TIE_HUDI_RADAR_RIGHT;
-	if (!TieCockpitCommon_InstrumentActive(&snap->hud.instruments[radar_id]))
+	if (!TieCockpitCommon_InstrumentActive(&snap->hud.instruments[radar_id]) ||
+		!TieCockpitCommon_RadarWorking(&snap->hud) || snap->hud.radar_classic_radius == 0)
 		return;
-	const float half = (float)SCREEN_SLOT * 0.5f;
-	const int radius = (int)snap->hud.radar_classic_radius;
-	if (!TieCockpitCommon_RadarWorking(&snap->hud) || radius <= 0)
-		return;
-	/* Classic pixels to slot pixels: the ring (radius 44.5 of the 89 wide rectangle) is the radar's radius. */
-	const float k = half / ((float)radius + 0.5f);
-	const float cx = (float)slot_x + half, cy = half;
+	const float k = place->classic_pixel;
 	const TieHudBlip* blips = idx == 0 ? snap->hud.blips_left : snap->hud.blips_right;
 	const uint16_t count = idx == 0 ? snap->hud.blip_count_left : snap->hud.blip_count_right;
 	for (uint16_t b = 0; b < count; ++b) {
 		float r, g, bl;
 		TieScene2dSrgb_PalToLinearRgb(snap->palette[blips[b].color & 0xFFu], &r, &g, &bl);
-		TieCockpitRenderer_AddRadarCircle(cg, slot_x, cx + (float)blips[b].offset_x * k,
-										  cy + (float)blips[b].offset_y * k, SCREEN_BLIP_POINTS * SCREEN_POINT, r, g,
-										  bl);
+		TieCockpitRenderer_AddRadarCircle(cg, &place->area, place->x + (float)blips[b].offset_x * k,
+										  place->y + (float)blips[b].offset_y * k, SCREEN_BLIP_POINTS * place->point,
+										  r, g, bl);
 	}
 	if (snap->hud.bracket_present && snap->hud.bracket_radar_idx == idx)
-		TieCockpitRenderer_AddRadarCircle(cg, slot_x, cx + (float)snap->hud.bracket_offset_x * k,
-										  cy + (float)snap->hud.bracket_offset_y * k,
-										  SCREEN_TARGET_POINTS * SCREEN_POINT, 1.0f, 1.0f, 0.0f);
+		TieCockpitRenderer_AddRadarCircle(cg, &place->area, place->x + (float)snap->hud.bracket_offset_x * k,
+										  place->y + (float)snap->hud.bracket_offset_y * k,
+										  SCREEN_TARGET_POINTS * place->point, 1.0f, 1.0f, 0.0f);
+}
+
+/* Draws radar `idx` into its slot of the atlas. The scope art is not drawn: the cockpit's .dc erases the sensor regions,
+ * and OpenXWA then skips those HUD.dat images (hud_fixed.c:1330-1332). */
+static void TieCockpitRenderer_CaptureRadar(TieCockpitRenderer* cg, int idx, int slot_x, const TieSnapshot* snap) {
+	const float half = (float)SCREEN_SLOT * 0.5f;
+	const TieCockpitRadarPlace place = {
+		.x = (float)slot_x + half,
+		.y = half,
+		/* The ring (radius 44.5 of the 89 wide rectangle) is the radar's radius. */
+		.classic_pixel = half / ((float)snap->hud.radar_classic_radius + 0.5f),
+		.point = SCREEN_POINT,
+		.area = { slot_x, 0, SCREEN_SLOT, SCREEN_SLOT },
+	};
+	TieCockpitRenderer_DrawRadar(cg, idx, &place, snap);
+}
+
+/* Draws the instruments straight on the flight image, in the view without a cockpit. The radars are at 61,45 from the
+ * top corners, 42 HUD pixels in radius, and their points are the 1080th parts of the height (hud_fixed.c:591-670,
+ * hud_layout.c:15). */
+static void TieCockpitRenderer_DrawScreenHud(TieCockpitRenderer* cg, int rt_w, int rt_h, const TieSnapshot* snap) {
+	const float unit = TieCockpitCommon_HudUnit(rt_w, rt_h);
+	TieCockpitScreens_RecordHud(cg->screens, cg->record_list, snap, rt_w, rt_h, unit);
+	if (snap->hud.radar_classic_radius == 0)
+		return;
+	for (int idx = 0; idx < 2; ++idx) {
+		const TieCockpitRadarPlace place = {
+			.x = idx == 0 ? 61.0f * unit : (float)rt_w - 61.0f * unit,
+			.y = 45.0f * unit,
+			.classic_pixel = 42.0f * unit / (float)snap->hud.radar_classic_radius,
+			.point = (float)rt_h / 1080.0f,
+		};
+		TieCockpitRenderer_DrawRadar(cg, idx, &place, snap);
+	}
+}
+
+/* Loads the instruments' pictures and font on first use, outside any render pass. */
+static void TieCockpitRenderer_LoadScreens(TieCockpitRenderer* cg, AeronCommandBuffer* cmd) {
+	if (!cg->screens)
+		cg->screens = TieCockpitScreens_Create();
+	TieCockpitScreens_Prepare(cg->screens, cmd);
 }
 
 /* Draws the instruments that the 3D cockpit's screens show into the atlas and gives the scene the atlas and
@@ -3038,10 +3082,8 @@ static void TieCockpitRenderer_PrepareScreens(TieCockpitRenderer* cg, AeronComma
 	AeronScene3D* scene = cg->flight_gpu ? TieFlightRenderer_Scene(cg->flight_gpu) : NULL;
 	if (!model_sources || !scene || !TieCockpitRenderer_EnsureScreenTargets(cg))
 		return;
-	if (!cg->screens)
-		cg->screens = TieCockpitScreens_Create();
-	/* Loads the instrument pictures and the font outside any render pass; without them the radars still show. */
-	TieCockpitScreens_Prepare(cg->screens, cmd);
+	/* Without the pictures the radars still show. */
+	TieCockpitRenderer_LoadScreens(cg, cmd);
 
 	AeronSceneScreenFrame frame;
 	memset(&frame, 0, sizeof frame);
@@ -3132,10 +3174,14 @@ bool TieCockpitRenderer_Prepare(TieCockpitRenderer* cg, AeronCommandBuffer* cmd,
 		return TieCockpitRenderer_PrepareReplayPod(cg, cmd, rt_w, rt_h, snap);
 
 	/* View 18 hides the cockpit panel, not framebuffer-level flight HUD. The
-	 * Remastered 3D cockpit replaces the 2D art the same way. */
+	 * Remastered 3D cockpit replaces the 2D art the same way, and so does the
+	 * modern HUD in the view without a cockpit. */
+	const bool modern_hud = TieFlightCockpit3d_ModernHud(snap);
 	if (TieFlightCockpit3d_Active(snap))
 		TieCockpitRenderer_PrepareScreens(cg, cmd, snap);
-	if (snap->cockpit.view_idx == 18 || !snap->cockpit.view_name[0] || TieFlightCockpit3d_Active(snap)) {
+	else if (modern_hud)
+		TieCockpitRenderer_LoadScreens(cg, cmd);
+	if (snap->cockpit.view_idx == 18 || !snap->cockpit.view_name[0] || modern_hud) {
 		cg->pending_ready = TieCockpitRenderer_FlightHudRecordLists(cg, cmd, rt_w, rt_h, snap);
 		return cg->pending_ready;
 	}
@@ -3195,9 +3241,11 @@ static bool TieCockpitRenderer_FlightHudRecordLists(TieCockpitRenderer* cg, Aero
 	const bool look_1998 = (cg->flight_gpu != NULL) && TieFlightRenderer_UsesSceneModels(cg->flight_gpu);
 	TIE_GPU_MARKER(cmd, "Flight target box");
 	TieCockpitRenderer_DrawMainTargetBox(cg, cmd, NULL, NULL, rt_w, rt_h, snap, look_1998);
-	if (TieFlightCockpit3d_Active(snap)) {
+	if (TieFlightCockpit3d_ModernHud(snap)) {
 		TIE_GPU_MARKER(cmd, "Flight reticle");
 		TieCockpitReticle_Record(cg->screens, cg->before_pip_list, snap, rt_w, rt_h);
+		if (!TieFlightCockpit3d_Active(snap) && TieCockpitCommon_Flying(snap))
+			TieCockpitRenderer_DrawScreenHud(cg, rt_w, rt_h, snap);
 	}
 
 	cg->record_list = cg->after_pip_list;

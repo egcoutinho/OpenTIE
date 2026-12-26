@@ -57,6 +57,11 @@ static int16_t s_right_blip_offset_y[PANEL_NUM_BLIPS];
 static uint8_t s_bracket_radar;
 static int16_t s_bracket_offset_x;
 static int16_t s_bracket_offset_y;
+static bool s_full_hud_view;
+
+void TieHudSnapshot_SetFullHudView(bool on) { s_full_hud_view = on; }
+
+bool TieHudSnapshot_FullHudView(void) { return s_full_hud_view && camera.pilotview == 19; }
 
 void TieHudSnapshot_RecordPipCamera(uint16_t target_slot) {
 	s_pip_back_step_x = worldlocx - camera.x;

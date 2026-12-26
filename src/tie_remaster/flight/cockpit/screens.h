@@ -57,6 +57,12 @@ void TieCockpitScreens_RecordGraphics(TieCockpitScreens* screens, AeronDrawList2
 void TieCockpitScreens_RecordText(TieCockpitScreens* screens, AeronDrawList2D* list,
 								  const struct TieSnapshot* snap, uint64_t want, AeronSceneScreenFrame* frame);
 
+/* Draws the same instruments, without the radars, straight on the flight image, `rt_w` x `rt_h` pixels, for the view
+ * without a cockpit: where OpenXWA's HUD has them (hud_fixed.c), on TFTC's panels. `unit` is the target pixels to a
+ * pixel of the 640 x 480 HUD. The panels are left out when an older import doesn't have them. */
+void TieCockpitScreens_RecordHud(TieCockpitScreens* screens, AeronDrawList2D* list, const struct TieSnapshot* snap,
+								 int rt_w, int rt_h, float unit);
+
 #ifdef __cplusplus
 }
 #endif

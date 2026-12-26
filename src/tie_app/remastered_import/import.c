@@ -759,6 +759,10 @@ static const struct {
 	 * 173 to 176, and in the Missile Boat 81, 82 and 89 to 92. */
 	{ 12000, 6065 }, { 12000, 6066 }, { 12000, 6073 }, { 12000, 6074 }, { 12000, 6075 }, { 12000, 6076 },
 	{ 12000, 5381 }, { 12000, 5382 }, { 12000, 5389 }, { 12000, 5390 }, { 12000, 5391 }, { 12000, 5392 },
+	/* The panels behind the instruments, for the view without a cockpit (:195-228, 419-503): the top one's halves and
+	 * the warheads' icon, the scopes, the shield's, the beam's, the target display's and the box of a laser's bar. */
+	{ 12000, 2700 }, { 12000, 2800 }, { 12000, 4900 }, { 12000, 4500 }, { 12000, 4600 }, { 12000, 400 },
+	{ 12000, 4300 }, { 12000, 4400 }, { 12000, 1100 }, { 12000, 2300 },
 	/* The outlines of the craft that have a 3D cockpit: the TIE Fighter, Interceptor, Bomber, Avenger (the
 	 * TIE Advanced slot in TFTC-C), Defender, Missile Boat and Assault Gunboat. */
 	{ 26000, 500 }, { 26000, 600 }, { 26000, 700 }, { 26000, 800 }, { 26000, 900 }, { 26000, 1200 },

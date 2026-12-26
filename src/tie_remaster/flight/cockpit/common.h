@@ -44,6 +44,19 @@ static inline bool TieCockpitCommon_LaserIsUpper(const TieHudState* hud, int gun
 	return true;
 }
 
+/* Whether the pilot flies the craft: the modern HUD shows only then. */
+static inline bool TieCockpitCommon_Flying(const TieSnapshot* snap) {
+	return snap->scene_kind == TIE_SCENE_FLIGHT && snap->flight_screen == TIE_FLIGHT_SCREEN_NORMAL &&
+		   !snap->replay_pod.active && snap->hyperspace.phase == 0 && snap->hud.hull_max > 0 &&
+		   snap->hud.hull_damage < snap->hud.hull_max;
+}
+
+/* The pixels of the target to a pixel of OpenXWA's 640 x 480 HUD (hud_layout.c:70, 150-154). */
+static inline float TieCockpitCommon_HudUnit(int rt_w, int rt_h) {
+	const float unit_h = (float)rt_h / 600.0f, unit_w = (float)rt_w / 800.0f;
+	return unit_h < unit_w ? unit_h : unit_w;
+}
+
 /* panel.c branches layout widths on TIE_FLIGHT_RES_VGA vs SVGA. */
 static inline bool TieCockpitCommon_IsSvga(const TieSnapshot* snap) { return snap->cockpit.classic_w >= 600; }
 
