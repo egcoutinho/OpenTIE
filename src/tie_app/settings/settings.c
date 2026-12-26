@@ -1172,6 +1172,18 @@ static void TieSettings_AudioPage(AeronUiContext* ui) {
 	TieSettings_LaunchRestartNotice(ui);
 }
 
+/* A page that can be taller than the window. The rows below it stay in view: the
+ * tab ending, the error, the separator and the Close row. */
+static void TieSettings_ScrollPage(AeronUiContext* ui, const char* id, void (*page)(AeronUiContext*)) {
+	float footer_reserve = 83.0f;
+	if (g_settings.error[0])
+		footer_reserve += AeronUi_MeasureHelpHeight(ui, g_settings.error, 0.0f) + 10.0f;
+	if (AeronUi_BeginScroll(ui, id, AeronUi_AvailableHeight(ui) - footer_reserve)) {
+		page(ui);
+		AeronUi_EndScroll(ui);
+	}
+}
+
 static void TieSettings_DrawExitConfirmation(AeronUiContext* ui) {
 	if (!AeronUi_BeginModal(ui, "EXIT GAME", &g_settings.exit_confirmation_open, NULL))
 		return;
@@ -1207,19 +1219,11 @@ void TieSettings_Frame(const AeronInputSnapshot* input, float dt_seconds) {
 			TieKeyboardSettings_CancelCapture(&g_settings.keyboard, g_settings.ui);
 		}
 		if (g_settings.page == SETTINGS_PAGE_GAME)
-			TieSettings_GamePage(g_settings.ui);
-		else if (g_settings.page == SETTINGS_PAGE_VIDEO) {
-			/* Keep the tab ending, separator and Close row outside the scroll view. */
-			const float footer_reserve = 83.0f;
-			const float scroll_height = AeronUi_AvailableHeight(g_settings.ui) - footer_reserve;
-			if (AeronUi_BeginScroll(g_settings.ui, "Video Settings", scroll_height)) {
-				TieSettings_VideoPage(g_settings.ui);
-				if (g_settings.error[0])
-					AeronUi_Error(g_settings.ui, g_settings.error);
-				AeronUi_EndScroll(g_settings.ui);
-			}
-		} else if (g_settings.page == SETTINGS_PAGE_AUDIO)
-			TieSettings_AudioPage(g_settings.ui);
+			TieSettings_ScrollPage(g_settings.ui, "Game Settings", TieSettings_GamePage);
+		else if (g_settings.page == SETTINGS_PAGE_VIDEO)
+			TieSettings_ScrollPage(g_settings.ui, "Video Settings", TieSettings_VideoPage);
+		else if (g_settings.page == SETTINGS_PAGE_AUDIO)
+			TieSettings_ScrollPage(g_settings.ui, "Audio Settings", TieSettings_AudioPage);
 		else if (g_settings.page == SETTINGS_PAGE_CONTROLLER) {
 			AeronUi_PushId(g_settings.ui, SETTINGS_PAGE_CONTROLLER);
 			TieControllerSettings_Draw(&g_settings.controller, g_settings.ui, input);
@@ -1229,9 +1233,9 @@ void TieSettings_Frame(const AeronInputSnapshot* input, float dt_seconds) {
 			TieKeyboardSettings_Draw(&g_settings.keyboard, g_settings.ui);
 			AeronUi_PopId(g_settings.ui);
 		} else if (g_settings.page == SETTINGS_PAGE_MOUSE)
-			TieSettings_MousePage(g_settings.ui);
+			TieSettings_ScrollPage(g_settings.ui, "Mouse Settings", TieSettings_MousePage);
 		AeronUi_EndTabBar(g_settings.ui);
-		if (g_settings.page != SETTINGS_PAGE_VIDEO && g_settings.error[0])
+		if (g_settings.error[0])
 			AeronUi_Error(g_settings.ui, g_settings.error);
 		AeronUi_Separator(g_settings.ui);
 		if (g_settings.page == SETTINGS_PAGE_GAME) {
