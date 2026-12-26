@@ -213,6 +213,7 @@ void fsfx_UpdatePlayerEngineSound(void) {
 		}
 		if (previous_id != UINT16_MAX && lolevel_ImGetParam_tie98(previous_id, 0x100) != 0)
 			(void)lolevel_ImStopSound_tie98(previous_id);
+		TieTftcSounds_StopEngine();
 		return;
 	}
 
@@ -222,6 +223,7 @@ void fsfx_UpdatePlayerEngineSound(void) {
 	if (!craft || pstate.hyperin_state == 1 || !(craft->status_flags & 0x0040u)) {
 		if (lolevel_ImGetParam_tie98(sound_id, 0x100) != 0)
 			(void)lolevel_ImStopSound_tie98(sound_id);
+		TieTftcSounds_StopEngine();
 		return;
 	}
 
@@ -231,6 +233,12 @@ void fsfx_UpdatePlayerEngineSound(void) {
 	frequency = (int)(base_frequency + 55u * (q16 / 655u));
 	original_volume = 48 * inflight_sound_vol / 15;
 	volume = original_volume * profile->player_engine_sound_volume_percent / 100;
+	/* In Remastered mode, TFTC-C's engine for the player's craft plays instead. */
+	if (TieTftcSounds_PlayEngine((uint8_t)species, (int)(q16 / 655u), (float)volume / 48.0f)) {
+		if (lolevel_ImGetParam_tie98(sound_id, 0x100) != 0)
+			(void)lolevel_ImStopSound_tie98(sound_id);
+		return;
+	}
 	name = TieFlightSound_Name(sound_id);
 	if (!name)
 		return;
@@ -686,6 +694,14 @@ int8_t fsfx_triggersfx(uint16_t sound_id, uint16_t src_obj) {
 		TieTftcSounds_Play(sound_id, objects[src_obj].ship_type_override, (uint16_t)objects[src_obj].self_idx,
 						   (float)vol_buf / (float)fullvolume[sound_id], pan, priority))
 		return 1;
+	/* The same for the fly-bys, 42..47, and the player's hyperspace jump, 48..50,
+	 * which has no source object. */
+	if (sound_id >= 42 && sound_id <= 50) {
+		const uint16_t craft = src_obj == 0xFFFF ? pstate.object_idx : src_obj;
+		if (craft < NUM_OBJECTS && TieTftcSounds_Play(sound_id, (uint8_t)objects[craft].ship_idx, src_obj,
+													  (float)vol_buf / (float)fullvolume[sound_id], pan, priority))
+			return 1;
+	}
 #endif
 
 	if (lolevel_ImGetParam(sound_id, IM_PARAM_IS_PLAYING)) {
@@ -1053,6 +1069,14 @@ void fsfx_checktieflyby(void) {
 			case 13:
 				flyby_sound = 46;
 				break;
+#ifdef TIE_MODERN
+			default:
+				/* No original sound. In Remastered mode, TFTC-C has one for some
+				 * of these. 47 is a fly-by that the game never plays. */
+				if (TieTftcSounds_HasFlyBy((uint8_t)species))
+					flyby_sound = 47;
+				break;
+#endif
 		}
 		if (flyby_sound == (uint16_t)-1)
 			continue;

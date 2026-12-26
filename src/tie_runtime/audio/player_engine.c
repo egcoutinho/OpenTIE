@@ -4,6 +4,7 @@
 
 #include "tie/frontend_sound_tie98.h"
 #include "tie/fsfx.h"
+#include "tie_runtime/audio/tftc_sounds.h"
 
 void TiePlayerEngineSound_StopActive(void) {
 	static const uint16_t sound_ids[] = {
@@ -14,4 +15,5 @@ void TiePlayerEngineSound_StopActive(void) {
 		if (lolevel_ImGetParam_tie98(sound_ids[index], 0x100) != 0)
 			(void)lolevel_ImStopSound_tie98(sound_ids[index]);
 	}
+	TieTftcSounds_StopEngine();
 }

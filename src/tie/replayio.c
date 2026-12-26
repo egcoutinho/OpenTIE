@@ -7,6 +7,7 @@
 #include "tie_runtime/storage/mission_records.h"
 #endif
 #include "tie_runtime/audio/config.h"
+#include "tie_runtime/audio/tftc_sounds.h"
 #include "tie_runtime/diagnostics/diagnostics.h"
 #include "tie_runtime/display/classic_display.h"
 #include "tie_runtime/display/classic_framebuffer.h"
@@ -552,6 +553,10 @@ void replayio_replayscreen(void) {
 			fsfx_UpdatePlayerEngineSound();
 			mapflag = saved_mapflag;
 		}
+#ifdef TIE_MODERN
+		/* Or they would go on where they were when the film plays. */
+		TieTftcSounds_StopAll();
+#endif
 		replayvolume = (int16_t)hilevel_ImGetMasterVol();
 		hilevel_ImSetMasterVol(0);
 		lolevel_ImPause();

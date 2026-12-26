@@ -32,6 +32,17 @@ void TieTftcSounds_Load(void);
  * TFTC-C has no such sound. */
 bool TieTftcSounds_Play(uint16_t sound_id, uint8_t species, uint16_t source, float level, int pan, int priority);
 
+/* Whether TFTC-C's sounds play and have one for a ship like this flying by.
+ * It has them for more ships than TIE, such as shuttles and transports. */
+bool TieTftcSounds_HasFlyBy(uint8_t species);
+
+/* Plays the engine of the player's ship in a loop, or changes how it sounds
+ * when it already plays. Call it once per game frame. `throttle` is 0 to 100,
+ * and `level` the original's volume divided by its full volume. Returns false
+ * when the original engine has to play, as TieTftcSounds_Play does. */
+bool TieTftcSounds_PlayEngine(uint8_t species, int throttle, float level);
+void TieTftcSounds_StopEngine(void);
+
 /* Once per frame: follows the sound volume, and holds the sounds while the
  * game is paused. */
 void TieTftcSounds_Update(void);
