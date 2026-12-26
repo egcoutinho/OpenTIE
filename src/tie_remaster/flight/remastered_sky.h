@@ -23,6 +23,7 @@ extern "C" {
 #endif
 
 typedef struct TieRemasteredSkyChoice {
+	char key[16];      /* the mission that the sky belongs to, which is another one for a stand-in */
 	char path[96];     /* relative to the cache folder, for example "skyboxes/d-34-1.ktx2" */
 	float rotation[3]; /* yaw, pitch, roll in degrees, each in [0, 360) */
 	float intensity;

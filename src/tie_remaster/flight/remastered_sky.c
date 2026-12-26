@@ -96,6 +96,7 @@ static bool TieRemasteredSky_Lookup(const char* key, TieRemasteredSkyChoice* out
 		if (snprintf(path, sizeof path, "skyboxes/%s", e->file) >= (int)sizeof path ||
 			!AeronVfs_Exists(g_sky.vfs, AERON_VFS_ROOT_ASSET, path))
 			return false;
+		memcpy(out->key, e->key, sizeof out->key);
 		memcpy(out->path, path, sizeof out->path);
 		for (int a = 0; a < 3; ++a)
 			out->rotation[a] = AeronEnvironment_NormalizeDegrees(e->rotation[a]);

@@ -9,7 +9,7 @@
  *   TFRemastered/
  *     remastered.yaml   written last; its presence marks a complete import
  *     Music/            the TFTC-C soundtrack, copied as it is
- *     skyboxes/         one KTX2 cube for each sky, and missions.tsv
+ *     skyboxes/         one KTX2 cube for each sky, missions.tsv and suns.tsv
  *     explosions/       one flat flipbook for each big explosion (group_<n>.yaml and its two KTX2
  *                       files), and explosions.tsv
  *     cockpits/         one cooked GLB for each craft's 3D cockpit, with its Dynamic Cockpit screens

@@ -18,6 +18,7 @@
 #include "xwau_cube_faces.h"
 #include "xwau_dat.h"
 #include "xwau_library.h"
+#include "xwau_mat.h"
 #include "xwau_names.h"
 #include "xwau_skyboxes.h"
 
@@ -45,6 +46,7 @@
 #define TIE_REMASTER_SKY_INTENSITY 2.0f
 #define TIE_REMASTER_SKY_MAX_FACE 2048
 #define TIE_REMASTER_MAX_MISSIONS 256
+#define TIE_REMASTER_MAX_SUNS 4
 /* TFTC-C's explosion pictures play one every 64 ms, as OpenXWA's importer bakes them. */
 #define TIE_REMASTER_EXPLOSION_FPS 15.625
 /* The share of a big picture's side, from each edge, that fades out. */
@@ -202,11 +204,20 @@ static bool ImportMusic(const char* source, const char* target, TieRemasterImpor
 
 /* ---- Skyboxes --------------------------------------------------------------- */
 
+typedef struct SkySun {
+	int group;          /* the image group of the backdrop, 9001 to 9010 */
+	float direction[3]; /* in the world; not normalized */
+	float size;
+	float light; /* how much light it gives, to find the brightest */
+} SkySun;
+
 typedef struct SkyMission {
 	char key[16];     /* "b1m1" */
 	char cube[96];    /* "d-34-1": the cube folder's name, in lower case */
 	char folder[TIE_REMASTER_PATH_MAX];
 	float rotation[3]; /* yaw, pitch, roll, in degrees */
+	SkySun suns[TIE_REMASTER_MAX_SUNS]; /* the brightest first */
+	int sun_count;
 	bool baked;
 } SkyMission;
 
@@ -217,6 +228,124 @@ static bool MissionKey(const char* lower_name, char* key, size_t cap) {
 		return false;
 	snprintf(key, cap, "b%dm%d", battle, mission);
 	return true;
+}
+
+/* The flight groups of an XWA mission file (YOGEME documents the format). Backdrops are flight groups too: a sun has
+ * its light's colour as its name, its light's strength as its cargo, and its size as its special cargo. */
+#define XWA_MISSION_PLATFORM 18
+#define XWA_MISSION_REGIONS 4
+#define XWA_FG_FIRST 0x23F0
+#define XWA_FG_SIZE 0xE3E
+#define XWA_FG_NAME 0
+#define XWA_FG_CARGO 40
+#define XWA_FG_SPECIAL_CARGO 60
+#define XWA_FG_TEXT_LENGTH 20
+#define XWA_FG_START 0xD8A /* x, y, z */
+#define XWA_FG_START_REGION 0xDAA
+#define XWA_FG_BACKDROP 0xE12 /* 0 for a craft */
+#define XWA_BACKDROP_SUN_FIRST 84 /* image group 9001 */
+#define XWA_BACKDROP_SUN_LAST 93
+
+static int ReadU16(const uint8_t* p) { return p[0] | p[1] << 8; }
+static int ReadS16(const uint8_t* p) { return (int16_t)ReadU16(p); }
+
+/* The numbers at the start of a flight group's text. Returns how many there are, up to 3. */
+static int ReadNumbers(const uint8_t* text, float out[3]) {
+	char copy[XWA_FG_TEXT_LENGTH + 1];
+	memcpy(copy, text, XWA_FG_TEXT_LENGTH);
+	copy[XWA_FG_TEXT_LENGTH] = '\0';
+	const int count = sscanf(copy, "%f %f %f", &out[0], &out[1], &out[2]);
+	return count > 0 ? count : 0;
+}
+
+static SkySun ReadSun(const uint8_t* fg, int backdrop) {
+	SkySun sun = { .group = 9001 + backdrop - XWA_BACKDROP_SUN_FIRST, .size = 1.0f };
+	/* The file's y points the other way from the world's. */
+	sun.direction[0] = (float)ReadS16(fg + XWA_FG_START);
+	sun.direction[1] = -(float)ReadS16(fg + XWA_FG_START + 2);
+	sun.direction[2] = (float)ReadS16(fg + XWA_FG_START + 4);
+	float n[3], strength[3];
+	if (ReadNumbers(fg + XWA_FG_SPECIAL_CARGO, n) > 0)
+		sun.size = n[0];
+	if (ReadNumbers(fg + XWA_FG_NAME, n) == 3 && ReadNumbers(fg + XWA_FG_CARGO, strength) > 0)
+		sun.light = strength[0] * (0.2126f * n[0] + 0.7152f * n[1] + 0.0722f * n[2]);
+	return sun;
+}
+
+/* Finds the region of the mission file `path` where the battle is, and the suns there. TFTC-C puts the base that the
+ * player takes off from in a region of its own, often the first one; the original mission is the region that holds the
+ * most flight groups. Returns 0, the first region, when the file can't be read. */
+static int ReadBattleRegion(const char* path, SkySun suns[TIE_REMASTER_MAX_SUNS], int* sun_count) {
+	*sun_count = 0;
+	size_t size = 0;
+	uint8_t* bytes = (uint8_t*)ReadWholeFile(path, &size);
+	const int groups = bytes && size >= 4 && ReadU16(bytes) == XWA_MISSION_PLATFORM ? ReadU16(bytes + 2) : 0;
+	if (groups == 0 || size < XWA_FG_FIRST + (size_t)groups * XWA_FG_SIZE) {
+		free(bytes);
+		return 0;
+	}
+	int craft[XWA_MISSION_REGIONS] = { 0 };
+	for (int i = 0; i < groups; ++i) {
+		const uint8_t* fg = bytes + XWA_FG_FIRST + (size_t)i * XWA_FG_SIZE;
+		if (ReadU16(fg + XWA_FG_BACKDROP) == 0 && fg[XWA_FG_START_REGION] < XWA_MISSION_REGIONS)
+			++craft[fg[XWA_FG_START_REGION]];
+	}
+	int region = 0;
+	for (int r = 1; r < XWA_MISSION_REGIONS; ++r)
+		if (craft[r] > craft[region])
+			region = r;
+	for (int i = 0; i < groups && *sun_count < TIE_REMASTER_MAX_SUNS; ++i) {
+		const uint8_t* fg = bytes + XWA_FG_FIRST + (size_t)i * XWA_FG_SIZE;
+		const int backdrop = ReadU16(fg + XWA_FG_BACKDROP);
+		if (backdrop < XWA_BACKDROP_SUN_FIRST || backdrop > XWA_BACKDROP_SUN_LAST ||
+			fg[XWA_FG_START_REGION] != region)
+			continue;
+		const SkySun sun = ReadSun(fg, backdrop);
+		int at = (*sun_count)++;
+		for (; at > 0 && suns[at - 1].light < sun.light; --at)
+			suns[at] = suns[at - 1];
+		suns[at] = sun;
+	}
+	free(bytes);
+	return region;
+}
+
+/* The colour of the rays of a sun: `Light` in the material of its picture. White when it has none. */
+static void SunTint(const char* source, int group, float out[3]) {
+	char texture[32], rel[64], path[TIE_REMASTER_PATH_MAX];
+	snprintf(texture, sizeof texture, "dat-%d-%d", group, 1100 + 100 * (group - 9001));
+	snprintf(rel, sizeof rel, "Materials/%s.mat", texture);
+	out[0] = out[1] = out[2] = 1.0f;
+	if (!Xwau_FindFile(source, rel, path, sizeof path))
+		return;
+	XwauMatParams defaults;
+	XwauMat_CodeDefaults(&defaults);
+	XwauMatFile* file = XwauMat_Load(path, &defaults);
+	if (!file)
+		return;
+	const XwauMatParams* material = XwauMat_Find(file, texture);
+	if (material && material->has_light)
+		memcpy(out, material->light, 3 * sizeof *out);
+	XwauMat_Free(file);
+}
+
+/* Writes the suns of the missions whose sky was baked (remastered_suns.h describes the file). */
+static bool WriteSuns(const char* path, const char* source, const SkyMission* missions, int count) {
+	FILE* f = fopen(path, "wb");
+	if (!f)
+		return false;
+	fprintf(f, "# key x y z size red green blue (written by the Remastered importer)\n");
+	for (int i = 0; i < count; ++i) {
+		for (int s = 0; missions[i].baked && s < missions[i].sun_count; ++s) {
+			const SkySun* sun = &missions[i].suns[s];
+			float tint[3];
+			SunTint(source, sun->group, tint);
+			fprintf(f, "%s %g %g %g %g %g %g %g\n", missions[i].key, (double)sun->direction[0],
+					(double)sun->direction[1], (double)sun->direction[2], (double)sun->size, (double)tint[0],
+					(double)tint[1], (double)tint[2]);
+		}
+	}
+	return fclose(f) == 0;
 }
 
 /* The baker's name: lower-case letters, digits, '.' and '_'. */
@@ -278,12 +407,13 @@ static bool BakeCube(const char* folder, const char* cube, const char* sky_dir, 
 static bool ImportSkyboxes(const char* source, const char* target, int jobs, TieRemasterImportProgress* progress,
 						   int* cubes, int* listed, int* skipped) {
 	char missions_dir[TIE_REMASTER_PATH_MAX], sky_dir[TIE_REMASTER_PATH_MAX], work_dir[TIE_REMASTER_PATH_MAX],
-		tsv[TIE_REMASTER_PATH_MAX];
+		tsv[TIE_REMASTER_PATH_MAX], suns_tsv[TIE_REMASTER_PATH_MAX];
 	if (!Xwau_FindDir(source, "Missions", missions_dir, sizeof missions_dir))
 		return Fail(progress, "The TFTC-C folder has no Missions folder.");
 	if (!PathFormat(sky_dir, sizeof sky_dir, "%s/skyboxes", target) ||
 		!PathFormat(work_dir, sizeof work_dir, "%s/.work", sky_dir) ||
-		!PathFormat(tsv, sizeof tsv, "%s/missions.tsv", sky_dir) || !MakeDirs(work_dir))
+		!PathFormat(tsv, sizeof tsv, "%s/missions.tsv", sky_dir) ||
+		!PathFormat(suns_tsv, sizeof suns_tsv, "%s/suns.tsv", sky_dir) || !MakeDirs(work_dir))
 		return Fail(progress, "Could not create %s. Check that the destination can be written to.", sky_dir);
 
 	SkyMission* missions = calloc(TIE_REMASTER_MAX_MISSIONS, sizeof *missions);
@@ -302,22 +432,29 @@ static bool ImportSkyboxes(const char* source, const char* target, int jobs, Tie
 		XwauSection section;
 		if (!XwauSection_ReadMission(source, base, "SkyBoxes", XWAU_RULES_CPP, &section))
 			continue;
-		/* A mission of the original game has one region, the first. Its sky
-		 * is Region0's cube when that loads, and AllRegions' otherwise, as
-		 * the XWA Upgrade does (xwau_skyboxes.h). */
-		static const char* const kPrefixes[] = { "Region0", "AllRegions" };
+		/* The sky is that of the region where the battle is, when its cube
+		 * loads, and AllRegions' otherwise, as the XWA Upgrade does
+		 * (xwau_skyboxes.h). B11M5 names neither, only the first region's. */
+		char mission_rel[320], mission_path[TIE_REMASTER_PATH_MAX], battle_prefix[16];
+		snprintf(mission_rel, sizeof mission_rel, "%s.tie", base);
+		int region = 0;
+		m->sun_count = 0;
+		if (Xwau_FindFile(source, mission_rel, mission_path, sizeof mission_path))
+			region = ReadBattleRegion(mission_path, m->suns, &m->sun_count);
+		snprintf(battle_prefix, sizeof battle_prefix, "Region%d", region);
+		const char* const prefixes[] = { battle_prefix, "AllRegions", "Region0" };
 		bool found = false, named = false;
 		float xyz[3] = { 0 };
-		for (size_t k = 0; k < sizeof kPrefixes / sizeof kPrefixes[0] && !found; ++k) {
+		for (size_t k = 0; k < sizeof prefixes / sizeof prefixes[0] && !found; ++k) {
 			char key[48], written[TIE_REMASTER_PATH_MAX], paths[6][XWAU_CUBE_FACE_PATH_MAX];
-			XwauSection_Text(&section, kPrefixes[k], written, sizeof written);
+			XwauSection_Text(&section, prefixes[k], written, sizeof written);
 			if (!written[0])
 				continue;
 			named = true;
 			if (!Xwau_FindDir(source, written, m->folder, sizeof m->folder) || !XwauCubeFaces_Find(m->folder, paths))
 				continue;
 			for (int axis = 0; axis < 3; ++axis) {
-				snprintf(key, sizeof key, "%sRotation%c", kPrefixes[k], 'X' + axis);
+				snprintf(key, sizeof key, "%sRotation%c", prefixes[k], 'X' + axis);
 				xyz[axis] = XwauSection_FloatOr(&section, key, 0.0f);
 			}
 			found = true;
@@ -383,6 +520,8 @@ static bool ImportSkyboxes(const char* source, const char* target, int jobs, Tie
 				++*listed;
 			}
 			fclose(f);
+			if (!WriteSuns(suns_tsv, source, missions, count))
+				ok = Fail(progress, "Could not write %s.", suns_tsv);
 		}
 	}
 	RemoveTree(work_dir);

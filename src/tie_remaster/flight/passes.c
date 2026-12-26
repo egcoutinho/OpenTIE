@@ -17,6 +17,7 @@
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/flight/remastered_ships.h"
 #include "tie_remaster/flight/remastered_sky.h"
+#include "tie_remaster/flight/remastered_suns.h"
 #include "tie_remaster/flight/render_math.h"
 #include "tie_remaster/flight/renderer_internal.h"
 #include "tie_remaster/flight/sprite_cache.h"
@@ -141,6 +142,7 @@ void TieFlightRenderer_ReleaseSkybox(TieFlightRenderer* g) {
 	g->sky_definitions = NULL;
 	g->sky_environment = NULL;
 	g->sky_tftc = false;
+	TieRemasteredSuns_Clear();
 }
 
 /* The catalog skybox is required by its package, so its failure is fatal. A
@@ -210,6 +212,12 @@ static void TieFlightRenderer_LoadSkybox(TieFlightRenderer* g, AeronCommandBuffe
 		const char* reason = prepared ? AeronEnvironmentLibrary_FailureReason(g->sky_library, 0) : NULL;
 		TieFlightRenderer_SkyboxFail(g, full, reason ? reason : "cannot prepare the skybox", fatal);
 	}
+}
+
+/* The direction to the light of the ships and the 3D cockpit: the TFTC sky's sun, or the game's own light. */
+static const float* TieFlightRenderer_LightDirection(const TieSnapshot* snap) {
+	const float* sun = TieRemasteredSuns_LightDirection();
+	return sun ? sun : snap->directional_dir;
 }
 
 /* ===== Per-frame driver ============================================== */
@@ -289,6 +297,7 @@ static void TieFlightRenderer_RefreshSkybox(TieFlightRenderer* g, AeronCommandBu
 									 choice.intensity, /*fatal=*/false);
 		if (g->sky_environment) {
 			g->sky_tftc = true;
+			TieRemasteredSuns_Load(choice.key);
 			Aeron_LogInfo("tie.remastered", "TFTC sky %s for mission %s (rotation %.1f %.1f %.1f, intensity %g)",
 						  choice.path, snap->mission_name, (double)choice.rotation[0],
 						  (double)choice.rotation[1], (double)choice.rotation[2], (double)choice.intensity);
@@ -595,7 +604,7 @@ static bool TieFlightRenderer_PreparePip(TieFlightRenderer* g, AeronCommandBuffe
 		if (!TieFlightPointLights_ConfigureScene(g->pip_scene))
 			return false;
 		TieFlightPbrPassUniforms pbr;
-		TieFlightPbr_BuildPassUniforms(&pbr, snap->directional_dir, NULL);
+		TieFlightPbr_BuildPassUniforms(&pbr, TieFlightRenderer_LightDirection(snap), NULL);
 		AeronScene_SetFrameUniformData(g->pip_scene, AERON_SHADER_STAGE_FRAGMENT, 1, &pbr, sizeof pbr);
 		AeronScene_SetPbrDebugViews(g->pip_scene,
 									pbr.debug_isolate_term != 0.0f || pbr.spec_geom_adapt == 0.0f);
@@ -967,17 +976,18 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 		TieFlightPointLights_DerivePrimaryView(&point_frame, curr, curr->camera.world_pos);
 
 	/* The classic and XvT styles intentionally retain their original
-	 * unshadowed presentation. Full HD uses the snapshot's normalized
+	 * unshadowed presentation. Full HD uses the normalized
 	 * surface-to-light direction. Scene instances are local to the current
 	 * camera origin while cascade snapping retains its absolute position. */
+	const float* light_dir = TieFlightRenderer_LightDirection(curr);
 	if (hd_full && g->shadows.enabled) {
 		const TieFlightShadowSettings* settings = &g->shadows;
 		const AeronSceneDirectionalShadowDesc shadow = {
 				.enabled = 1,
 				.light_dir = {
-						curr->directional_dir[0],
-						curr->directional_dir[1],
-						curr->directional_dir[2],
+						light_dir[0],
+						light_dir[1],
+						light_dir[2],
 				},
 				.world_origin = { (double)fcam.origin_world[0], (double)fcam.origin_world[1],
 								  (double)fcam.origin_world[2] },
@@ -1006,7 +1016,10 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 
 	/* Sky: phase/backdrop selection stays game-side; Aeron draws it first in
 	 * the color pass. Intensity 1.0 = the old exposure 1.0. NULL = no sky. */
-	AeronScene_SetSkyEnvironment(g->scene, TieFlightRenderer_SelectSkyEnvironment(g, curr));
+	const AeronPreparedEnvironment* sky = TieFlightRenderer_SelectSkyEnvironment(g, curr);
+	AeronScene_SetSkyEnvironment(g->scene, sky);
+	if (sky && g->sky_tftc)
+		TieRemasteredSuns_Submit(g->scene, fcam.camera.pos, (double)g->explosion_clock_us * 1.0e-6);
 
 	/* Normalize the retained snapshot displacement to OpenXWA's 32 ms
 	 * reference frame so a configured shutter has the same exposure at every
@@ -1089,7 +1102,7 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 		.direct = g->ssao.ssao_direct,
 	};
 	TieFlightPbrPassUniforms frame_pbr;
-	TieFlightPbr_BuildPassUniforms(&frame_pbr, curr->directional_dir, &frame_ao);
+	TieFlightPbr_BuildPassUniforms(&frame_pbr, light_dir, &frame_ao);
 	AeronScene_SetFrameUniformData(g->scene, AERON_SHADER_STAGE_FRAGMENT, 1, &frame_pbr, sizeof frame_pbr);
 	AeronScene_SetPbrDebugViews(g->scene,
 								frame_pbr.debug_isolate_term != 0.0f || frame_pbr.spec_geom_adapt == 0.0f);

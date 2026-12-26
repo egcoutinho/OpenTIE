@@ -8,7 +8,7 @@
  *   TFRemastered/
  *     remastered.yaml   written last; its presence marks a complete import
  *     Music/            the TFTC-C soundtrack, copied as it is
- *     skyboxes/         one KTX2 cube for each sky, and missions.tsv
+ *     skyboxes/         one KTX2 cube for each sky, missions.tsv and suns.tsv
  *     explosions/       the flat flipbooks of the explosions and sparks, and explosions.tsv
  *     ships/bolts/      the laser bolts and warheads
  *
@@ -26,7 +26,7 @@
 
 /* The version of each part of the import, which the manifest records. Raise one when a change to the importer makes the
  * same TFTC-C files give different output: the settings then ask for a new import. */
-#define TIE_REMASTER_SKY_VERSION 1
+#define TIE_REMASTER_SKY_VERSION 2
 #define TIE_REMASTER_EXPLOSIONS_VERSION 6
 #define TIE_REMASTER_COCKPIT_VERSION 11
 #define TIE_REMASTER_SHIPS_VERSION 2

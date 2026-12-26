@@ -24,6 +24,7 @@ add_library(tie_remaster STATIC
     flight/remastered_ships.c
     flight/remastered_sky.c
     flight/remastered_split.c
+    flight/remastered_suns.c
     flight/remastered_turns.c
     flight/renderer.c
     flight/classic_draw.c
