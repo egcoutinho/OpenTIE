@@ -5,6 +5,7 @@
 #include "tie_remaster/flight/classic_draw.h"
 #include "tie_remaster/flight/cockpit/renderer.h"
 #include "tie_remaster/flight/cockpit3d.h"
+#include "tie_remaster/flight/engine_glows.h"
 #include "tie_remaster/flight/hull_arcs.h"
 #include "tie_remaster/flight/hyperstars.h"
 #include "tie_remaster/flight/line_draw.h"
@@ -789,17 +790,19 @@ static void TieFlightRenderer_ApplyRemasteredMode(TieFlightRenderer* g) {
 	TieRemasteredBolts_Release();
 	TieRemasteredExplosions_Release();
 	TieHullArcs_Release();
+	TieEngineGlows_Release();
 	TieFlightBillboards_ResetExplosions(g->billboards);
 	TieFlightRenderer_WarmExplosions(g); /* loads the explosions again while the mode is active */
 }
 
-/* Loads the Remastered ships of the mission's species, and the shots. Each one is tried once per mission, and once
- * more after Remastered mode is switched, so on most frames this does nothing. */
+/* Loads the Remastered ships of the mission's species, their engine glow, and the shots. Each one is tried once per
+ * mission, and once more after Remastered mode is switched, so on most frames this does nothing. */
 static void TieFlightRenderer_PrepareRemasteredShips(TieFlightRenderer* g, const TieSnapshot* snapshot) {
 	if (!g->scene_model_backend || !TieRemasteredMode_Active())
 		return;
 	for (uint16_t index = 0; index < snapshot->required_model_species_count; ++index)
 		TieRemasteredShips_Prepare(snapshot->required_model_species[index]);
+	TieEngineGlows_Prepare();
 	/* The missions don't list the shots (PrepareSceneGeneration loads all of the originals too). */
 	for (uint16_t species = TIE_SPECIES_PROJECTILE_FIRST; species <= TIE_SPECIES_PROJECTILE_LAST; ++species)
 		TieRemasteredBolts_Prepare(species);

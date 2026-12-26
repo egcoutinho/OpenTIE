@@ -189,6 +189,32 @@ static void TieFlightSnapshot_Docking(const FlightObject* obj, TieFlightObjectSt
 	out->dock_distance = (uint16_t)fminf(sqrtf(dx * dx + dy * dy + dz * dz), 65535.0f);
 }
 
+#define SYSTEM_ENGINES 0x40      /* of CraftData.status_flags; the craft only speeds up while it works (dynamix.c) */
+#define SMALL_CRAFT_HWIDTH 0x578 /* the largest that breaks up at once when it is destroyed (collide.c) */
+
+/* What the glow of the engines follows. As in XWA, they go out when a small craft is destroyed and spins until it blows
+ * up, while a large one keeps them. */
+static void TieFlightSnapshot_Engines(const FlightObject* obj, TieFlightObjectState* out) {
+	out->engine_state = TIE_ENGINES_OFF;
+	out->engine_power = 0;
+	out->throttle = 0;
+	out->max_speed = 0;
+	if (!TieFlightSnapshot_HasCraftData(obj))
+		return;
+	const CraftData* craft = obj->craft_ptr;
+	const bool destroyed = craft->flight_flag == 3 || craft->flight_flag == 4;
+	if (!(craft->status_flags & SYSTEM_ENGINES) ||
+		(destroyed && species_table[obj->ship_idx].bound_hwidth <= SMALL_CRAFT_HWIDTH))
+		return;
+	const int taken = craft->shield_power + craft->laser_power + craft->beam_power;
+	const bool hyperspace = craft->flight_flag == 5 || craft->flight_flag == 6; /* into or out of it */
+	/* slam_active is 0 while the SLAM is on. */
+	out->engine_state = hyperspace || craft->slam_active == 0 ? TIE_ENGINES_BOOST : TIE_ENGINES_ON;
+	out->engine_power = (uint8_t)(taken < 16 ? 16 - taken : 0);
+	out->throttle = craft->throttle_speed;
+	out->max_speed = craft->max_speed_cache;
+}
+
 /* Pull craftptr->mesh_state[num_meshes] for a craft slot.
  * The byte at index num_meshes (one past the per-mesh state range)
  * is overlaid as the craft-level lightning-arc anim frame counter
@@ -737,6 +763,7 @@ static void TieFlightSnapshot_CaptureWorld(void) {
 		TieSnapshotBuilder_Mat3ToQuat(m, out->ori);
 		out->current_speed = obj->current_speed;
 		out->death_timer = obj->death_timer;
+		TieFlightSnapshot_Engines(obj, out);
 		out->highlight = TieFlightSnapshot_CraftHighlight(i, obj->ship_idx);
 		out->lightning_state = TieFlightSnapshot_LightningState(obj);
 		out->decal_color = obj->decal_color;

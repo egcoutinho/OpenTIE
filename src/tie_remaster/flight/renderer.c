@@ -21,6 +21,7 @@
 #include "tie_remaster/flight/backdrops.h"
 #include "tie_remaster/flight/billboards.h"
 #include "tie_remaster/flight/cockpit3d.h"
+#include "tie_remaster/flight/engine_glows.h"
 #include "tie_remaster/flight/hud_geometry.h"
 #include "tie_remaster/flight/hull_arcs.h"
 #include "tie_remaster/flight/hyperstars.h"
@@ -401,6 +402,7 @@ void TieFlightRenderer_ReleaseMissionAssets(TieFlightRenderer* g) {
 	TieFlightSpriteCache_ReleaseMissionAssets(g->sprites);
 	TieRemasteredExplosions_Release();
 	TieHullArcs_Release();
+	TieEngineGlows_Release();
 	TieRemasteredShips_Release();
 	TieRemasteredBolts_Release();
 	TieFlightBillboards_ResetExplosions(g->billboards);

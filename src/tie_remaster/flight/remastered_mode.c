@@ -3,6 +3,7 @@
 #include "aeron/log.h"
 #include "aeron/vfs.h"
 #include "tie_remaster/flight/cockpit3d.h"
+#include "tie_remaster/flight/engine_glows.h"
 #include "tie_remaster/flight/hull_arcs.h"
 #include "tie_remaster/flight/remastered_bolts.h"
 #include "tie_remaster/flight/remastered_explosions.h"
@@ -43,6 +44,7 @@ void TieRemasteredMode_Shutdown(void) {
 	TieFlightCockpit3d_Shutdown();
 	TieRemasteredExplosions_Release(); /* before the sky closes the folder it reads from */
 	TieHullArcs_Release();
+	TieEngineGlows_Release();
 	TieRemasteredShips_Release();
 	TieRemasteredBolts_Release();
 	TieRemasteredSky_Shutdown();

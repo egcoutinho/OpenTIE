@@ -6,6 +6,7 @@
 #include "aeron/asset/opt_model.h"
 #include "aeron/log.h"
 #include "aeron/scene/world.h"
+#include "tie_remaster/flight/engine_glows.h"
 #include "tie_remaster/flight/hull_arcs.h"
 #include "tie_remaster/flight/mesh_common.h"
 #include "tie_remaster/flight/remastered_bolts.h"
@@ -587,6 +588,8 @@ void TieFlightRenderer_SceneSubmit(TieFlightRenderer* g, const TieSnapshot* curr
 		/* The arcs are on the triangles of the most detailed level. */
 		if (ship && !shadow_only && TieHullArcs_Submit(g->scene, fl, ship, &in, g->explosion_clock_us))
 			in.full_detail = 1;
+		if (ship && !shadow_only && fl->genus != TIE_GENUS_DEBRIS)
+			TieEngineGlows_Submit(g->scene, fl, &in, view_proj, cam_pos, curr->flight_frame);
 		if (shadow_only)
 			AeronScene_AddShadowCaster(g->scene, &in);
 		else
@@ -627,6 +630,8 @@ bool TieFlightRenderer_SceneAddPipInstance(TieFlightRenderer* g, AeronScene3D* s
 	AeronSceneMeshInstance in;
 	TieFlightRenderer_BuildInstance(g, &in, s, ship, fl, (const float[3]) { 0.0f, 0.0f, 0.0f }, view_proj, cam_pos,
 									fl->world_pos, /*mb=*/NULL, /*curr_index=*/0, /*is_static=*/false, table);
+	if (ship)
+		TieEngineGlows_Submit(scene, fl, &in, view_proj, cam_pos, snap->flight_frame);
 	AeronScene_AddMeshInstance(scene, &in);
 	return true;
 }

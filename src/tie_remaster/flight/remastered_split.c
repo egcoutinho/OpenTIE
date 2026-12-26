@@ -3,6 +3,7 @@
 #include "aeron/asset/opt_model.h"
 #include "tie_remaster/flight/remastered_ship_parts.h"
 
+#include <float.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -79,6 +80,29 @@ static bool ShipSplit_InBox(const TieRemasteredShipSplit* split, const float pos
 	return true;
 }
 
+/* The glows of `from` whose nearest vertex went to `part` go there too: they are in the middle of its nozzle. */
+static void ShipSplit_MoveGlows(AeronFlightModel* model, uint32_t vertex_count, uint32_t from, uint32_t part) {
+	for (uint32_t g = 0; g < model->engine_glow_count; ++g) {
+		AeronFlightEngineGlow* glow = &model->engine_glows[g];
+		if (glow->component_index != from)
+			continue;
+		float nearest_sq = FLT_MAX;
+		for (uint32_t v = 0; v < vertex_count; ++v) {
+			const AeronGltfVertex* vertex = &model->render.vertices[v];
+			const uint32_t owner = (uint32_t)vertex->component;
+			if (owner != from && owner != part)
+				continue;
+			const float dx = vertex->pos[0] - glow->position.x, dy = vertex->pos[1] - glow->position.y,
+						dz = vertex->pos[2] - glow->position.z;
+			const float distance_sq = dx * dx + dy * dy + dz * dz;
+			if (distance_sq < nearest_sq) {
+				nearest_sq = distance_sq;
+				glow->component_index = owner;
+			}
+		}
+	}
+}
+
 bool TieShipSplit_Apply(uint16_t species, uint32_t parts, AeronFlightModel* model) {
 	const uint32_t added = TieShipSplit_Count(species);
 	if (added == 0)
@@ -112,6 +136,7 @@ bool TieShipSplit_Apply(uint16_t species, uint32_t parts, AeronFlightModel* mode
 			for (uint32_t v = 0; v < vertex_count; ++v)
 				if ((uint32_t)render->vertices[v].component == split->part && moves[ShipSplit_Piece(pieces, v)])
 					render->vertices[v].component = (float)part;
+			ShipSplit_MoveGlows(model, vertex_count, split->part, part);
 			/* Only the drawing uses the new parts, and that needs no more than their type. The bounds come with the
 			 * fit. */
 			components[part] = (AeronFlightComponent) { .mesh_type = components[split->part].mesh_type };

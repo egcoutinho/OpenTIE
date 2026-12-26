@@ -178,6 +178,13 @@ enum {
 	TIE_FOBJ_INVISIBLE = 1u << 3, /* slot occupied but not drawn (debris cycle) */
 };
 
+/* What the engines of a craft do, for their glow in Remastered mode. */
+enum {
+	TIE_ENGINES_OFF = 0,   /* not a craft, engines out of order, or destroyed and falling */
+	TIE_ENGINES_ON = 1,
+	TIE_ENGINES_BOOST = 2, /* in or out of hyperspace, or with the SLAM on */
+};
+
 /* 3D coordinate contract:
  *   world: +X right, +Y forward, +Z up
  *   eye:   +X right, +Y down, +Z forward; visible depth is positive
@@ -227,6 +234,10 @@ typedef struct TieFlightObjectState {
 	float ori[4];
 	int16_t current_speed; /* throttle scalar 0..3600 (raw) */
 	int16_t death_timer;   /* ticks until destroy anim end (0 = alive) */
+	int16_t max_speed;     /* the craft's top speed, in the units of current_speed */
+	uint16_t throttle;     /* 0..65535 */
+	uint8_t engine_power;  /* what the shields, the lasers and the beam leave to the engines, of 16 */
+	uint8_t engine_state;  /* TIE_ENGINES_* */
 	/* 0 = none, 1 = beam target, 3 = player target during blink-on.
 	 * Component overrides use TieFlightObjectComponent.flags bit 2. */
 	uint8_t highlight;

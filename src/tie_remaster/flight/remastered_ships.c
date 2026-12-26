@@ -61,8 +61,8 @@ static void TieRemasteredShips_GrowBox(AeronFlightBounds* box, const float pos[3
 	box->max = (AeronFlightVec3) { fmaxf(box->max.x, pos[0]), fmaxf(box->max.y, pos[1]), fmaxf(box->max.z, pos[2]) };
 }
 
-/* Gives the model the size of the original, and its parts their places. Hardpoints, engine glows and rotation axes keep
- * their old places: TieShipFit_Turns needs them so, and nothing else reads them. */
+/* Gives the model the size of the original, and its parts their places. Hardpoints and rotation axes keep their old
+ * places: TieShipFit_Turns needs them so, and nothing else reads them. */
 static void TieRemasteredShips_Fit(AeronFlightModel* model, const TieShipFit* fit) {
 	/* The fit reads the bounds of the model, so the new ones are only stored at the end. */
 	AeronFlightBounds boxes[AERON_MAX_MESH_COMPONENTS];
@@ -86,6 +86,46 @@ static void TieRemasteredShips_Fit(AeronFlightModel* model, const TieShipFit* fi
 		widest = fmaxf(widest, fit->size[axis]);
 	for (uint32_t l = 0; l < model->render.lod_count; ++l)
 		model->render.lods[l].error *= widest;
+}
+
+/* Turns a direction of part `part` at `from` with the fit. Returns how much a length grows that way. */
+static float TieRemasteredShips_FitAxis(const TieShipFit* fit, uint32_t part, const float from[3],
+										const float fitted[3], AeronFlightVec3* axis) {
+	const float step = 0.1f; /* in metres */
+	float to[3] = { from[0] + step * axis->x, from[1] + step * axis->y, from[2] + step * axis->z };
+	TieShipFit_Vertex(fit, part, to, NULL, NULL);
+	for (int i = 0; i < 3; ++i)
+		to[i] = (to[i] - fitted[i]) / step;
+	const float growth = sqrtf(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
+	if (growth > 0.0f)
+		*axis = (AeronFlightVec3) { to[0] / growth, to[1] / growth, to[2] / growth };
+	return growth;
+}
+
+/* Gives the engine glows the size and the places of the fitted ship. The fit finds the engines by the old places of the
+ * glows, so this comes last. Returns false only when out of memory. */
+static bool TieRemasteredShips_FitGlows(AeronFlightModel* model, const TieShipFit* fit) {
+	if (model->engine_glow_count == 0)
+		return true;
+	AeronFlightEngineGlow* glows = malloc(model->engine_glow_count * sizeof *glows);
+	if (!glows)
+		return false;
+	memcpy(glows, model->engine_glows, model->engine_glow_count * sizeof *glows);
+	for (uint32_t g = 0; g < model->engine_glow_count; ++g) {
+		AeronFlightEngineGlow* glow = &glows[g];
+		const uint32_t part = glow->component_index;
+		const float from[3] = { glow->position.x, glow->position.y, glow->position.z };
+		float fitted[3] = { from[0], from[1], from[2] };
+		TieShipFit_Vertex(fit, part, fitted, NULL, NULL);
+		glow->position = (AeronFlightVec3) { fitted[0], fitted[1], fitted[2] };
+		glow->dimensions.x *= TieRemasteredShips_FitAxis(fit, part, from, fitted, &glow->right);
+		glow->dimensions.y *= TieRemasteredShips_FitAxis(fit, part, from, fitted, &glow->up);
+		/* dimensions.z is no length: it says how many times the glow is drawn out. */
+		(void)TieRemasteredShips_FitAxis(fit, part, from, fitted, &glow->look);
+	}
+	memcpy(model->engine_glows, glows, model->engine_glow_count * sizeof *glows);
+	free(glows);
+	return true;
 }
 
 /* Sets the matrix, which turns the model and moves it to its place, and the radius that then holds its box. */
@@ -176,6 +216,8 @@ void TieRemasteredShips_Prepare(uint16_t species) {
 	ship->dock_lift = entry->dock_lift;
 	TieRemasteredShips_FindTurns(ship, &fit);
 	TieRemasteredShips_Fit(&model, &fit);
+	if (!TieRemasteredShips_FitGlows(&model, &fit))
+		model.engine_glow_count = 0;
 
 	/* The importer bakes emission in W/m^2/sr, which OpenXWA shows at EV100 15; this renderer presents at
 	 * exposure 1.0 (cockpit3d.c does the same). */
