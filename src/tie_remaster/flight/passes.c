@@ -28,6 +28,7 @@
 #include "tie_remaster/gpu_debug.h"
 #include "tie_remaster/scene2d/srgb_math.h"
 
+#include "aeron/asset/opt_model.h"
 #include "aeron/aeron.h"
 #include "aeron/log.h"
 #include "aeron/scene/mesh_overlay.h"
@@ -254,6 +255,36 @@ static void TieFlightRenderer_AddCameraFill(TieFlightPbrPassUniforms* pbr, const
 		for (int c = 0; c < 3; ++c) /* the sun's colour is multiplied by pi, and the ambient light isn't */
 			side[c] += CAMERA_FILL * pbr->sun_color[c] / 3.14159265f * fabsf(to_camera) / sum;
 	}
+}
+
+/* The headlight starts this far in front of the pilot's eye. No part of the seven cabins is farther from the eye, so
+ * the whole cabin is behind the light, whichever way the pilot looks. */
+#define HEADLIGHT_AHEAD_M 12.0f
+
+/* Remastered mode, inside the craft: a soft light without shadows that shines where the pilot looks, so that what is
+ * there can be seen with the sun behind it. Aeron gives a light the same strength everywhere within its source_radius,
+ * so one as large as the range is as strong far away as near, until it fades out toward the range. */
+static void TieFlightRenderer_AddHeadlight(AeronScene3D* scene, const float sun_color[3], const TieSnapshot* snap) {
+	TieFlightPointLightParams params;
+	TieFlightPointLights_GetParams(&params);
+	if (!params.enabled || !(params.headlight_strength > 0.0f) || !TieRemasteredMode_Active() ||
+		TieFlightRenderer_CameraIsOutside(snap))
+		return;
+	float eye[9]; /* right, down and forward */
+	TieRenderMath_QuaternionToMat3(snap->camera.ori, eye);
+	const float range = params.headlight_range_m * AERON_OPT_UNITS_PER_METER;
+	AeronSceneLight light = { 0 };
+	light.radius = range;
+	light.source_radius = range;
+	/* The whole screen is inside the full part of the cone, and nothing behind the light is lit. */
+	light.spot_inner_angle = 1.30f;
+	light.spot_outer_angle = 1.50f;
+	for (int k = 0; k < 3; ++k) {
+		light.pos[k] = eye[6 + k] * HEADLIGHT_AHEAD_M * AERON_OPT_UNITS_PER_METER;
+		light.direction[k] = eye[6 + k];
+		light.color[k] = params.headlight_strength * sun_color[k] * range * range;
+	}
+	AeronScene_AddLight(scene, &light);
 }
 
 /* ===== Per-frame driver ============================================== */
@@ -1124,6 +1155,18 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 		TieFlightBillboards_Submit(g->billboards, g->scene, cmd, curr, &fcam, mb.enabled ? &mb : NULL,
 								   legacy_render, g->explosion_clock_us);
 
+	TieFlightPbrAoParams frame_ao = {
+		.intensity = ssao_on ? g->ssao.ssao_intensity : 0.0f,
+		.power = g->ssao.ssao_power,
+		.direct = g->ssao.ssao_direct,
+	};
+	TieFlightPbrPassUniforms frame_pbr;
+	TieFlightPbr_BuildPassUniforms(&frame_pbr, light_dir, &frame_ao);
+	TieFlightRenderer_AddCameraFill(&frame_pbr, curr);
+	/* Before the ships, whose engine glows could fill the scene's 256 lights. */
+	if (g->scene_model_backend)
+		TieFlightRenderer_AddHeadlight(g->scene, frame_pbr.sun_color, curr);
+
 	/* Snapshot → mesh instances (HD only; classic geometry draws via
 	 * the BEFORE_OPAQUE hook instead). */
 	TieRemasteredEffects_SetScene(g->scene);
@@ -1138,14 +1181,6 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 									  TieFlightCockpit3d_Active(curr) ? fcam.camera.pos : NULL);
 	if (!TieFlightPointLights_ConfigureScene(g->scene))
 		return false;
-	TieFlightPbrAoParams frame_ao = {
-		.intensity = ssao_on ? g->ssao.ssao_intensity : 0.0f,
-		.power = g->ssao.ssao_power,
-		.direct = g->ssao.ssao_direct,
-	};
-	TieFlightPbrPassUniforms frame_pbr;
-	TieFlightPbr_BuildPassUniforms(&frame_pbr, light_dir, &frame_ao);
-	TieFlightRenderer_AddCameraFill(&frame_pbr, curr);
 	AeronScene_SetFrameUniformData(g->scene, AERON_SHADER_STAGE_FRAGMENT, 1, &frame_pbr, sizeof frame_pbr);
 	AeronScene_SetPbrDebugViews(g->scene,
 								frame_pbr.debug_isolate_term != 0.0f || frame_pbr.spec_geom_adapt == 0.0f);

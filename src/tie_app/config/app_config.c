@@ -206,7 +206,8 @@ static bool TieAppConfig_ValidateSchemaKeys(const AeronConfigFile* document, boo
 	VALIDATE_KEYS(document, "pbr.ambient_default", warn, "pos_x", "neg_x", "pos_y", "neg_y", "pos_z", "neg_z",
 				  "sun_color");
 	VALIDATE_KEYS(document, "point_lights", warn, "enabled", "cluster_depth_slices", "cluster_debug", "scale",
-				  "range_scale", "min_distance", "contrib_cap", "training_headlight");
+				  "range_scale", "min_distance", "contrib_cap", "headlight", "training_headlight");
+	VALIDATE_KEYS(document, "point_lights.headlight", warn, "strength", "range_m");
 	VALIDATE_KEYS(document, "point_lights.training_headlight", warn, "enabled", "color", "intensity",
 				  "range_m", "nose_offset_m");
 	return true;
@@ -387,6 +388,10 @@ static bool TieAppConfig_ParsePointLights(const AeronConfigFile* document, TieFl
 								capacity) ||
 		!TieAppConfig_ReadFloat(document, "point_lights.contrib_cap", 0, FLT_MAX, &out->contrib_cap, error,
 								capacity) ||
+		!TieAppConfig_ReadFloat(document, "point_lights.headlight.strength", 0, FLT_MAX,
+								&out->headlight_strength, error, capacity) ||
+		!TieAppConfig_ReadFloat(document, "point_lights.headlight.range_m", 0, FLT_MAX,
+								&out->headlight_range_m, error, capacity) ||
 		!TieAppConfig_ReadBool(document, "point_lights.training_headlight.enabled",
 							   &out->training_headlight_enabled, error, capacity) ||
 		!TieAppConfig_ReadVec3(document, "point_lights.training_headlight.color",
@@ -404,6 +409,9 @@ static bool TieAppConfig_ParsePointLights(const AeronConfigFile* document, TieFl
 	if (!(out->min_distance > 0.0f))
 		return TieAppConfig_ConfigError(error, capacity,
 										"setting 'point_lights.min_distance' must be greater than 0");
+	if (!(out->headlight_range_m > 0.0f))
+		return TieAppConfig_ConfigError(error, capacity,
+										"setting 'point_lights.headlight.range_m' must be greater than 0");
 	if (!(out->training_headlight_range_m > 0.0f))
 		return TieAppConfig_ConfigError(
 			error, capacity, "setting 'point_lights.training_headlight.range_m' must be greater than 0");

@@ -46,6 +46,11 @@ extern "C" void TiePointLightsEditor_Draw(bool* p_open) {
 	changed |= ImGui::SliderFloat("Contribution cap", &params.contrib_cap, 0.0f, 4.0f, "%.2f");
 	ImGui::TextDisabled("Sets each light's sphere: its flat core is this bright. 0 = Min distance only.");
 
+	ImGui::SeparatorText("Headlight");
+	changed |= ImGui::SliderFloat("Strength (share of the sun)", &params.headlight_strength, 0.0f, 1.0f, "%.2f");
+	changed |= ImGui::SliderFloat("Range (m)", &params.headlight_range_m, 100.0f, 10000.0f, "%.0f",
+								  ImGuiSliderFlags_Logarithmic);
+
 	ImGui::SeparatorText("Training headlight");
 	changed |= ImGui::Checkbox("Training headlight enabled", &params.training_headlight_enabled);
 	changed |= ImGui::ColorEdit3("Headlight color", params.training_headlight_color);

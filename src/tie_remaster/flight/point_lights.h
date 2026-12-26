@@ -22,6 +22,9 @@ typedef struct TieFlightPointLightParams {
 	float range_scale;
 	float min_distance;
 	float contrib_cap;
+	/* Remastered mode's light from the pilot's eye (TieFlightRenderer_AddHeadlight): a share of the sun, and metres. */
+	float headlight_strength;
+	float headlight_range_m;
 	/* Remaster-only navigation light for the enclosed training course. */
 	bool training_headlight_enabled;
 	float training_headlight_color[3];

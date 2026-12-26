@@ -306,6 +306,11 @@ point_lights:
   range_scale: 1.0
   min_distance: 64.0
   contrib_cap: 1.0
+  # Remastered mode, inside the craft: a soft light from where you look, so
+  # that what is ahead can be seen even with the sun behind it.
+  headlight:
+    strength: 0.3   # share of the sun's light; 0 turns it off
+    range_m: 4000.0 # fades out toward this distance
   training_headlight:
     enabled: true
     color: [0.823, 0.913, 1.0]
