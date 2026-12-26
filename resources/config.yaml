@@ -276,7 +276,7 @@ video:
   paper_white_nits: auto
 
 render:
-  anisotropy: 1
+  anisotropy: 8
   msaa_samples: 2
   starfield_style: auto
   motion_blur:
