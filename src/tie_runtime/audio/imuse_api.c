@@ -1,5 +1,6 @@
 #include "tie_runtime/audio/imuse_api.h"
 #include "tie_runtime/audio/imuse_session.h"
+#include "tie_runtime/audio/tftc_sounds.h"
 
 #include <imuse/commands.h>
 #include <imuse/groups.h>
@@ -28,7 +29,10 @@ int lolevel_ImStartSound(intptr_t sound, int priority) {
 
 int lolevel_ImStopSound(intptr_t sound) { return im ? imuse_stop_sound(im, sound) : -1; }
 
-int lolevel_ImStopAllSounds(void) { return im ? imuse_stop_all_sounds(im) : -1; }
+int lolevel_ImStopAllSounds(void) {
+	TieTftcSounds_StopAll();
+	return im ? imuse_stop_all_sounds(im) : -1;
+}
 
 intptr_t lolevel_ImGetNextSound(intptr_t sound) { return im ? imuse_next_sound(im, sound) : -1; }
 

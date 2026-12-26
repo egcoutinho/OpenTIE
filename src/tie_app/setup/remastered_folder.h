@@ -11,6 +11,7 @@
  *     skyboxes/         one KTX2 cube for each sky, missions.tsv and suns.tsv
  *     explosions/       the flat flipbooks of the explosions and sparks, and explosions.tsv
  *     ships/bolts/      the laser bolts and warheads
+ *     sounds/           the sound effects, and sounds.tsv
  *
  * Only the game's own needs are here (where the folder is, whether it is
  * usable, applying a staged re-import at start); the import itself is in
@@ -31,6 +32,7 @@
 #define TIE_REMASTER_COCKPIT_VERSION 11
 #define TIE_REMASTER_SHIPS_VERSION 2
 #define TIE_REMASTER_BOLTS_VERSION 1
+#define TIE_REMASTER_SOUNDS_VERSION 1
 
 /* What a folder holds. */
 typedef enum TieRemasterStatus {

@@ -21,6 +21,7 @@
 #include "xwau_mat.h"
 #include "xwau_names.h"
 #include "xwau_skyboxes.h"
+#include "xwau_sound_banks.h"
 
 #include "tie_app/remastered_import/cockpit_names.h"
 #include "tie_remaster/flight/remastered_bolt_table.h"
@@ -1297,8 +1298,253 @@ static bool ImportShips(const char* source, const char* target, TieRemasterImpor
 	return ok;
 }
 
+/* ---- Sounds --------------------------------------------------------------- */
+
+/* The line of each ship in TFTC-C's sound lists, which is the number of its object type in X-Wing Alliance. */
+static const uint8_t kSoundLines[] = {
+	[TIE_SPECIES_X_WING] = 1,
+	[TIE_SPECIES_Y_WING] = 2,
+	[TIE_SPECIES_A_WING] = 3,
+	[TIE_SPECIES_B_WING] = 4,
+	[TIE_SPECIES_TIE_FIGHTER] = 5,
+	[TIE_SPECIES_TIE_INTERCEPTOR] = 6,
+	[TIE_SPECIES_TIE_BOMBER] = 7,
+	[TIE_SPECIES_TIE_ADVANCED] = 8,
+	[TIE_SPECIES_TIE_DEFENDER] = 9,
+	[TIE_SPECIES_MISSILE_BOAT] = 12,
+	[TIE_SPECIES_T_WING] = 13,
+	[TIE_SPECIES_Z_95_HEADHUNTER] = 14,
+	[TIE_SPECIES_R_41_STARCHASER] = 15,
+	[TIE_SPECIES_ASSAULT_GUNBOAT] = 16,
+	[TIE_SPECIES_SHUTTLE] = 50,
+	[TIE_SPECIES_ESCORT_SHUTTLE] = 51,
+	[TIE_SPECIES_PATROL_CRAFT] = 55,
+	[TIE_SPECIES_SCOUT_CRAFT] = 56,
+	[TIE_SPECIES_TRANSPORT] = 52,
+	[TIE_SPECIES_ASSAULT_TRANSPORT] = 53,
+	[TIE_SPECIES_ESCORT_TRANSPORT] = 54,
+	[TIE_SPECIES_TUG] = 43,
+	[TIE_SPECIES_UTILITY_TUG] = 44,
+	[TIE_SPECIES_HEAVY_LIFTER] = 45,
+	[TIE_SPECIES_FREIGHTER] = 91,
+	[TIE_SPECIES_CARGO_FERRY] = 92,
+	[TIE_SPECIES_MODULAR_CONVEYOR] = 93,
+	[TIE_SPECIES_CONTAINER_TRANSPORT] = 94,
+	[TIE_SPECIES_MUURIAN_TRANSPORT] = 57,
+	[TIE_SPECIES_CORELLIAN_TRANSPORT] = 58,
+	[TIE_SPECIES_CORELLIAN_CORVETTE] = 126,
+	[TIE_SPECIES_MODIFIED_CORVETTE] = 127,
+	[TIE_SPECIES_NEBULON_B_FRIGATE] = 128,
+	[TIE_SPECIES_NEBULON_B_2_FRIGATE] = 129,
+	[TIE_SPECIES_C_3_PASSENGER_LINER] = 130,
+	[TIE_SPECIES_CARRACK_CRUISER] = 131,
+	[TIE_SPECIES_STRIKE_CRUISER] = 132,
+	[TIE_SPECIES_ESCORT_CARRIER] = 133,
+	[TIE_SPECIES_DREADNAUGHT] = 134,
+	[TIE_SPECIES_CALAMARI_CRUISER] = 135,
+	[TIE_SPECIES_LIGHT_CALAMARI_CRUISER] = 136,
+	[TIE_SPECIES_INTERDICTOR] = 137,
+	[TIE_SPECIES_VICTORY_STAR_DESTROYER] = 138,
+	[TIE_SPECIES_IMPERIAL_STAR_DESTROYER] = 139,
+	[TIE_SPECIES_PLATFORM_XQ1] = 153,
+	[TIE_SPECIES_PLATFORM_XQ2] = 154,
+	[TIE_SPECIES_PLATFORM_XQ3] = 155,
+	[TIE_SPECIES_PLATFORM_XQ4] = 156,
+	[TIE_SPECIES_PLATFORM_XQ5] = 157,
+	[TIE_SPECIES_PLATFORM_XQ6] = 158,
+	[TIE_SPECIES_PLATFORM_1] = 159,
+	[TIE_SPECIES_PLATFORM_2] = 194,
+	[TIE_SPECIES_PLATFORM_3] = 195,
+	[TIE_SPECIES_FACTORY] = 160,
+};
+
+enum {
+	SOUND_SPECIES = sizeof kSoundLines / sizeof kSoundLines[0],
+	/* Sfx_Weapon.lst has ten lines for each ship. The game uses the first nine: the Rebel, Imperial and ion lasers,
+	 * each with its turbo version, and the starships' Rebel, Imperial and ion lasers. */
+	SOUND_WEAPON_LINES = 10,
+	SOUND_WEAPONS = 9,
+	/* SFXBLASTNEW.LST has the sounds for every ship. Its first line is XWA's sound 4, and what is used ends with the
+	 * explosions, before the hits and alarms. */
+	SOUND_GENERIC_FIRST = 4,
+	SOUND_GENERIC_LAST = 39,
+	SOUND_LINES_MAX = 4096
+};
+
+/* The game's number of each weapon's sound, and XWA's number of the weapon, which the ships' .ini files use. */
+static const struct {
+	uint8_t sound;
+	uint16_t xwa_weapon;
+} kSoundWeapons[SOUND_WEAPONS] = { { 4, 280 },  { 5, 281 },  { 6, 282 },  { 7, 283 }, { 8, 284 },
+								   { 9, 285 }, { 12, 288 }, { 13, 289 }, { 14, 290 } };
+
+/* The lists with one line for each ship. Only the weapons play so far; the rest is imported with them, so that the
+ * next sounds don't need another import. */
+static const struct {
+	const char* list;
+	const char* bank; /* its name in sounds.tsv */
+} kShipSounds[] = {
+	{ "Sfx_FlyBy", "fly_by" },
+	{ "Sfx_Interior", "engine" },
+	{ "Sfx_HyperStart", "hyper_start" },
+	{ "Sfx_HyperZoom", "hyper_zoom" },
+	{ "Sfx_HyperEnd", "hyper_end" },
+	{ "Sfx_EnterHyperspace", "jump_out" },
+	{ "Sfx_ExitHyperspace", "jump_in" },
+	{ "Sfx_StarshipAmbient", "ambient" },
+	{ "Sfx_EngineWash", "engine_wash" },
+};
+
+typedef struct SoundImport {
+	const char* source;
+	const char* dir; /* the sounds folder of the import */
+	FILE* table;
+	int files;
+	bool failed; /* a file could not be written */
+} SoundImport;
+
+/* The lines of Wave/<name>.lst, to free. Lines without a file name take no place, as in XWA. */
+static XwauSoundLine* ReadSoundList(const char* source, const char* name, int* count) {
+	char rel[96], path[TIE_REMASTER_PATH_MAX];
+	size_t size = 0;
+	*count = 0;
+	snprintf(rel, sizeof rel, "Wave/%s.lst", name);
+	char* text = Xwau_FindFile(source, rel, path, sizeof path) ? ReadWholeFile(path, &size) : NULL;
+	XwauSoundLine* lines = text ? calloc(SOUND_LINES_MAX, sizeof *lines) : NULL;
+	if (!lines)
+		Report(rel, "can't be read; its sounds stay the original ones.");
+	for (const char* at = lines ? text : ""; *at && *count < SOUND_LINES_MAX;) {
+		char line[256];
+		const size_t length = strcspn(at, "\n");
+		snprintf(line, sizeof line, "%.*s", (int)(length < sizeof line ? length : sizeof line - 1), at);
+		*count += XwauSoundBanks_ParseLine(line, &lines[*count]);
+		at += length + (at[length] == '\n');
+	}
+	free(text);
+	return lines;
+}
+
+/* Copies Wave/<folder>/<sound> once, as a file that the game can play, and adds a line to the table. Some lists name
+ * files that TFTC-C doesn't have: those get no line, and the game uses the sound for every ship, or the original. */
+static void AddSound(SoundImport* import, const char* bank, int species, int number, const char* folder,
+					 const XwauSoundLine* sound) {
+	char rel[TIE_REMASTER_PATH_MAX], from[TIE_REMASTER_PATH_MAX], to[TIE_REMASTER_PATH_MAX];
+	if (import->failed || !PathFormat(rel, sizeof rel, "Wave/%s/%s", folder, sound->name) ||
+		!PathFormat(to, sizeof to, "%s/%s", import->dir, folder) || !Xwau_FindFile(import->source, rel, from, sizeof from))
+		return;
+	const bool made = MakeDirs(to) && PathFormat(to, sizeof to, "%s/%s/%s", import->dir, folder, sound->name);
+	if (made && !IsFile(to)) {
+		size_t size = 0, converted_size = 0;
+		uint8_t* converted = NULL;
+		char* wav = ReadWholeFile(from, &size);
+		const XwauWavResult result =
+			wav ? XwauSoundBanks_ConvertWav((const uint8_t*)wav, size, &converted, &converted_size) : XWAU_WAV_BAD;
+		if (result == XWAU_WAV_BAD)
+			Report(rel, "isn't a sound that can be played.");
+		else if (converted ? WriteWholeFile(to, converted, converted_size) : WriteWholeFile(to, wav, size))
+			++import->files;
+		else
+			import->failed = true;
+		free(converted);
+		free(wav);
+		if (result == XWAU_WAV_BAD)
+			return;
+	}
+	import->failed |= !made || fprintf(import->table, "%s %d %d %d %d %s/%s\n", bank, species, number, sound->volume,
+									   sound->distance, folder, sound->name) < 0;
+}
+
+/* The weapon sounds of a ship: those of its lines in Sfx_Weapon.lst, except where the [Sound] section of its .ini
+ * says otherwise. The Star Destroyers name several sounds of Sfx_WeaponRange.lst for a weapon, and each shot plays any
+ * one of them. As in XWA, a range that goes past the end of that list doesn't count. */
+static void AddWeaponSounds(SoundImport* import, int species, const char* model, const XwauSoundLine* weapons,
+							int weapon_count, const XwauSoundLine* ranges, int range_count,
+							const XwauSoundLine* generic, int generic_count) {
+	XwauSection section;
+	if (!XwauSection_ReadModel(import->source, model, "Sound", XWAU_RULES_CPP, &section))
+		return;
+	/* "Empire", which the assault transport has, plays the sounds for every ship instead, and the plain Imperial laser
+	 * for the turbo one. The other names that XWA's hook knows aren't on any ship of the game. */
+	char behavior[64];
+	XwauSection_Text(&section, "WeaponSoundBehavior", behavior, sizeof behavior);
+	const bool empire = strcmp(behavior, "Empire") == 0;
+	for (int i = 0; i < SOUND_WEAPONS; ++i) {
+		const int sound = kSoundWeapons[i].sound, line = kSoundLines[species] * SOUND_WEAPON_LINES + i;
+		if (empire) {
+			if (sound == 7 && generic_count > 6 - SOUND_GENERIC_FIRST)
+				AddSound(import, "weapon", species, sound, "FE_HIGH_RES", &generic[6 - SOUND_GENERIC_FIRST]);
+			continue;
+		}
+		char key[64];
+		snprintf(key, sizeof key, "WeaponSoundRangeStart_%d", kSoundWeapons[i].xwa_weapon);
+		const long long first = XwauSection_IntOr(&section, key, -1);
+		snprintf(key, sizeof key, "WeaponSoundRangeCount_%d", kSoundWeapons[i].xwa_weapon);
+		const long long count = XwauSection_IntOr(&section, key, -1);
+		if (first >= 0 && count > 0 && first <= range_count && count <= range_count - first) {
+			for (long long k = first; k < first + count; ++k)
+				AddSound(import, "weapon", species, sound, "Sfx_WeaponRange", &ranges[k]);
+		} else if (line < weapon_count) {
+			AddSound(import, "weapon", species, sound, "Sfx_Weapon", &weapons[line]);
+		}
+	}
+	XwauSection_Free(&section);
+}
+
+/* The TFTC-C model of a species, or "" when it keeps the original one. */
+static const char* SoundModel(int species) {
+	for (size_t i = 0; i < TIE_REMASTERED_SHIP_COUNT; ++i)
+		if (kTieRemasteredShips[i].species == species)
+			return kTieRemasteredShips[i].model;
+	return "";
+}
+
+/* Copies TFTC-C's flight sound effects and writes sounds.tsv, which the game reads (tie_runtime/audio/tftc_sounds.c).
+ * Without TFTC-C's lists, the original sounds stay. */
+static bool ImportSounds(const char* source, const char* target, TieRemasterImportProgress* progress, int* files) {
+	const int banks = (int)(sizeof kShipSounds / sizeof kShipSounds[0]);
+	char dir[TIE_REMASTER_PATH_MAX], tsv[TIE_REMASTER_PATH_MAX];
+	SetPhase(progress, TIE_REMASTER_PHASE_SOUNDS, 1 + banks);
+	if (PathFormat(dir, sizeof dir, "%s/sounds", target))
+		RemoveTree(dir); /* an import that stopped here can have left a file cut short */
+	if (!dir[0] || !MakeDirs(dir) || !PathFormat(tsv, sizeof tsv, "%s/sounds.tsv", dir))
+		return Fail(progress, "Could not create %s. Check that the destination can be written to.", dir);
+	SoundImport import = { .source = source, .dir = dir, .table = fopen(tsv, "wb") };
+	if (!import.table)
+		return Fail(progress, "Could not write %s.", tsv);
+	fprintf(import.table, "# bank species sound volume distance file (written by the Remastered importer)\n");
+
+	int generic_count = 0, weapon_count = 0, range_count = 0;
+	XwauSoundLine* generic = ReadSoundList(source, "SFXBLASTNEW", &generic_count);
+	XwauSoundLine* weapons = ReadSoundList(source, "Sfx_Weapon", &weapon_count);
+	XwauSoundLine* ranges = ReadSoundList(source, "Sfx_WeaponRange", &range_count);
+	for (int i = 0; i < generic_count && i <= SOUND_GENERIC_LAST - SOUND_GENERIC_FIRST; ++i)
+		AddSound(&import, "generic", 0, SOUND_GENERIC_FIRST + i, "FE_HIGH_RES", &generic[i]);
+	for (int species = 0; species < SOUND_SPECIES; ++species)
+		if (kSoundLines[species])
+			AddWeaponSounds(&import, species, SoundModel(species), weapons, weapon_count, ranges, range_count, generic,
+							generic_count);
+	free(generic);
+	free(weapons);
+	free(ranges);
+	Step(progress);
+
+	for (int i = 0; i < banks && !Cancelled(progress); ++i) {
+		int count = 0;
+		XwauSoundLine* lines = ReadSoundList(source, kShipSounds[i].list, &count);
+		for (int species = 0; species < SOUND_SPECIES; ++species)
+			if (kSoundLines[species] && kSoundLines[species] < count)
+				AddSound(&import, kShipSounds[i].bank, species, 0, kShipSounds[i].list, &lines[kSoundLines[species]]);
+		free(lines);
+		Step(progress);
+	}
+	*files = import.files;
+	if (fclose(import.table) != 0 || import.failed)
+		return Fail(progress, "Could not write into %s. Check the free space.", dir);
+	return true;
+}
+
 static bool WriteManifest(const char* target, const char* source, int music, int cubes, int missions, int clips,
-						  int cockpits, int ships, TieRemasterImportProgress* progress) {
+						  int cockpits, int ships, int sounds, TieRemasterImportProgress* progress) {
 	char path[TIE_REMASTER_PATH_MAX], text[2 * TIE_REMASTER_PATH_MAX + 512], quoted[2 * TIE_REMASTER_PATH_MAX];
 	char date[32];
 	const time_t now = time(NULL);
@@ -1318,10 +1564,12 @@ static bool WriteManifest(const char* target, const char* source, int music, int
 								"music_files: %d\nsky_cubes: %d\nsky_missions: %d\n"
 								"explosions_version: %d\nexplosion_clips: %d\n"
 								"cockpit_version: %d\ncockpits: %d\n"
-								"ships_version: %d\nships: %d\nbolts_version: %d\n",
+								"ships_version: %d\nships: %d\nbolts_version: %d\n"
+								"sounds_version: %d\nsound_files: %d\n",
 								TIE_REMASTER_FORMAT, date, quoted, TIE_REMASTER_SKY_VERSION, music, cubes, missions,
 								TIE_REMASTER_EXPLOSIONS_VERSION, clips, TIE_REMASTER_COCKPIT_VERSION, cockpits,
-								TIE_REMASTER_SHIPS_VERSION, ships, TIE_REMASTER_BOLTS_VERSION);
+								TIE_REMASTER_SHIPS_VERSION, ships, TIE_REMASTER_BOLTS_VERSION,
+								TIE_REMASTER_SOUNDS_VERSION, sounds);
 	if (!PathFormat(path, sizeof path, "%s/%s", target, TIE_REMASTER_MANIFEST) || length <= 0 ||
 		(size_t)length >= sizeof text || !WriteWholeFile(path, text, (size_t)length))
 		return Fail(progress, "Could not write %s.", path);
@@ -1336,7 +1584,8 @@ const char* TieRemasterImport_PhaseName(TieRemasterImportPhase phase) {
 	static const char* const names[TIE_REMASTER_PHASE_COUNT] = { "Checking the folders", "Importing music",
 																  "Converting skyboxes", "Converting explosions",
 																  "Converting cockpits", "Computing the cockpit light",
-																  "Converting ships", "Finishing" };
+																  "Converting ships", "Importing sounds",
+																  "Finishing" };
 	return (unsigned)phase < TIE_REMASTER_PHASE_COUNT ? names[phase] : "";
 }
 
@@ -1345,7 +1594,7 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	TieRemasterImportResult result = TIE_REMASTER_IMPORT_FAILED;
 	char target[TIE_REMASTER_PATH_MAX], note[256];
 	bool staged = false, ok = true;
-	int music = 0, cubes = 0, listed = 0, skipped = 0, clips = 0, cockpits = 0, ships = 0;
+	int music = 0, cubes = 0, listed = 0, skipped = 0, clips = 0, cockpits = 0, ships = 0, sounds = 0;
 	progress->message[0] = '\0';
 	SetPhase(progress, TIE_REMASTER_PHASE_CHECK, 0);
 
@@ -1377,9 +1626,11 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 		ImportCockpitLight(target, options->jobs, progress);
 	if (ok && !Cancelled(progress))
 		ok = ImportShips(options->source, target, progress, &ships);
+	if (ok && !Cancelled(progress))
+		ok = ImportSounds(options->source, target, progress, &sounds);
 	if (ok && !Cancelled(progress)) {
 		SetPhase(progress, TIE_REMASTER_PHASE_FINISH, 1);
-		ok = WriteManifest(target, options->source, music, cubes, listed, clips, cockpits, ships, progress);
+		ok = WriteManifest(target, options->source, music, cubes, listed, clips, cockpits, ships, sounds, progress);
 		Step(progress);
 	}
 	if (!ok) {
@@ -1396,8 +1647,9 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	}
 	result = TIE_REMASTER_IMPORT_OK;
 	snprintf(progress->message, sizeof progress->message,
-			 "Imported %d music files, %d skyboxes for %d missions%s, %d explosions, %d cockpits and %d ships.",
-			 music, cubes, listed, skipped ? " (the rest keep the original sky)" : "", clips, cockpits, ships);
+			 "Imported %d music files, %d skyboxes for %d missions%s, %d explosions, %d cockpits, %d ships and "
+			 "%d sounds.",
+			 music, cubes, listed, skipped ? " (the rest keep the original sky)" : "", clips, cockpits, ships, sounds);
 
 done:
 	Aeron_AtomicStore(&progress->result, (int)result);

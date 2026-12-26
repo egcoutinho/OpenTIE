@@ -127,7 +127,8 @@ TieRemasterStatus TieRemasterFolder_Status(const char* folder, char* detail, siz
 			continue; /* files that the OS adds */
 		any = true;
 		if (!strcmp(name, "Music") || !strcmp(name, "skyboxes") || !strcmp(name, "explosions") ||
-			!strcmp(name, "cockpits") || !strcmp(name, "ships") || !strcmp(name, TIE_REMASTER_MANIFEST))
+			!strcmp(name, "cockpits") || !strcmp(name, "ships") || !strcmp(name, "sounds") ||
+			!strcmp(name, TIE_REMASTER_MANIFEST))
 			ours = true;
 		else
 			foreign = true;
@@ -168,6 +169,7 @@ bool TieRemasterFolder_Outdated(const char* folder) {
 		{ "cockpit_version:", TIE_REMASTER_COCKPIT_VERSION },
 		{ "ships_version:", TIE_REMASTER_SHIPS_VERSION },
 		{ "bolts_version:", TIE_REMASTER_BOLTS_VERSION },
+		{ "sounds_version:", TIE_REMASTER_SOUNDS_VERSION },
 	};
 	char* text = folder && folder[0] ? ReadManifest(folder) : NULL;
 	bool outdated = false;

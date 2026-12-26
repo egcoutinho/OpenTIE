@@ -15,6 +15,7 @@
 #include "tie/trig2.h"
 #include "tie_runtime/audio/config.h"
 #include "tie_runtime/audio/flight_sound_bank.h"
+#include "tie_runtime/audio/tftc_sounds.h"
 #include "tie_runtime/diagnostics/diagnostics.h"
 #include "tie_runtime/display/classic_display.h"
 #include "tie_runtime/display/classic_framebuffer.h"
@@ -261,6 +262,7 @@ void fsfx_freesfx(void) {
 	TieFlightSoundLayout layout = TieFlightSound_Layout();
 	int i;
 
+	TieTftcSounds_StopAll();
 	if (layout.has_player_engine_loops) {
 		const char* tie_name = TieFlightSound_Name(FSFX_PLAYER_ENGINE_TIE_ID);
 		const char* rebel_name = TieFlightSound_Name(FSFX_PLAYER_ENGINE_REBEL_ID);
@@ -327,6 +329,7 @@ int16_t fsfx_loadsfx(const char* filename) {
 
 	snprintf(doe_path, sizeof(doe_path), "%sSFXDOE.LFD", resourcedir);
 	total += TieFlightSound_LoadBank(doe_path, 107, layout.mission_voice_base, 0);
+	TieTftcSounds_Load();
 
 	return (int16_t)total;
 #else
@@ -675,6 +678,15 @@ int8_t fsfx_triggersfx(uint16_t sound_id, uint16_t src_obj) {
 		(src_obj < OBJ_REF_STATIC_BASE && objects[src_obj].self_idx == (int16_t)pstate.object_idx)) {
 		priority = 126;
 	}
+
+#ifdef TIE_MODERN
+	/* The weapons, 4..17: in Remastered mode, TFTC-C's sound for the craft that
+	 * fired plays instead, when there is one. */
+	if (sound_id >= 4 && sound_id <= 17 && src_obj < OBJ_REF_STATIC_BASE &&
+		TieTftcSounds_Play(sound_id, objects[src_obj].ship_type_override, (uint16_t)objects[src_obj].self_idx,
+						   (float)vol_buf / (float)fullvolume[sound_id], pan, priority))
+		return 1;
+#endif
 
 	if (lolevel_ImGetParam(sound_id, IM_PARAM_IS_PLAYING)) {
 		/* Looping engine/laser SFX -- don't retrigger while alive. */

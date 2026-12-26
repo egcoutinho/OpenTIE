@@ -14,6 +14,7 @@
  *                       files), and explosions.tsv
  *     cockpits/         one cooked GLB for each craft's 3D cockpit, with its Dynamic Cockpit screens
  *     ships/            one cooked GLB for each ship model that is drawn in the missions
+ *     sounds/           the flight sound effects, and sounds.tsv, which says what each one is for
  *
  * An import into a folder that already holds a complete import goes to
  * "<folder>.staging", and TieRemasterFolder_ApplyStaged swaps it in at the
@@ -34,6 +35,7 @@ typedef enum TieRemasterImportPhase {
 	TIE_REMASTER_PHASE_COCKPITS,
 	TIE_REMASTER_PHASE_COCKPIT_LIGHT,
 	TIE_REMASTER_PHASE_SHIPS,
+	TIE_REMASTER_PHASE_SOUNDS,
 	TIE_REMASTER_PHASE_FINISH,
 	TIE_REMASTER_PHASE_COUNT,
 } TieRemasterImportPhase;

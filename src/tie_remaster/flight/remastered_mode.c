@@ -10,6 +10,7 @@
 #include "tie_remaster/flight/remastered_hull.h"
 #include "tie_remaster/flight/remastered_ships.h"
 #include "tie_remaster/flight/remastered_sky.h"
+#include "tie_runtime/audio/tftc_sounds.h"
 #include "tie_runtime/runtime/profile.h"
 
 #include <stdlib.h>
@@ -34,10 +35,12 @@ static bool TieRemasteredMode_FolderUsable(const char* cache_dir) {
 	return usable;
 }
 
-/* In this mode, the next flight hits the big ships where they are drawn. */
-static void TieRemasteredMode_UpdateHits(void) {
+/* What the mode changes outside the renderer: the next flight hits the big ships where they are drawn, and TFTC-C's
+ * sounds play. */
+static void TieRemasteredMode_UpdateRuntime(void) {
 	TieDrawnHull_SetLoader(TieRemasteredHull_Load);
 	TieProfile_SetRemasteredHits(TieRemasteredMode_Active());
+	TieTftcSounds_SetEnabled(TieRemasteredMode_Active());
 }
 
 void TieRemasteredMode_Shutdown(void) {
@@ -50,7 +53,7 @@ void TieRemasteredMode_Shutdown(void) {
 	TieRemasteredSky_Shutdown();
 	free(g_mode.folder);
 	memset(&g_mode, 0, sizeof g_mode);
-	TieRemasteredMode_UpdateHits();
+	TieRemasteredMode_UpdateRuntime();
 }
 
 void TieRemasteredMode_Configure(bool active, const char* cache_dir, bool cockpit_3d) {
@@ -71,7 +74,7 @@ void TieRemasteredMode_Configure(bool active, const char* cache_dir, bool cockpi
 	/* Every Remastered feature is configured here, once. */
 	TieRemasteredSky_Configure(cache_dir);
 	TieFlightCockpit3d_Configure(cockpit_3d, cache_dir);
-	TieRemasteredMode_UpdateHits();
+	TieRemasteredMode_UpdateRuntime();
 }
 
 bool TieRemasteredMode_Reload(const char* cache_dir) {
@@ -83,7 +86,8 @@ bool TieRemasteredMode_Reload(const char* cache_dir) {
 	 * renderer, at the start of its frame, when it sees the new generation. */
 	TieRemasteredSky_Configure(cache_dir);
 	g_mode.generation++;
-	TieRemasteredMode_UpdateHits();
+	TieRemasteredMode_UpdateRuntime();
+	TieTftcSounds_Load();
 	Aeron_LogInfo("tie.remastered", "Remastered folder %s was imported again; reading it again", cache_dir);
 	return true;
 }
@@ -97,6 +101,7 @@ void TieRemasteredMode_SetActive(bool on) {
 		return;
 	g_mode.active = on;
 	g_mode.generation++;
-	TieRemasteredMode_UpdateHits();
+	TieRemasteredMode_UpdateRuntime();
+	TieTftcSounds_Load();
 	Aeron_LogInfo("tie.remastered", "Remastered mode %s", on ? "on" : "off");
 }

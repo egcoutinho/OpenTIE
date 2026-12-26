@@ -515,6 +515,8 @@ set(TIE_RUNTIME_SOURCES
     src/tie_runtime/audio/tftc_imc.h
     src/tie_runtime/audio/tftc_music.c
     src/tie_runtime/audio/tftc_music.h
+    src/tie_runtime/audio/tftc_sounds.c
+    src/tie_runtime/audio/tftc_sounds.h
     src/tie_runtime/audio/vima.c
     src/tie_runtime/audio/vima.h
     src/tie_runtime/audio/flight_audio.c
