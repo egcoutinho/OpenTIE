@@ -222,6 +222,40 @@ static const float* TieFlightRenderer_LightDirection(const TieSnapshot* snap) {
 	return sun ? sun : snap->directional_dir;
 }
 
+/* The share of the sun's light that a camera outside the ships gives to what it sees. */
+#define CAMERA_FILL 0.45f
+
+/* Whether the camera is outside the ships: the third-person views, the replay's cameras and the hyperspace scenes. */
+static bool TieFlightRenderer_CameraIsOutside(const TieSnapshot* snap) {
+	return snap->camera.zoom_active != 0 || snap->replay_mode == 2;
+}
+
+/* Remastered mode: a soft light without shadows that comes from the camera, so that a ship with the sun behind it isn't
+ * black. It is part of the ambient light, whose six sides the shader mixes by the square of the normal: a surface that
+ * faces the camera gets CAMERA_FILL of the sun, and one that faces away gets nothing. */
+static void TieFlightRenderer_AddCameraFill(TieFlightPbrPassUniforms* pbr, const TieSnapshot* snap) {
+	if (!TieRemasteredMode_Active() || !TieFlightRenderer_CameraIsOutside(snap))
+		return;
+	float eye[9]; /* right, down and forward */
+	TieRenderMath_QuaternionToMat3(snap->camera.ori, eye);
+	float sum = 0.0f;
+	for (int axis = 0; axis < 3; ++axis)
+		sum += fabsf(eye[6 + axis] * eye[6 + axis] * eye[6 + axis]);
+	if (!(sum > 0.0f))
+		return;
+	float* sides[3][2] = {
+		{ pbr->amb_pos_x, pbr->amb_neg_x },
+		{ pbr->amb_pos_y, pbr->amb_neg_y },
+		{ pbr->amb_pos_z, pbr->amb_neg_z },
+	};
+	for (int axis = 0; axis < 3; ++axis) {
+		const float to_camera = -eye[6 + axis];
+		float* side = sides[axis][to_camera < 0.0f];
+		for (int c = 0; c < 3; ++c) /* the sun's colour is multiplied by pi, and the ambient light isn't */
+			side[c] += CAMERA_FILL * pbr->sun_color[c] / 3.14159265f * fabsf(to_camera) / sum;
+	}
+}
+
 /* ===== Per-frame driver ============================================== */
 
 static bool TieFlightRenderer_RefreshPaletteLut(TieFlightRenderer* g, AeronCommandBuffer* cmd,
@@ -1111,6 +1145,7 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	};
 	TieFlightPbrPassUniforms frame_pbr;
 	TieFlightPbr_BuildPassUniforms(&frame_pbr, light_dir, &frame_ao);
+	TieFlightRenderer_AddCameraFill(&frame_pbr, curr);
 	AeronScene_SetFrameUniformData(g->scene, AERON_SHADER_STAGE_FRAGMENT, 1, &frame_pbr, sizeof frame_pbr);
 	AeronScene_SetPbrDebugViews(g->scene,
 								frame_pbr.debug_isolate_term != 0.0f || frame_pbr.spec_geom_adapt == 0.0f);
