@@ -10,6 +10,7 @@
 #include "tie_remaster/flight/billboards.h"
 #include "tie_remaster/flight/pbr.h"
 #include "tie_remaster/flight/point_lights.h"
+#include "tie_remaster/flight/remastered_bolts.h"
 #include "tie_remaster/flight/remastered_explosions.h"
 #include "tie_remaster/flight/render_math.h"
 #include "tie_remaster/flight/renderer_internal.h"
@@ -250,6 +251,7 @@ static bool RenderScene(TieFlightRenderer* g, AeronCommandBuffer* cmd, const Tie
 	if (!TieFlightPointLights_ConfigureScene(scene))
 		return false;
 	SetLight(camera);
+	TieRemasteredBolts_ConfigureScene(scene, s_display.height);
 	return AeronScene_Render(scene, cmd) != 0;
 }
 

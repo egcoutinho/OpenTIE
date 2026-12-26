@@ -32,6 +32,8 @@ typedef struct TieFlightPointLightParams {
 
 typedef struct TieFlightPointLightFrame {
 	AeronSceneLight candidates[TIE_FLIGHT_POINT_LIGHT_CAPACITY];
+	/* The candidates that are physical lights already: those of the Remastered shots. */
+	bool physical[TIE_FLIGHT_POINT_LIGHT_CAPACITY];
 	uint32_t count;
 	uint32_t invalid_count;
 	uint32_t dropped_count;

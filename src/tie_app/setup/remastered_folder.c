@@ -167,6 +167,7 @@ bool TieRemasterFolder_Outdated(const char* folder) {
 		{ "explosions_version:", TIE_REMASTER_EXPLOSIONS_VERSION },
 		{ "cockpit_version:", TIE_REMASTER_COCKPIT_VERSION },
 		{ "ships_version:", TIE_REMASTER_SHIPS_VERSION },
+		{ "bolts_version:", TIE_REMASTER_BOLTS_VERSION },
 	};
 	char* text = folder && folder[0] ? ReadManifest(folder) : NULL;
 	bool outdated = false;

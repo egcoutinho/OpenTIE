@@ -659,6 +659,15 @@ static void TieFlightSnapshot_CaptureFrameState(void) {
 	}
 }
 
+/* The species of the craft or mine that fired a shot. A mine doesn't write it on its shots, and loses its own when it
+ * is destroyed, so it is read from its flight group. */
+static uint8_t TieFlightSnapshot_ShooterSpecies(const FlightObject* shot) {
+	const int mine = (int)shot->self_idx - (int)OBJ_REF_STATIC_BASE;
+	if (shot->ship_type_override != 0 || mine < 0 || mine >= NUM_STATIC_OBJECTS)
+		return shot->ship_type_override;
+	return fg_array[staticobjects[mine].fg_idx].species;
+}
+
 static void TieFlightSnapshot_CaptureWorld(void) {
 	/* --- FlightObject pool ------------------------------------------ */
 	for (uint16_t i = 0; i < NUM_OBJECTS; ++i) {
@@ -685,7 +694,8 @@ static void TieFlightSnapshot_CaptureWorld(void) {
 			out->parent_ship_idx = obj->ship_type_override;
 			out->submesh_idx = (uint8_t)(obj->anim_frame >> 1);
 		} else {
-			out->parent_ship_idx = 0;
+			const bool shot = obj->genus == GENUS_PROJECTILE_PLAYER || obj->genus == GENUS_PROJECTILE_NPC;
+			out->parent_ship_idx = shot ? TieFlightSnapshot_ShooterSpecies(obj) : 0;
 			out->submesh_idx = 0;
 		}
 		out->side = obj->side;

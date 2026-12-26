@@ -15,6 +15,7 @@
 #include "aeron/scene/scene3d.h"
 #include "aeron/scene/world.h"
 #include "aeron/vfs.h"
+#include "tie_remaster/flight/remastered_bolts.h"
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/flight/render_math.h"
 #include "tie_remaster/flight/target_display.h"
@@ -1015,6 +1016,55 @@ static void TieFlightCockpit3d_Place(const float ori[4], const float eye[3], con
 	}
 }
 
+/* The player's own laser and ion shots flash in the cabin. The bolts' own light hardly shows there: they fly off at
+ * 400 m/s. The flash is as strong as the alarm lamps, and comes from in front of the pilot and below the window, on the
+ * side of the gun. */
+#define TIE_COCKPIT3D_SHOT_POWER_W 800.0f
+/* A shot's position is near its front end: when it is fired, 22.5 m ahead of the gun, and the guns are up to 7 m ahead
+ * of the craft's centre. The flash fades out over the next 48 m, which take 0.12 s. */
+#define TIE_COCKPIT3D_SHOT_NEAR_M 30.0f
+#define TIE_COCKPIT3D_SHOT_FADE_M 48.0f
+#define TIE_COCKPIT3D_SHOT_SIDE_M 0.34f
+
+static void TieFlightCockpit3d_AddShotLight(AeronScene3D* scene, const TieCockpit3dSlot* s, const float transform[16],
+											const TieSnapshot* snap, const TieFlightObjectState* craft) {
+	float axes[9], strongest = 0.0f, total = 0.0f, side = 0.0f, color[3] = { 0.0f, 0.0f, 0.0f };
+	TieRenderMath_QuaternionToMat3(craft->ori, axes);
+	for (uint16_t i = 0; i < snap->flight_count; ++i) {
+		const TieFlightObjectState* shot = &snap->flights[i];
+		if ((shot->genus != TIE_GENUS_PROJECTILE_PLAYER && shot->genus != TIE_GENUS_PROJECTILE_NPC) ||
+			shot->source_slot != craft->slot)
+			continue;
+		const TieRemasteredBolt* bolt = TieRemasteredBolts_Get(shot->ship_idx);
+		if (!bolt || bolt->warhead)
+			continue;
+		float away[3];
+		AeronWorld_LocalI32(craft->world_pos, shot->world_pos, away);
+		const float distance_m =
+			sqrtf(away[0] * away[0] + away[1] * away[1] + away[2] * away[2]) / AERON_OPT_UNITS_PER_METER;
+		const float level =
+			fminf(1.0f, 1.0f - (distance_m - TIE_COCKPIT3D_SHOT_NEAR_M) / TIE_COCKPIT3D_SHOT_FADE_M);
+		if (level <= 0.0f)
+			continue;
+		total += level;
+		side += level * (away[0] * axes[0] + away[1] * axes[3] + away[2] * axes[6]) / AERON_OPT_UNITS_PER_METER;
+		static const float no_color[3] = { 0.0f, 0.0f, 0.0f };
+		AeronSceneLight light;
+		if (level <= strongest || !TieRemasteredBolts_Light(shot, away, no_color, &light))
+			continue;
+		strongest = level;
+		const float peak = fmaxf(light.color[0], fmaxf(light.color[1], light.color[2]));
+		for (int c = 0; c < 3; ++c)
+			color[c] = light.color[c] / peak;
+	}
+	if (strongest <= 0.0f)
+		return;
+	side = fmaxf(-TIE_COCKPIT3D_SHOT_SIDE_M, fminf(TIE_COCKPIT3D_SHOT_SIDE_M, side / total));
+	const float offset[3] = { side, -1.0f, -0.7f }; /* the model's y axis points backward */
+	TieFlightCockpit3d_AddCabinLight(scene, s, transform, offset, color,
+									 TIE_COCKPIT3D_SHOT_POWER_W * strongest * strongest);
+}
+
 void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, const TieSnapshot* prev,
 							   const AeronSceneCamera* camera, double animation_seconds) {
 	const bool drawn_before = g_cockpit3d.drawn;
@@ -1129,4 +1179,5 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, con
 		TieFlightCockpit3d_AddWarningLight(scene, s, in.transform, &k_hull_critical, animation_seconds);
 	if (TieFlightCockpit3d_WarningLamp(snap, TIE_HUDI_WARN_IMPACT))
 		TieFlightCockpit3d_AddWarningLight(scene, s, in.transform, &k_missile_lock, animation_seconds);
+	TieFlightCockpit3d_AddShotLight(scene, s, in.transform, snap, fl);
 }

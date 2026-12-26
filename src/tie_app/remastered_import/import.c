@@ -22,6 +22,7 @@
 #include "xwau_skyboxes.h"
 
 #include "tie_app/remastered_import/cockpit_names.h"
+#include "tie_remaster/flight/remastered_bolt_table.h"
 #include "tie_remaster/flight/remastered_ship_table.h"
 
 #include <aeron/asset/opt_model.h>
@@ -397,19 +398,31 @@ static bool ImportSkyboxes(const char* source, const char* target, int jobs, Tie
 /* The explosion sprites of the original game, and the TFTC-C image group that replaces each one.
  * 128 is the starship explosion, so it gets a big one; 129 is also every warhead impact. The mission files
  * of TFTC-C don't say which group suits which species: change a line to try another.
- * 131 and 132 are the sparks of a laser hit and of an ion hit, which OpenXWA plays with the groups 3000 and 3001. */
+ * 131 and 132 are the sparks of a laser hit and of an ion hit, which OpenXWA plays with the groups 3000 and 3001.
+ * 133 and 134 are the embers, which it plays with 3002 and 3003.
+ * 135 and 136 are the electric arcs of a dying craft. 3005 is the arcs that it draws on a craft without systems.
+ * Two flipbooks are for particles: "sparks", which a part that broke off a ship gives off, and "trail", the glow that
+ * the fire jets are made of. */
 static const struct {
-	int species, group;
+	const char* use; /* how its line of explosions.tsv starts: a species, or a kind of particle */
+	int group;
 	const char* file; /* under the TFTC-C folder */
 	int pictures;     /* how many of the group's pictures to use; 0 for all */
 	float scale;      /* the size scale written to explosions.tsv */
 } kExplosionPicks[] = {
-	{ 127, 2000, "Resdata/EXPLOSIONS.DAT", 0, 2.5f }, { 128, 2001, "Resdata/EXPLOSIONS.DAT", 0, 2.5f },
-	{ 129, 2005, "Resdata/EXPLOSIONS.DAT", 0, 2.5f }, { 130, 2002, "Resdata/EXPLOSIONS.DAT", 0, 2.5f },
-	{ 131, 3000, "Resdata/SPARKS.DAT", 0, 1.0f },     { 132, 3001, "Resdata/SPARKS.DAT", 0, 1.0f },
-	{ 133, 3004, "Resdata/SPARKS.DAT", 0, 1.0f },     { 134, 3004, "Resdata/SPARKS.DAT", 0, 1.0f },
-	/* species 0: the fire trail of the embers, the first picture of group 1000 (a soft round glow) */
-	{ 0, 1000, "Resdata/LIGHTINGEFFECTS.DAT", 1, 1.0f },
+	{ "127", 2000, "Resdata/EXPLOSIONS.DAT", 0, 2.5f },
+	{ "128", 2001, "Resdata/EXPLOSIONS.DAT", 0, 2.5f },
+	{ "129", 2005, "Resdata/EXPLOSIONS.DAT", 0, 2.5f },
+	{ "130", 2002, "Resdata/EXPLOSIONS.DAT", 0, 2.5f },
+	{ "131", 3000, "Resdata/SPARKS.DAT", 0, 1.0f },
+	{ "132", 3001, "Resdata/SPARKS.DAT", 0, 1.0f },
+	{ "133", 3002, "Resdata/SPARKS.DAT", 0, 1.0f },
+	{ "134", 3003, "Resdata/SPARKS.DAT", 0, 1.0f },
+	{ "sparks", 3004, "Resdata/SPARKS.DAT", 0, 1.0f },
+	/* the first picture of the group, a soft round glow */
+	{ "trail", 1000, "Resdata/LIGHTINGEFFECTS.DAT", 1, 1.0f },
+	{ "135", 3005, "Resdata/ANIMATIONS.DAT", 0, 1.0f },
+	{ "136", 3005, "Resdata/ANIMATIONS.DAT", 0, 1.0f },
 };
 #define TIE_REMASTER_EXPLOSION_COUNT ((int)(sizeof kExplosionPicks / sizeof kExplosionPicks[0]))
 
@@ -441,12 +454,19 @@ static void FeatherEdges(float* rgba, int side) {
  * clip can play at any speed. Writes <dir>/<name>.yaml, <name>_colour.ktx2 and <name>_flow.ktx2. */
 static bool BakeExplosionGroup(const XwauDat* dat, int group, const int* ids, size_t count, const char* dir,
 							   const char* name, int jobs) {
-	XwauDatImageInfo first;
-	if (!XwauDat_GetImageInfo(dat, group, ids[0], &first) || first.width == 0 || first.width != first.height) {
-		Report(name, "the pictures are not square");
-		return false;
+	/* The canvas is as large as the largest picture. Only the electric arcs have pictures of several sizes: they grow,
+	 * so each one is centred on the canvas at its own size. */
+	int side = 0;
+	bool same_size = true;
+	for (size_t k = 0; k < count; ++k) {
+		XwauDatImageInfo info;
+		if (!XwauDat_GetImageInfo(dat, group, ids[k], &info) || info.width == 0 || info.width != info.height) {
+			Report(name, "the pictures are not square");
+			return false;
+		}
+		same_size = same_size && (k == 0 || (int)info.width == side);
+		side = (int)info.width > side ? (int)info.width : side;
 	}
-	const int side = (int)first.width;
 	const int canvas_side = flat_canvas_side(side);
 	float** pictures = (float**)calloc(count, sizeof *pictures);
 	double* times = (double*)malloc(count * sizeof *times);
@@ -463,14 +483,16 @@ static bool BakeExplosionGroup(const XwauDat* dat, int group, const int* ids, si
 		const size_t pixels = (size_t)image.width * image.height;
 		float* linear = (float*)malloc(pixels * 4 * sizeof *linear);
 		pictures[k] = (float*)calloc((size_t)canvas_side * canvas_side * 4, sizeof *pictures[k]);
-		ok = linear && pictures[k] && (int)image.width == side && (int)image.height == side;
+		const int own = (int)image.width; /* this picture's side */
+		ok = linear && pictures[k] && own <= side && (int)image.height == own;
 		if (ok) {
 			flat_linear_from_srgb8(image.rgba, pixels, linear);
-			if (side >= 256)
+			if (same_size && side >= 256)
 				FeatherEdges(linear, side); /* the big explosions only */
-			flat_place_picture(linear, side, side, pictures[k], canvas_side, 0, 0, side, side);
+			const int margin = (side - own) / 2;
+			flat_place_picture(linear, own, own, pictures[k], canvas_side, margin, margin, own, own);
 		} else if (linear && pictures[k]) {
-			Report(name, "image %d is %ux%u, not %dx%d", ids[k], image.width, image.height, side, side);
+			Report(name, "image %d is %ux%u, not what its header says", ids[k], image.width, image.height);
 		}
 		free(linear);
 		XwauDat_FreeImage(&image);
@@ -505,7 +527,7 @@ static bool BakeExplosionGroup(const XwauDat* dat, int group, const int* ids, si
 }
 
 /* Converts the explosions of TFTC-C into flat flipbooks and writes explosions.tsv, one line for each:
- *   <species> <flipbook name> <size scale>
+ *   <species or kind of particle> <flipbook name> <size scale>
  * It is optional: a TFTC-C without a DAT file, or a group that does not convert, leaves those sprites
  * as the original game's. *clips is the number of flipbooks written. */
 static bool ImportExplosions(const char* source, const char* target, int jobs, TieRemasterImportProgress* progress,
@@ -545,16 +567,11 @@ static bool ImportExplosions(const char* source, const char* target, int jobs, T
 			ok = count > 0 && BakeExplosionGroup(dat, kExplosionPicks[i].group, ids, count, dir, name, jobs);
 		baked[i] = ok;
 		if (ok) {
-			if (kExplosionPicks[i].species > 0)
-				used += (size_t)snprintf(text + used, sizeof text - used, "%d %s %g\n", kExplosionPicks[i].species,
-										 name, (double)kExplosionPicks[i].scale);
-			else
-				used += (size_t)snprintf(text + used, sizeof text - used, "trail %s %g\n", name,
-										 (double)kExplosionPicks[i].scale);
+			used += (size_t)snprintf(text + used, sizeof text - used, "%s %s %g\n", kExplosionPicks[i].use, name,
+									 (double)kExplosionPicks[i].scale);
 			++*clips;
 		} else {
-			Report(name, "not converted; %s", kExplosionPicks[i].species > 0 ? "that sprite keeps the original art."
-																			 : "the embers get no trail.");
+			Report(name, "not converted; \"%s\" gets no new art.", kExplosionPicks[i].use);
 		}
 		Step(progress);
 	}
@@ -1077,11 +1094,30 @@ static bool ShipListedBefore(size_t index) {
 	return false;
 }
 
-/* Converts the models of remastered_ship_table.h. */
+/* Converts the laser bolts and warheads of remastered_bolt_table.h. */
+static bool ImportBolts(const ModelConversion* mc, const AeronGltfCookOptions* cook, const char* source,
+						const char* ships_dir, TieRemasterImportProgress* progress) {
+	char dir[TIE_REMASTER_PATH_MAX];
+	if (!PathFormat(dir, sizeof dir, "%s/bolts", ships_dir) || !MakeDirs(dir))
+		return Fail(progress, "Could not create %s. Check that the destination can be written to.", dir);
+	for (size_t i = 0; i < TIE_REMASTERED_BOLT_COUNT && !Cancelled(progress); ++i) {
+		const char* model = kTieRemasteredBolts[i].model;
+		char opt[TIE_REMASTER_PATH_MAX], glb[TIE_REMASTER_PATH_MAX], rel[96];
+		snprintf(rel, sizeof rel, "FlightModels/%s.opt", model);
+		if (!Xwau_FindFile(source, rel, opt, sizeof opt))
+			Report(rel, "TFTC-C has no such file; the original shot is drawn.");
+		else if (!PathFormat(glb, sizeof glb, "%s/%s.glb", dir, model) || !CookModel(mc, cook, opt, model, glb))
+			Report(rel, "not converted; the original shot is drawn.");
+		Step(progress);
+	}
+	return true;
+}
+
+/* Converts the models of remastered_ship_table.h, and the shots. */
 static bool ImportShips(const char* source, const char* target, TieRemasterImportProgress* progress, int* count) {
 	const int total = (int)TIE_REMASTERED_SHIP_COUNT;
 	char dir[TIE_REMASTER_PATH_MAX], skins[TIE_REMASTER_PATH_MAX];
-	SetPhase(progress, TIE_REMASTER_PHASE_SHIPS, total);
+	SetPhase(progress, TIE_REMASTER_PHASE_SHIPS, total + (int)TIE_REMASTERED_BOLT_COUNT);
 	if (!PathFormat(dir, sizeof dir, "%s/ships", target) || !MakeDirs(dir) ||
 		!PathFormat(skins, sizeof skins, "%s/skins.tmp", dir))
 		return Fail(progress, "Could not create %s. Check that the destination can be written to.", dir);
@@ -1113,8 +1149,9 @@ static bool ImportShips(const char* source, const char* target, TieRemasterImpor
 			++*count;
 		Step(progress);
 	}
+	const bool ok = ImportBolts(&mc, &cook, source, dir, progress);
 	ModelConversion_Free(&mc);
-	return true;
+	return ok;
 }
 
 static bool WriteManifest(const char* target, const char* source, int music, int cubes, int missions, int clips,
@@ -1138,10 +1175,10 @@ static bool WriteManifest(const char* target, const char* source, int music, int
 								"music_files: %d\nsky_cubes: %d\nsky_missions: %d\n"
 								"explosions_version: %d\nexplosion_clips: %d\n"
 								"cockpit_version: %d\ncockpits: %d\n"
-								"ships_version: %d\nships: %d\n",
+								"ships_version: %d\nships: %d\nbolts_version: %d\n",
 								TIE_REMASTER_FORMAT, date, quoted, TIE_REMASTER_SKY_VERSION, music, cubes, missions,
 								TIE_REMASTER_EXPLOSIONS_VERSION, clips, TIE_REMASTER_COCKPIT_VERSION, cockpits,
-								TIE_REMASTER_SHIPS_VERSION, ships);
+								TIE_REMASTER_SHIPS_VERSION, ships, TIE_REMASTER_BOLTS_VERSION);
 	if (!PathFormat(path, sizeof path, "%s/%s", target, TIE_REMASTER_MANIFEST) || length <= 0 ||
 		(size_t)length >= sizeof text || !WriteWholeFile(path, text, (size_t)length))
 		return Fail(progress, "Could not write %s.", path);

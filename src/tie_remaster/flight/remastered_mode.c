@@ -3,6 +3,8 @@
 #include "aeron/log.h"
 #include "aeron/vfs.h"
 #include "tie_remaster/flight/cockpit3d.h"
+#include "tie_remaster/flight/hull_arcs.h"
+#include "tie_remaster/flight/remastered_bolts.h"
 #include "tie_remaster/flight/remastered_explosions.h"
 #include "tie_remaster/flight/remastered_hull.h"
 #include "tie_remaster/flight/remastered_ships.h"
@@ -40,7 +42,9 @@ static void TieRemasteredMode_UpdateHits(void) {
 void TieRemasteredMode_Shutdown(void) {
 	TieFlightCockpit3d_Shutdown();
 	TieRemasteredExplosions_Release(); /* before the sky closes the folder it reads from */
+	TieHullArcs_Release();
 	TieRemasteredShips_Release();
+	TieRemasteredBolts_Release();
 	TieRemasteredSky_Shutdown();
 	free(g_mode.folder);
 	memset(&g_mode, 0, sizeof g_mode);

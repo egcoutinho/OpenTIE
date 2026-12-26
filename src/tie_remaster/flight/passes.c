@@ -5,11 +5,13 @@
 #include "tie_remaster/flight/classic_draw.h"
 #include "tie_remaster/flight/cockpit/renderer.h"
 #include "tie_remaster/flight/cockpit3d.h"
+#include "tie_remaster/flight/hull_arcs.h"
 #include "tie_remaster/flight/hyperstars.h"
 #include "tie_remaster/flight/line_draw.h"
 #include "tie_remaster/flight/mesh_common.h"
 #include "tie_remaster/flight/pbr.h"
 #include "tie_remaster/flight/point_lights.h"
+#include "tie_remaster/flight/remastered_bolts.h"
 #include "tie_remaster/flight/remastered_explosions.h"
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/flight/remastered_ships.h"
@@ -24,6 +26,7 @@
 
 #include "aeron/aeron.h"
 #include "aeron/log.h"
+#include "aeron/scene/mesh_overlay.h"
 #include "aeron/scene/sprites.h"
 #include "aeron/scene/world.h"
 
@@ -597,6 +600,7 @@ static bool TieFlightRenderer_PreparePip(TieFlightRenderer* g, AeronCommandBuffe
 									pbr.debug_isolate_term != 0.0f || pbr.spec_geom_adapt == 0.0f);
 		if (fl && !TieFlightRenderer_SceneAddPipInstance(g, g->pip_scene, snap, fl, view_proj, cam_pos))
 			return false;
+		TieRemasteredBolts_ConfigureScene(g->pip_scene, TIE_FLIGHT_PIP_H);
 		if (!AeronScene_Render(g->pip_scene, cmd))
 			return false;
 		g->pip_texture = AeronScene_ColorTexture(g->pip_scene);
@@ -725,7 +729,9 @@ static void TieFlightRenderer_WarmExplosions(TieFlightRenderer* g) {
 	if (g->scene && TieRemasteredExplosions_Prepare()) {
 		(void)AeronScene_PrepareSprites(g->scene);
 		if (TieRemasteredExplosions_TrailRing())
-			(void)AeronScene_PrepareParticles(g->scene); /* the particles' shaders, so the first trail does not stall */
+			(void)AeronScene_PrepareParticles(g->scene); /* the particles' shaders, so the first ones do not stall */
+		if (TieHullArcs_Prepare())
+			(void)AeronScene_PrepareMeshOverlays(g->scene); /* and those of the arcs */
 	}
 }
 
@@ -742,6 +748,7 @@ static bool TieFlightRenderer_WarmFlightSpecies(TieFlightRenderer* g, AeronComma
 			TieFlightRenderer_ReleaseSceneSpeciesShip(g, &g->scene_ships[species]);
 		}
 		TieRemasteredShips_Release(); /* PrepareRemasteredShips loads those of the new mission */
+		TieRemasteredBolts_Release();
 		char error[768];
 		TieFlightSpriteCache_Reset(g->sprites);
 		TieFlightBillboards_ResetExplosions(g->billboards);
@@ -779,18 +786,23 @@ static void TieFlightRenderer_ApplyRemasteredMode(TieFlightRenderer* g) {
 	g->sky_mission[0] = '\0';
 	TieFlightCockpit3d_Release(); /* Prepare loads it again while the mode is active */
 	TieRemasteredShips_Release();
+	TieRemasteredBolts_Release();
 	TieRemasteredExplosions_Release();
+	TieHullArcs_Release();
 	TieFlightBillboards_ResetExplosions(g->billboards);
 	TieFlightRenderer_WarmExplosions(g); /* loads the explosions again while the mode is active */
 }
 
-/* Loads the Remastered ships of the mission's species. Each one is tried once per mission, and once more after
- * Remastered mode is switched, so on most frames this does nothing. */
+/* Loads the Remastered ships of the mission's species, and the shots. Each one is tried once per mission, and once
+ * more after Remastered mode is switched, so on most frames this does nothing. */
 static void TieFlightRenderer_PrepareRemasteredShips(TieFlightRenderer* g, const TieSnapshot* snapshot) {
 	if (!g->scene_model_backend || !TieRemasteredMode_Active())
 		return;
 	for (uint16_t index = 0; index < snapshot->required_model_species_count; ++index)
 		TieRemasteredShips_Prepare(snapshot->required_model_species[index]);
+	/* The missions don't list the shots (PrepareSceneGeneration loads all of the originals too). */
+	for (uint16_t species = TIE_SPECIES_PROJECTILE_FIRST; species <= TIE_SPECIES_PROJECTILE_LAST; ++species)
+		TieRemasteredBolts_Prepare(species);
 }
 
 bool TieFlightRenderer_PrepareMissionAssets(TieFlightRenderer* g, AeronCommandBuffer* cmd,
@@ -1085,6 +1097,7 @@ bool TieFlightRenderer_RenderFrame(TieFlightRenderer* g, AeronCommandBuffer* cmd
 	if (!g || !cmd || !g->frame.curr)
 		return false;
 	const TieSnapshot* curr = g->frame.curr;
+	TieRemasteredBolts_ConfigureScene(g->scene, g->rt_h);
 	TIE_GPU_PUSH(cmd, "Flight scene (HDR)");
 	bool ok = AeronScene_Render(g->scene, cmd) != 0;
 	TIE_GPU_POP(cmd);

@@ -208,8 +208,9 @@ typedef struct TieFlightObjectState {
 	 * source submesh in anim_frame (= 2 * mesh_idx). The classic
 	 * renderer reads both fields to draw a single submesh of the
 	 * parent's polymesh at the chunk's pose; the HD renderer needs
-	 * the same data to dispatch the same draw. Zero on non-debris
-	 * objects. */
+	 * the same data to dispatch the same draw. On a shot,
+	 * parent_ship_idx is the species of what fired it, which gives the
+	 * shot its colour in Remastered mode. Zero on other objects. */
 	uint8_t parent_ship_idx;
 	uint8_t submesh_idx;
 	uint8_t side;         /* IFF (0..3 imperial/rebel/neutral/etc.) */

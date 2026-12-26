@@ -9,7 +9,8 @@
  *     remastered.yaml   written last; its presence marks a complete import
  *     Music/            the TFTC-C soundtrack, copied as it is
  *     skyboxes/         one KTX2 cube for each sky, and missions.tsv
- *     explosions/       one flat flipbook for each big explosion, and explosions.tsv
+ *     explosions/       the flat flipbooks of the explosions and sparks, and explosions.tsv
+ *     ships/bolts/      the laser bolts and warheads
  *
  * Only the game's own needs are here (where the folder is, whether it is
  * usable, applying a staged re-import at start); the import itself is in
@@ -26,9 +27,10 @@
 /* The version of each part of the import, which the manifest records. Raise one when a change to the importer makes the
  * same TFTC-C files give different output: the settings then ask for a new import. */
 #define TIE_REMASTER_SKY_VERSION 1
-#define TIE_REMASTER_EXPLOSIONS_VERSION 5
+#define TIE_REMASTER_EXPLOSIONS_VERSION 6
 #define TIE_REMASTER_COCKPIT_VERSION 11
 #define TIE_REMASTER_SHIPS_VERSION 2
+#define TIE_REMASTER_BOLTS_VERSION 1
 
 /* What a folder holds. */
 typedef enum TieRemasterStatus {

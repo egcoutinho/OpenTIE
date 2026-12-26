@@ -22,9 +22,11 @@
 #include "tie_remaster/flight/billboards.h"
 #include "tie_remaster/flight/cockpit3d.h"
 #include "tie_remaster/flight/hud_geometry.h"
+#include "tie_remaster/flight/hull_arcs.h"
 #include "tie_remaster/flight/hyperstars.h"
 #include "tie_remaster/flight/pbr.h"
 #include "tie_remaster/flight/point_lights.h"
+#include "tie_remaster/flight/remastered_bolts.h"
 #include "tie_remaster/flight/remastered_explosions.h"
 #include "tie_remaster/flight/remastered_ships.h"
 #include "tie_remaster/flight/render_math.h"
@@ -398,7 +400,9 @@ void TieFlightRenderer_ReleaseMissionAssets(TieFlightRenderer* g) {
 	}
 	TieFlightSpriteCache_ReleaseMissionAssets(g->sprites);
 	TieRemasteredExplosions_Release();
+	TieHullArcs_Release();
 	TieRemasteredShips_Release();
+	TieRemasteredBolts_Release();
 	TieFlightBillboards_ResetExplosions(g->billboards);
 	TieFlightRenderer_ReleaseSkybox(g);
 	g->skybox_loaded_battle = -1;
@@ -839,6 +843,11 @@ static int TieFlightRenderer_BloomMessageBarTopRt(const TieFlightRenderer* g, co
 	return bar_top_rt;
 }
 
+/* Adds the glow of the Remastered bolts, which are drawn darker than they glow so that their colours don't clip. */
+static int TieFlightRenderer_BloomBolts(AeronRenderPass* pass, int target_w, int target_h, void* userdata) {
+	return AeronScene_DrawEmissionBloom(userdata, pass, target_w, target_h);
+}
+
 bool TieFlightRenderer_ApplyBloom(TieFlightRenderer* g, AeronCommandBuffer* cmd, const TieSnapshot* snap) {
 	if (!g || !cmd || !snap)
 		return false;
@@ -857,8 +866,12 @@ bool TieFlightRenderer_ApplyBloom(TieFlightRenderer* g, AeronCommandBuffer* cmd,
 	AeronRenderTarget* scene = g->scene_rt ? g->scene_rt : AeronScene_ColorRt(g->scene);
 	if (!scene)
 		return false;
+	/* The bolts' glow is only hidden by the scene's depth, so it would show through a 2D cockpit. */
+	const bool no_panel =
+		snap->cockpit.view_idx == 18 || !snap->cockpit.view_name[0] || TieFlightCockpit3d_Active(snap);
 	return AeronSceneBloom_Apply(g->bloom, cmd, Aeron_RenderTargetGetTexture(scene), g->rt_w, g->rt_h,
-								 max_y, /*mesh=*/NULL, /*extra=*/NULL, /*userdata=*/NULL) != 0;
+								 max_y, /*mesh=*/NULL, no_panel ? TieFlightRenderer_BloomBolts : NULL,
+								 g->scene) != 0;
 }
 
 AeronRenderTarget* TieFlightRenderer_BloomRt(const TieFlightRenderer* g) {

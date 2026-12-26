@@ -6,7 +6,9 @@
 #include "aeron/asset/opt_model.h"
 #include "aeron/log.h"
 #include "aeron/scene/world.h"
+#include "tie_remaster/flight/hull_arcs.h"
 #include "tie_remaster/flight/mesh_common.h"
+#include "tie_remaster/flight/remastered_bolts.h"
 #include "tie_remaster/flight/remastered_ships.h"
 #include "tie_remaster/flight/remastered_turns.h"
 #include "tie_remaster/flight/render_math.h"
@@ -153,7 +155,8 @@ static bool TieFlightRenderer_CraftNeedsCustomMeshTable(const TieFlightSpeciesSc
 /* Projectile meshes are ribbons authored along local Y with their broad-face
  * normal along +Z. Rotate that face toward the camera without changing the
  * travel axis, preserve the reflected render basis, and enforce a minimum
- * projected width. Degenerate orientations retain the quaternion basis. */
+ * projected width, unless the bounds are NULL. Degenerate orientations retain
+ * the quaternion basis. */
 #define MIN_PROJECTILE_HALF_PX 1.25f
 
 static void TieFlightRenderer_BuildProjectileAxialC2w(const TieFlightObjectState* fl,
@@ -227,7 +230,7 @@ static void TieFlightRenderer_BuildProjectileAxialC2w(const TieFlightObjectState
 	 * coverage on the single-sample flight target. This uses full target
 	 * dimensions and can slightly under-inflate inside a smaller viewport. */
 	float broad_scale_mult = 1.0f;
-	const float half_w_local = 0.5f * (bound_max[0] - bound_min[0]);
+	const float half_w_local = bound_min && bound_max ? 0.5f * (bound_max[0] - bound_min[0]) : 0.0f;
 	if (half_w_local > 0.0f) {
 		const float w_center = view_proj[12] * position_local[0] + view_proj[13] * position_local[1] +
 							   view_proj[14] * position_local[2] + view_proj[15];
@@ -370,17 +373,25 @@ static void TieFlightRenderer_BuildInstance(TieFlightRenderer* g, AeronSceneMesh
 											const TieFlightMotionBlurPrevious* mb, uint16_t curr_index,
 											bool is_static, const AeronSceneMeshTable* table) {
 	memset(in, 0, sizeof *in);
-	const AeronSceneMesh* mesh = ship ? ship->mesh : s->mesh;
-	in->mesh = mesh;
-	in->mesh_table = table;
-	/* OPTs may use opposite-wound faces for distinct interior and exterior
-	 * textures. Preserve the single-sided contract through remastered assets. */
-	if (mesh->all_materials_single_sided)
-		in->cull_mode = AERON_CULL_BACK;
-
 	const bool is_projectile =
 		(fl->genus == TIE_GENUS_PROJECTILE_NPC || fl->genus == TIE_GENUS_PROJECTILE_PLAYER);
-	if (is_projectile) {
+	const TieRemasteredBolt* bolt = is_projectile ? TieRemasteredBolts_Get(fl->ship_idx) : NULL;
+	const AeronSceneMesh* mesh = bolt ? bolt->mesh : ship ? ship->mesh : s->mesh;
+	in->mesh = mesh;
+	in->mesh_table = bolt ? NULL : table;
+	/* OPTs may use opposite-wound faces for distinct interior and exterior
+	 * textures. Preserve the single-sided contract through remastered assets. */
+	if (mesh->all_materials_single_sided && !bolt)
+		in->cull_mode = AERON_CULL_BACK;
+
+	if (bolt) {
+		/* As OpenXWA: both faces at full brightness, and the scene keeps the minimum width
+		 * (TieRemasteredBolts_ConfigureScene). A bolt is see-through, so it stamps its own velocity. */
+		in->emission_only = 1;
+		in->velocity_stamp = 1;
+		TieFlightRenderer_BuildProjectileAxialC2w(fl, position_local, cam_pos, view_proj, NULL, NULL, 0, 0,
+												  in->transform);
+	} else if (is_projectile) {
 		TieFlightRenderer_BuildProjectileAxialC2w(fl, position_local, cam_pos, view_proj, s->mesh->bound_min,
 												  s->mesh->bound_max, g->rt_w, g->rt_h, in->transform);
 	} else {
@@ -419,6 +430,8 @@ static void TieFlightRenderer_BuildInstance(TieFlightRenderer* g, AeronSceneMesh
 	/* model_variant follows the species, and debris has one of its own, without colours. */
 	const uint32_t variant = ship && fl->genus == TIE_GENUS_DEBRIS ? fl->decal_color : fl->model_variant;
 	in->variant = mesh->variant_count == 0 ? 0 : variant < mesh->variant_count ? variant : mesh->variant_count - 1;
+	if (bolt)
+		in->variant = TieRemasteredBolts_Variant(bolt, fl);
 
 	if (is_projectile)
 		in->shadow_flags |= AERON_SCENE_INSTANCE_NO_CAST_SHADOW | AERON_SCENE_INSTANCE_NO_RECEIVE_SHADOW;
@@ -521,12 +534,14 @@ void TieFlightRenderer_SceneSubmit(TieFlightRenderer* g, const TieSnapshot* curr
 		const bool camera_hidden = TieFlightRenderer_SceneMeshCameraHidden(fl, curr);
 		float position_local[3];
 		TieFlightRenderer_DrawnPosition(curr, fl, curr->camera.world_pos, position_local);
-		const bool outside_frustum = TieFlightRenderer_SphereOutsideFrustum(
-			&fr, position_local,
-			TieFlightRenderer_DrawnRadius(s, TieFlightRenderer_RemasteredShip(fl, species_idx, curr)) *
-				AERON_OPT_UNITS_PER_METER);
 		const bool projectile =
 			fl->genus == TIE_GENUS_PROJECTILE_NPC || fl->genus == TIE_GENUS_PROJECTILE_PLAYER;
+		const TieRemasteredBolt* bolt = projectile ? TieRemasteredBolts_Get(species_idx) : NULL;
+		const float radius =
+			bolt ? bolt->bound_radius
+				 : TieFlightRenderer_DrawnRadius(s, TieFlightRenderer_RemasteredShip(fl, species_idx, curr));
+		const bool outside_frustum = TieFlightRenderer_SphereOutsideFrustum(
+			&fr, position_local, radius * AERON_OPT_UNITS_PER_METER);
 		const bool shadow_only = camera_hidden || outside_frustum;
 		if (shadow_only && (!shadows_active || projectile))
 			continue;
@@ -566,6 +581,9 @@ void TieFlightRenderer_SceneSubmit(TieFlightRenderer* g, const TieSnapshot* curr
 		AeronSceneMeshInstance in;
 		TieFlightRenderer_BuildInstance(g, &in, s, ship, fl, position_local, view_proj, cam_pos,
 										curr->camera.world_pos, mb, i, /*is_static=*/false, table);
+		/* The arcs are on the triangles of the most detailed level. */
+		if (ship && !shadow_only && TieHullArcs_Submit(g->scene, fl, ship, &in, g->explosion_clock_us))
+			in.full_detail = 1;
 		if (shadow_only)
 			AeronScene_AddShadowCaster(g->scene, &in);
 		else
@@ -622,9 +640,11 @@ void TieFlightRenderer_SceneAddShot(TieFlightRenderer* g, AeronScene3D* scene, c
 	AeronSceneMeshInstance in;
 	TieFlightRenderer_BuildInstance(g, &in, s, /*ship=*/NULL, shot, position, view_proj, cam_pos, origin_world,
 									/*mb=*/NULL, /*curr_index=*/0, /*is_static=*/false, /*table=*/NULL);
-	/* BuildInstance keeps a shot's minimum width for the main scene's size: this scene has its own. */
-	TieFlightRenderer_BuildProjectileAxialC2w(shot, position, cam_pos, view_proj, s->mesh->bound_min,
-											  s->mesh->bound_max, target_w, target_h, in.transform);
-	memcpy(in.prev_transform, in.transform, sizeof in.prev_transform);
+	/* BuildInstance keeps an original shot's minimum width for the main scene's size: this scene has its own. */
+	if (!TieRemasteredBolts_Get(shot->ship_idx)) {
+		TieFlightRenderer_BuildProjectileAxialC2w(shot, position, cam_pos, view_proj, s->mesh->bound_min,
+												  s->mesh->bound_max, target_w, target_h, in.transform);
+		memcpy(in.prev_transform, in.transform, sizeof in.prev_transform);
+	}
 	AeronScene_AddMeshInstance(scene, &in);
 }
