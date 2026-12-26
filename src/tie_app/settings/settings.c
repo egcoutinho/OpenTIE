@@ -21,6 +21,7 @@
 #include "tie_app/setup/installation.h"
 #include "tie_app/setup/installation_ui.h"
 #include "tie_app/setup/remastered_folder.h"
+#include "tie_remaster/flight/cockpit3d.h"
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/remaster.h"
 #include "tie_runtime/audio/music_policy.h"
@@ -198,6 +199,7 @@ static bool TieSettings_ApplyFlightOptions(const TieAppLiveFlightOptions* previo
 		snprintf(error, error_capacity, "could not apply the player engine sound volume");
 		return false;
 	}
+	TieFlightCockpit3d_SetHeadSway(requested->cockpit_head_sway);
 	return true;
 }
 
@@ -862,6 +864,15 @@ static void TieSettings_GamePage(AeronUiContext* ui) {
 		AeronUi_Help(ui, "Uses the imported TFTC-C assets where Remastered has them and TIE98 everywhere else. "
 						 "Forces the TIE98 flight engine. Ctrl+Alt+V switches it while playing with the "
 						 "TIE98 engine; otherwise it takes effect after a restart.");
+		if (g_settings.config->requested.remastered_cockpit_3d) {
+			int head_sway = flight.cockpit_head_sway;
+			if (AeronUi_Toggle(ui, "Cockpit Head Sway", &head_sway)) {
+				flight.cockpit_head_sway = head_sway != 0;
+				flight_changed = true;
+			}
+			AeronUi_Help(ui, "Moves the pilot's head a little in the 3D cockpit when the ship turns, speeds up "
+							 "or brakes. No restart needed.");
+		}
 	}
 	AeronUi_Spacer(ui, 8.0f);
 	AeronUi_Header(ui, "Version Selection");

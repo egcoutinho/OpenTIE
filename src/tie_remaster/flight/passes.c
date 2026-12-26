@@ -1060,7 +1060,7 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	 * the BEFORE_OPAQUE hook instead). */
 	TieFlightRenderer_SceneSubmit(g, curr, view_proj, fcam.camera.pos, &mb);
 	if (g->scene_model_backend)
-		TieFlightCockpit3d_Submit(g->scene, curr, fsr_on && mb.enabled ? prev : NULL,
+		TieFlightCockpit3d_Submit(g->scene, curr, fsr_on && mb.enabled ? prev : NULL, &fcam.camera,
 								  (double)g->explosion_clock_us * 1.0e-6);
 	TieFlightPointLights_Submit(g->scene, &point_frame, true);
 	if (g->billboards && g->scene_model_backend)

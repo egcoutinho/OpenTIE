@@ -18,6 +18,7 @@
 
 struct AeronCommandBuffer;
 struct AeronScene3D;
+struct AeronSceneCamera;
 struct AeronSceneScreenFrame;
 struct TieSnapshot;
 struct TieCameraState;
@@ -29,13 +30,16 @@ extern "C" {
 /* Called once at startup. `cache_dir` is the TFRemastered cache folder. */
 void TieFlightCockpit3d_Configure(bool enabled, const char* cache_dir);
 
+/* Whether the pilot's head sways with the craft's turns and speed. On by default; it applies at once. */
+void TieFlightCockpit3d_SetHeadSway(bool on);
+
 /* True in Remastered mode with the 3D cockpit option on, whatever the view or the craft. */
 bool TieFlightCockpit3d_Enabled(void);
 
 /* True when this frame's cockpit view is drawn in 3D instead of as 2D art. */
 bool TieFlightCockpit3d_Active(const struct TieSnapshot* snap);
 
-/* The pilot's eye in the cockpit model's frame, in metres (x right, y forward, z up). False without a cockpit. */
+/* The pilot's eye in the cockpit model's frame, in metres (x right, y backward, z up). False without a cockpit. */
 bool TieFlightCockpit3d_EyeMeters(const struct TieSnapshot* snap, float eye[3]);
 
 /* How far from the eye the loaded cockpit model reaches, in scene units, or 0 when the cockpit isn't drawn in 3D.
@@ -80,10 +84,11 @@ void TieFlightCockpit3d_UpdateExposure(struct AeronScene3D* scene, const struct 
  * does at OpenXWA's metered exposure. 1 until the meter has a reading and while the 3D cockpit is off. */
 float TieFlightCockpit3d_LightGain(void);
 
-/* Adds the cockpit instance to the frame's scene. `prev` is the last frame's snapshot when FSR is on, which needs the
+/* Adds the cockpit instance to the frame's scene, which `camera` shows. `prev` is the last frame's snapshot when FSR is on, which needs the
  * cockpit's motion on the screen, and NULL otherwise: motion blur takes the cockpit as fixed to the camera. */
 void TieFlightCockpit3d_Submit(struct AeronScene3D* scene, const struct TieSnapshot* snap,
-							   const struct TieSnapshot* prev, double animation_seconds);
+							   const struct TieSnapshot* prev, const struct AeronSceneCamera* camera,
+							   double animation_seconds);
 
 /* Frees the GPU mesh and the model; they load again on next use. Called when
  * the flight renderer shuts down, which also happens on a rebuild. */

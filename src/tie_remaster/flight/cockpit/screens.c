@@ -593,6 +593,9 @@ void TieCockpitScreens_RecordGraphics(TieCockpitScreens* screens, AeronDrawList2
 		TieTargetScreen_SourceRect(rect);
 		SetPixelSource(frame, screens->src_targeting_computer, rect);
 	}
+	for (int side = 0; side < TIE_TEXT_SCREEN_COUNT; ++side)
+		if (Wants(want, screens->src_text_screens[side]))
+			TieTextScreens_RecordBackground(screens->text_screens, (TieTextScreenSide)side, list);
 	/* The bar is drawn by the scene from bar_level; it needs a rectangle in the shield image, the one that
 	 * OpenXWA gives it (THROTTLE_BAR_SRC). CraftData.throttleSpeed is 0..65535 (dynamic_cockpit.c:612). */
 	if (Wants(want, screens->src_throttle_bar)) {

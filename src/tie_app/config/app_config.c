@@ -172,7 +172,7 @@ static bool TieAppConfig_ValidateSchemaKeys(const AeronConfigFile* document, boo
 	VALIDATE_KEYS(document, "", warn, "version", "paths", "remastered", "audio", "ui", "frontend", "flight",
 				  "input", "video", "render", "pbr", "point_lights");
 	VALIDATE_KEYS(document, "paths", warn, "installations", "remastered");
-	VALIDATE_KEYS(document, "remastered", warn, "enabled", "cockpit_3d");
+	VALIDATE_KEYS(document, "remastered", warn, "enabled", "cockpit_3d", "cockpit_sway");
 	VALIDATE_KEYS(document, "paths.installations", warn, "tie95", "tie98", "tftc");
 	VALIDATE_KEYS(document, "audio", warn, "midi_backend", "music", "sb16_filter",
 				  "prefer_tie95_frontend_voices", "music_ducking_volume_percent", "midi_level_db",
@@ -436,6 +436,7 @@ static bool TieAppConfig_ParseComplete(const AeronConfigFile* document,
 		!TieAppConfig_ReadBool(document, "remastered.enabled", &out->remastered, error, capacity) ||
 		!TieAppConfig_ReadBool(document, "remastered.cockpit_3d", &out->remastered_cockpit_3d, error,
 							   capacity) ||
+		!TieAppConfig_ReadBool(document, "remastered.cockpit_sway", &out->cockpit_head_sway, error, capacity) ||
 		!TieAppConfig_ReadString(document, "audio.fluidsynth.soundfont_file", out->fluidsynth_soundfont_file,
 								 sizeof out->fluidsynth_soundfont_file, error, capacity) ||
 		!TieAppConfig_ReadString(document, "audio.sc55.rom_directory", out->sc55_rom_directory,
@@ -800,6 +801,7 @@ void TieAppConfig_GetLiveFlightOptions(const TieAppConfig* config, TieAppLiveFli
 		.laser_hits = config->requested_laser_hits,
 		.player_engine_sound_enabled = config->player_engine_sound_enabled,
 		.player_engine_sound_volume_percent = config->player_engine_sound_volume_percent,
+		.cockpit_head_sway = config->cockpit_head_sway,
 	};
 }
 
@@ -863,7 +865,9 @@ bool TieAppConfig_SetLiveFlightOptions(TieAppConfigState* state, const TieAppLiv
 		!AeronConfigFile_SetBool(candidate, "flight.player_engine_sound",
 								 options->player_engine_sound_enabled, &aeron_error) ||
 		!AeronConfigFile_SetInt(candidate, "audio.player_engine_sound_volume_percent",
-								options->player_engine_sound_volume_percent, &aeron_error)) {
+								options->player_engine_sound_volume_percent, &aeron_error) ||
+		!AeronConfigFile_SetBool(candidate, "remastered.cockpit_sway", options->cockpit_head_sway,
+								 &aeron_error)) {
 		AeronConfigFile_Destroy(candidate);
 		return TieAppConfig_LogAeronError(&aeron_error, error, capacity);
 	}

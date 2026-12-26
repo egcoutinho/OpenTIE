@@ -244,6 +244,24 @@ void TieTextScreens_Record(TieTextScreens* screens, TieTextScreenSide side, Aero
 		DrawMissionGoals(screens, &page);
 }
 
+/* The hologram's own panel hides 0.81 of what is behind it. The shader mixes it with the background by the background's
+ * alpha a, and so are their alphas: 0.81 (1 - a) + a * a, 0.99 here. The colour is the panel's, 0.0023, less the 1.7 by
+ * which the shader brightens an opaque part. */
+#define BACKGROUND_ALPHA 0.9915f
+#define BACKGROUND_LINEAR 0.00135f
+
+void TieTextScreens_RecordBackground(const TieTextScreens* screens, TieTextScreenSide side, AeronDrawList2D* list) {
+	if (!screens || !screens->ready || !list)
+		return;
+	static const float color[4] = { BACKGROUND_LINEAR * BACKGROUND_ALPHA, BACKGROUND_LINEAR * BACKGROUND_ALPHA,
+									BACKGROUND_LINEAR * BACKGROUND_ALPHA, BACKGROUND_ALPHA };
+	float cell[4];
+	TieTextScreens_SourceRect(side, cell);
+	/* One pixel more on each side, for the filter at the cell's edge. */
+	AeronDrawList_AddFill(list, cell[0] - 1.0f, cell[1] - 1.0f, cell[2] - cell[0] + 2.0f, cell[3] - cell[1] + 2.0f, color,
+						  AERON_BLIT2D_BLEND_PMA, NULL);
+}
+
 void TieTextScreens_SourceRect(TieTextScreenSide side, float out[4]) {
 	const ScreenLayout* s = &kScreens[side];
 	out[0] = (float)s->cell_x;

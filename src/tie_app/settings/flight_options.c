@@ -29,12 +29,14 @@ static bool TieFlightOptions_FlightOptionsEqual(const TieAppLiveFlightOptions* l
 		   left->tie98_original_renderer == right->tie98_original_renderer &&
 		   left->update_rate == right->update_rate && left->laser_hits == right->laser_hits &&
 		   left->player_engine_sound_enabled == right->player_engine_sound_enabled &&
-		   left->player_engine_sound_volume_percent == right->player_engine_sound_volume_percent;
+		   left->player_engine_sound_volume_percent == right->player_engine_sound_volume_percent &&
+		   left->cockpit_head_sway == right->cockpit_head_sway;
 }
 
 static void TieFlightOptions_FlightOptionsNormalize(TieAppLiveFlightOptions* options) {
 	options->aspect_correct_legacy_scenes = options->aspect_correct_legacy_scenes != 0;
 	options->player_engine_sound_enabled = options->player_engine_sound_enabled != 0;
+	options->cockpit_head_sway = options->cockpit_head_sway != 0;
 }
 
 bool TieFlightOptions_Configure(const TieAppLiveFlightOptions* requested, TieFlightOptionsApplyFn apply,

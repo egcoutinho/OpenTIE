@@ -951,15 +951,20 @@ static bool ImportCockpits(const char* source, const char* target, TieRemasterIm
 /* ---- Cockpit light ------------------------------------------------------ */
 
 /* The cockpits whose lamps and screens light the cabin, with the pilot's eye in the model's frame: right, forward and
- * up, in the units of the game's craft table (the eye of k_entries in cockpit3d.c, with its forward axis reversed). */
+ * up, in the units of the game's craft table (the eye of k_entries in cockpit3d.c, with its forward axis reversed).
+ * `hidden_parts` is also the one of k_entries: the parts that aren't drawn, which must not shade or light the cabin. */
 static const struct {
 	const char* name;
 	float eye[3];
+	uint32_t hidden_parts;
 } kLitCockpits[] = {
-	{ "TieFighterCockpit", { 0.0f, 3.0f, 3.0f } },		{ "TieInterceptorCockpit", { 0.0f, 3.0f, 3.0f } },
-	{ "TieBomberCockpit", { 52.0f, -37.0f, 3.0f } },	{ "TieAvengerCockpit", { 0.0f, 3.0f, 3.0f } },
-	{ "TieDefenderCockpit", { 0.0f, 3.0f, 3.0f } },		{ "AssaultGunboatCockpit", { 0.0f, -39.0f, 18.0f } },
-	{ "MissileBoatCockpit", { 0.0f, -126.0f, 22.0f } },
+	{ "TieFighterCockpit", { 0.0f, 3.0f, 3.0f }, 0 },
+	{ "TieInterceptorCockpit", { 0.0f, 3.0f, 3.0f }, 0 },
+	{ "TieBomberCockpit", { 52.0f, -37.0f, 3.0f }, 0 },
+	{ "TieAvengerCockpit", { 0.0f, 3.0f, 3.0f }, 1u << 13 | 1u << 15 | 1u << 23 | 1u << 25 },
+	{ "TieDefenderCockpit", { 0.0f, 3.0f, 3.0f }, 0 },
+	{ "AssaultGunboatCockpit", { 0.0f, -39.0f, 18.0f }, 0 },
+	{ "MissileBoatCockpit", { 0.0f, -126.0f, 22.0f }, 0 },
 };
 
 /* Sends the bake's warnings and errors to the game's log. */
@@ -972,7 +977,7 @@ static void LogBakeLine(void* user, ToolLogLevel level, const char* line) {
 /* Bakes the light that the cockpit's lamps and screens cast on the cabin into its GLB, as OpenXWA's mod importer does
  * (tools/mod_importer/emissive_light.c). A failure leaves the model as it was. */
 static void BakeCockpitLight(AeronEmissiveLightGpu* gpu, const char* name, const char* glb, const char* effects_dir,
-							 const float eye[3], int jobs) {
+							 const float eye[3], uint32_t hidden_parts, int jobs) {
 	size_t size = 0, lit_size = 0;
 	char* model = ReadWholeFile(glb, &size);
 	if (!model) {
@@ -982,6 +987,7 @@ static void BakeCockpitLight(AeronEmissiveLightGpu* gpu, const char* name, const
 	AeronEmissiveLightHints hints = { .has_eye = true };
 	for (int i = 0; i < 3; ++i)
 		hints.eye[i] = eye[i] / AERON_OPT_UNITS_PER_METER;
+	hints.optional_parts[0] = hidden_parts;
 	AeronEmissiveLightReport report = { 0 };
 	uint8_t* lit = NULL;
 	const AeronEmissiveLightResult result =
@@ -1017,7 +1023,8 @@ static void ImportCockpitLight(const char* target, int jobs, TieRemasterImportPr
 	const bool ready = gpu && PathFormat(effects_dir, sizeof effects_dir, "%s/cockpits/effects", target);
 	for (size_t i = 0; ready && i < count && !Cancelled(progress); ++i) {
 		if (PathFormat(path, sizeof path, "%s/cockpits/%s.glb", target, kLitCockpits[i].name) && IsFile(path))
-			BakeCockpitLight(gpu, kLitCockpits[i].name, path, effects_dir, kLitCockpits[i].eye, jobs);
+			BakeCockpitLight(gpu, kLitCockpits[i].name, path, effects_dir, kLitCockpits[i].eye,
+							 kLitCockpits[i].hidden_parts, jobs);
 		Step(progress);
 	}
 	aeron_emissive_light_gpu_close(gpu);

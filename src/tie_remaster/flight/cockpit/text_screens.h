@@ -40,6 +40,10 @@ bool TieTextScreens_LoadFont(TieTextScreens* screens, const AeronFontFace* face,
 void TieTextScreens_Record(TieTextScreens* screens, TieTextScreenSide side, AeronDrawList2D* list,
 						   const struct TieSnapshot* snap);
 
+/* Darkens a screen's cell in the graphics target. Only a hologram shows it: the light of the cabin behind it would make
+ * the text hard to read. The other screens show just their text. */
+void TieTextScreens_RecordBackground(const TieTextScreens* screens, TieTextScreenSide side, AeronDrawList2D* list);
+
 /* The part of the atlas that the screen shows, in pixels: x0, y0, x1, y1. */
 void TieTextScreens_SourceRect(TieTextScreenSide side, float out[4]);
 

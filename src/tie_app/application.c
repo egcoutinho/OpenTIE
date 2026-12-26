@@ -29,6 +29,7 @@
 #include "tie_app/setup/setup.h"
 #include "tie_app/ui.h"
 #include "tie_remaster/remaster.h"
+#include "tie_remaster/flight/cockpit3d.h"
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_runtime/flight_assets/service.h"
 #include "tie_runtime/hooks/axis_input.h"
@@ -369,6 +370,7 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 	TieRemasteredMode_Configure(remastered,
 								installations.has_remastered && tie98_installation ? installations.remastered.root : "",
 								app_config.requested.remastered_cockpit_3d);
+	TieFlightCockpit3d_SetHeadSway(app_config.requested.cockpit_head_sway);
 
 	/* TFTC music plays from the Remastered folder; without one this run uses
 	 * iMUSE and the saved choice is left as it is. */

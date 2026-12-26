@@ -27,7 +27,7 @@
  * same TFTC-C files give different output: the settings then ask for a new import. */
 #define TIE_REMASTER_SKY_VERSION 1
 #define TIE_REMASTER_EXPLOSIONS_VERSION 5
-#define TIE_REMASTER_COCKPIT_VERSION 10
+#define TIE_REMASTER_COCKPIT_VERSION 11
 #define TIE_REMASTER_SHIPS_VERSION 2
 
 /* What a folder holds. */

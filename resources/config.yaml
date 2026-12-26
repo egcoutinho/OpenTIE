@@ -15,6 +15,8 @@ remastered:
   enabled: false
   # Debug: draw the TFTC 3D cockpit (cockpit instruments are not wired yet).
   cockpit_3d: false
+  # The pilot's head moves a little in the 3D cockpit when the ship turns, speeds up or brakes.
+  cockpit_sway: true
 
 audio:
   midi_backend: fm4_opl3

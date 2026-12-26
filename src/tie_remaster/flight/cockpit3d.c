@@ -46,6 +46,14 @@
  * brightness times gain would pass Aeron's limit for the strength, 16. */
 #define TIE_COCKPIT3D_BAKED_LIGHT_SCALE 8.0f
 
+/* Where the two hologram texts beside the pilot go, against TFTC. There, the last lines fall below the window's edge in
+ * two craft. The text always gets the middle of the hologram, on an opaque background. The move is of the left one; the
+ * right one mirrors it. */
+typedef struct TieCockpit3dTextPlace {
+	float width, height; /* of the hologram, 1 as in TFTC */
+	float outwards, up;	 /* metres; the text keeps its slant and its distance */
+} TieCockpit3dTextPlace;
+
 typedef struct TieCockpit3dEntry {
 	const char* view_prefix;
 	const char* file; /* relative to the TFRemastered cache folder */
@@ -62,6 +70,7 @@ typedef struct TieCockpit3dEntry {
 	/* The model's parts that aren't drawn, one bit each: those that the craft's default ObjectProfiles in TFTC-C hides,
 	 * where the model has another version of a part in the same place. */
 	uint32_t hidden_parts;
+	TieCockpit3dTextPlace text_place; /* all 0 to leave the texts where they are */
 } TieCockpit3dEntry;
 
 /* The gunsight is OpenXWA's: 76 of 1080 lines above the middle (gunsightOffsetY in model_def_static_data.inc), the same
@@ -71,15 +80,20 @@ typedef struct TieCockpit3dEntry {
 static const TieCockpit3dEntry k_entries[] = {
 	/* The other craft's outlines (shield_silhouettes.inc, object type * 100) are 600 Interceptor, 700 Bomber,
 	 * 800 Avenger (TFTC-C's slot 8, ModCorvetteTFTC-C.ini:200), 900 Defender, 1200 Missile Boat, 1600 Gunboat. */
-	{ "TIEFTR", "cockpits/TieFighterCockpit.glb", { 0, -3, 3 }, 88.0f, GUNSIGHT_Y, 500, { 2, 2, 1, 1 }, 6065, 0 },
-	{ "TIEINT", "cockpits/TieInterceptorCockpit.glb", { 0, -3, 3 }, 88.0f, GUNSIGHT_Y, 600, { 1, 2, 3, 4 }, 6065, 0 },
-	{ "TIEBMB", "cockpits/TieBomberCockpit.glb", { 52, 37, 3 }, 88.0f, GUNSIGHT_Y, 700, { 1, 1, 2, 2 }, 6065, 0 },
-	/* TA-Mk2 of TieAvenger.ini. TA-Mk1 is the other window frame, with a larger display on top. */
+	{ "TIEFTR", "cockpits/TieFighterCockpit.glb", { 0, -3, 3 }, 88.0f, GUNSIGHT_Y, 500, { 2, 2, 1, 1 }, 6065, 0, { 0, 0, 0, 0 } },
+	{ "TIEINT", "cockpits/TieInterceptorCockpit.glb", { 0, -3, 3 }, 88.0f, GUNSIGHT_Y, 600, { 1, 2, 3, 4 }, 6065, 0, { 0, 0, 0, 0 } },
+	{ "TIEBMB", "cockpits/TieBomberCockpit.glb", { 52, 37, 3 }, 88.0f, GUNSIGHT_Y, 700, { 1, 1, 2, 2 }, 6065, 0, { 0, 0, 0, 0 } },
+	/* TA-Mk2 of TieAvenger.ini. TA-Mk1 is the other window frame, with a larger display on top. The texts fill the open
+	 * frames beside the shield displays. */
 	{ "TIEADV", "cockpits/TieAvengerCockpit.glb", { 0, -3, 3 }, 88.0f, GUNSIGHT_Y, 800, { 3, 4, 1, 2 }, 6065,
-	  1u << 13 | 1u << 15 | 1u << 23 | 1u << 25 },
-	{ "TIEDLX", "cockpits/TieDefenderCockpit.glb", { 0, -3, 3 }, 88.0f, GUNSIGHT_Y, 900, { 1, 2, 4, 3, 5, 6 }, 6065, 0 },
-	{ "GUNBT", "cockpits/AssaultGunboatCockpit.glb", { 0, 39, 18 }, 89.5f, GUNSIGHT_Y, 1600, { 0 }, 6065, 0 },
-	{ "MISSBT", "cockpits/MissileBoatCockpit.glb", { 0, 126, 22 }, 98.0f, GUNSIGHT_Y, 1200, { 0 }, 5381, 0 },
+	  1u << 13 | 1u << 15 | 1u << 23 | 1u << 25, { 1.116f, 1.0f, 0.0101f, 0.0106f } },
+	{ "TIEDLX", "cockpits/TieDefenderCockpit.glb", { 0, -3, 3 }, 88.0f, GUNSIGHT_Y, 900, { 1, 2, 4, 3, 5, 6 }, 6065, 0, { 0, 0, 0, 0 } },
+	/* Under the window's edge. */
+	{ "GUNBT", "cockpits/AssaultGunboatCockpit.glb", { 0, 39, 18 }, 89.5f, GUNSIGHT_Y, 1600, { 0 }, 6065, 0,
+	  { 0.891f, 0.668f, 0.0f, 0.045f } },
+	/* Smaller, to fit between the power bars and the radar. */
+	{ "MISSBT", "cockpits/MissileBoatCockpit.glb", { 0, 126, 22 }, 98.0f, GUNSIGHT_Y, 1200, { 0 }, 5381, 0,
+	  { 0.78f, 0.74f, 0.012f, 0.0575f } },
 };
 #define COCKPIT3D_ENTRY_COUNT (sizeof k_entries / sizeof k_entries[0])
 
@@ -270,6 +284,48 @@ static void TieFlightCockpit3d_ResolveScreens(AeronGltfModel* render, const char
 	}
 }
 
+/* The space from a hologram's edges to its text. The hologram's own dark panel fades out in it. */
+#define COCKPIT3D_HOLOGRAM_MARGIN 0.07f
+
+/* Moves the texts beside the pilot to `place`. Each is a rectangle of its own, with the whole image on it, so a corner's
+ * texture coordinates tell which one it is. It must run before the mesh is made. */
+static void TieFlightCockpit3d_PlaceTexts(AeronGltfModel* render, const TieCockpit3dTextPlace* place) {
+	if (place->width <= 0.0f)
+		return;
+	for (uint32_t i = 0; i < render->screen_rect_count; ++i) {
+		AeronGltfScreenRect* rect = &render->screen_rects[i];
+		const bool left = strcmp(rect->source_name, "left_text_box") == 0;
+		if (!left && strcmp(rect->source_name, "right_text_box") != 0)
+			continue;
+		AeronGltfVertex* corners[4];
+		float across[3] = { 0.0f, 0.0f, 0.0f }, upwards[3] = { 0.0f, 0.0f, 0.0f }; /* half of its sides */
+		int count = 0;
+		for (uint32_t v = 0; v < render->vertex_count; ++v) {
+			AeronGltfVertex* vertex = &render->vertices[v];
+			if (render->prim_variant_material[(size_t)vertex->prim_id * render->variant_columns] != rect->material)
+				continue;
+			if (count < 4)
+				corners[count] = vertex;
+			++count;
+			for (int axis = 0; axis < 3; ++axis) {
+				across[axis] += (vertex->uv[0] > 0.5f ? 0.25f : -0.25f) * vertex->pos[axis];
+				upwards[axis] += (vertex->uv[1] > 0.5f ? 0.25f : -0.25f) * vertex->pos[axis];
+			}
+		}
+		if (count != 4)
+			continue;
+		rect->dst[0] = rect->dst[3] = COCKPIT3D_HOLOGRAM_MARGIN;
+		rect->dst[1] = rect->dst[2] = 1.0f - COCKPIT3D_HOLOGRAM_MARGIN;
+		const float move[3] = { left ? -place->outwards : place->outwards, 0.0f, place->up };
+		for (int c = 0; c < 4; ++c) {
+			const float wider = (corners[c]->uv[0] > 0.5f ? 1.0f : -1.0f) * (place->width - 1.0f);
+			const float taller = (corners[c]->uv[1] > 0.5f ? 1.0f : -1.0f) * (place->height - 1.0f);
+			for (int axis = 0; axis < 3; ++axis)
+				corners[c]->pos[axis] += wider * across[axis] + taller * upwards[axis] + move[axis];
+		}
+	}
+}
+
 static void TieFlightCockpit3d_FindPilotEye(TieCockpit3dSlot* s) {
 	const int eye_type = Aeron_FlightNameFind(AERON_FLIGHT_HARDPOINT_TYPES, "pilot_eye");
 	if (eye_type < 0)
@@ -401,6 +457,7 @@ void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap
 		return;
 	}
 	TieFlightCockpit3d_ResolveScreens(&s->model.render, path);
+	TieFlightCockpit3d_PlaceTexts(&s->model.render, &k_entries[index].text_place);
 	TieFlightCockpit3d_EnsureAtlas();
 	/* The importer bakes emission in W/m^2/sr (CLASSIC_RADIANCE 59.2056).
 	 * OpenXWA shows it at exposure.ev100 15; this renderer presents at
@@ -439,7 +496,7 @@ void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap
 }
 
 /* A small white lamp in the cabin, which OpenXWA doesn't have: there, only the cockpit's own lamps and screens light
- * the cabin, and it is very dark. It is one point light above and behind the pilot's head, as a Blender point light
+ * the cabin, and it is very dark. It is one point light above and in front of the pilot's head, as a Blender point light
  * of P watts: P * 683 / (4 pi) candela (flight.c:5906). OpenXWA shows watts at exposure.ev100 15, and this
  * renderer presents at exposure 1.0, so the same factor goes into the intensity, as for the emission above. */
 #define TIE_COCKPIT3D_LAMP_POWER_W 100.0f
@@ -447,7 +504,7 @@ void TieFlightCockpit3d_Prepare(AeronCommandBuffer* cmd, const TieSnapshot* snap
 #define TIE_COCKPIT3D_LAMP_ALONE_POWER_W 400.0f
 #define TIE_COCKPIT3D_STICK_EASE_S 0.35f /* time constant of the drawn stick following the game's, in seconds */
 #define TIE_COCKPIT3D_LAMP_RANGE_M 2.0f /* the cabin is about 1.8 x 2.2 x 2.8 m */
-/* From the pilot's eye, in the model's axes: x right, y forward, z up, metres. */
+/* From the pilot's eye, in the model's axes: x right, y backward, z up, metres. */
 static const float k_lamp_offset_m[3] = { 0.0f, -0.25f, 0.40f };
 
 static const float k_lamp_color[3] = { 1.0f, 0.95f, 0.85f };
@@ -577,14 +634,24 @@ static bool TieFlightCockpit3d_BuildTable(const AeronSceneMesh* mesh, uint32_t h
 	return true;
 }
 
-/* Head sway, copied from OpenXWA (camera_motion.c:136-290, config.yaml:541-551). */
+/* Head sway, copied from OpenXWA (camera_motion.c:132-295, config.yaml:541-551). */
 #define TIE_COCKPIT3D_SWAY_LAG_S 0.32f
 #define TIE_COCKPIT3D_SWAY_STRENGTH_M 0.122f
 #define TIE_COCKPIT3D_SWAY_MAX_M 0.061f
 #define TIE_COCKPIT3D_SWAY_MAX_STEP_S 0.25f
+/* The sway back and forth: metres for each MGLT of speed change, which is 2.25 of the game's speed units, and how much
+ * faster the second speed filter is than the first. */
+#define TIE_COCKPIT3D_SPEED_SWAY_M (0.0041f / 2.25f)
+#define TIE_COCKPIT3D_SLOW_SPEED_RATE 2.05f
 
-/* No screen, hologram or window glass of the seven cockpits is nearer to the pilot's eye than this. */
-#define TIE_COCKPIT3D_NEAREST_SCREEN_M 0.5f
+/* No screen, hologram or window glass of the seven cockpits is less deep in the view than this, also when the head
+ * leans forward. */
+#define TIE_COCKPIT3D_NEAREST_SCREEN_M 0.45f
+
+/* Not in g_cockpit3d, which Configure clears. */
+static bool g_head_sway = true;
+
+void TieFlightCockpit3d_SetHeadSway(bool on) { g_head_sway = on; }
 
 static struct {
 	bool valid;
@@ -592,17 +659,21 @@ static struct {
 	double last_seconds;
 	float slow_forward[3];
 	float lag_side, lag_up;
+	float smooth_speed; /* follows the craft's speed */
+	float slow_speed;   /* follows smooth_speed */
 } g_sway;
 
 /* A slow copy of the craft's forward axis follows the real one; the eye is pushed along the craft's right and up
- * axes by how far it lags (OpenXWA XwaCameraMotion_Update and _CockpitSway). `out` is the eye offset in the
- * model's axes (x right, z up), in metres. */
-static void TieFlightCockpit3d_Sway(const float right[3], const float forward[3], const float up[3], uint32_t id,
-									double seconds, float out[3]) {
+ * axes by how far it lags (OpenXWA XwaCameraMotion_Update and _CockpitSway). It is also pushed back while the craft
+ * speeds up and forward while it brakes, by how far one slow copy of the speed is from a slower one. `speed` is in the
+ * game's units. `out` is the eye offset in the model's axes (x right, y backward, z up), in metres. */
+static void TieFlightCockpit3d_Sway(const float right[3], const float forward[3], const float up[3], float speed,
+									uint32_t id, double seconds, float out[3]) {
 	const double dt = seconds - g_sway.last_seconds;
 	if (!g_sway.valid || g_sway.id != id || dt < 0.0 || dt > TIE_COCKPIT3D_SWAY_MAX_STEP_S) {
 		memcpy(g_sway.slow_forward, forward, sizeof g_sway.slow_forward);
 		g_sway.lag_side = g_sway.lag_up = 0.0f;
+		g_sway.smooth_speed = g_sway.slow_speed = speed;
 		g_sway.id = id;
 		g_sway.last_seconds = seconds;
 		g_sway.valid = true;
@@ -621,10 +692,13 @@ static void TieFlightCockpit3d_Sway(const float right[3], const float forward[3]
 		}
 		g_sway.lag_side = -(slow[0] * right[0] + slow[1] * right[1] + slow[2] * right[2]);
 		g_sway.lag_up = -(slow[0] * up[0] + slow[1] * up[1] + slow[2] * up[2]);
+		const float k_slow = 1.0f - expf(-(float)dt * TIE_COCKPIT3D_SLOW_SPEED_RATE / TIE_COCKPIT3D_SWAY_LAG_S);
+		g_sway.smooth_speed += k * (speed - g_sway.smooth_speed);
+		g_sway.slow_speed += k_slow * (g_sway.smooth_speed - g_sway.slow_speed);
 	}
 	const float limit = TIE_COCKPIT3D_SWAY_MAX_M;
 	out[0] = limit * tanhf(TIE_COCKPIT3D_SWAY_STRENGTH_M * g_sway.lag_side / limit);
-	out[1] = 0.0f;
+	out[1] = limit * tanhf(TIE_COCKPIT3D_SPEED_SWAY_M * (g_sway.smooth_speed - g_sway.slow_speed) / limit);
 	out[2] = limit * tanhf(TIE_COCKPIT3D_SWAY_STRENGTH_M * g_sway.lag_up / limit);
 }
 
@@ -942,7 +1016,7 @@ static void TieFlightCockpit3d_Place(const float ori[4], const float eye[3], con
 }
 
 void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, const TieSnapshot* prev,
-							   double animation_seconds) {
+							   const AeronSceneCamera* camera, double animation_seconds) {
 	const bool drawn_before = g_cockpit3d.drawn;
 	g_cockpit3d.drawn = false;
 	if (!scene)
@@ -991,8 +1065,8 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, con
 		const float forward[3] = { axes[1], axes[4], axes[7] };
 		const float up[3] = { axes[2], axes[5], axes[8] };
 		float sway[3] = { 0.0f, 0.0f, 0.0f };
-		if (snap->hyperspace.phase == 0)
-			TieFlightCockpit3d_Sway(right, forward, up, fl->id, animation_seconds, sway);
+		if (g_head_sway && snap->hyperspace.phase == 0)
+			TieFlightCockpit3d_Sway(right, forward, up, (float)fl->current_speed, fl->id, animation_seconds, sway);
 		else
 			g_sway.valid = false;
 		/* The camera is at the pilot's eye plus the sway, in the craft's frame; the cockpit stays on the craft. */
@@ -1003,14 +1077,17 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, con
 		 * last frame's camera is relative to this one's, like the matrix that the scene projects it with. */
 		const TieFlightObjectState* before = prev && drawn_before ? TieFlightCockpit3d_PlayerCraft(prev) : NULL;
 		if (before && before->id == fl->id) {
-			float camera[3];
-			AeronWorld_LocalI32(snap->camera.world_pos, prev->camera.world_pos, camera);
-			TieFlightCockpit3d_Place(before->ori, g_cockpit3d.eye, camera, in.prev_transform);
+			float camera_before[3];
+			AeronWorld_LocalI32(snap->camera.world_pos, prev->camera.world_pos, camera_before);
+			TieFlightCockpit3d_Place(before->ori, g_cockpit3d.eye, camera_before, in.prev_transform);
 			in.zero_velocity = 0;
-			/* Motion blur still has to take it as fixed to the camera, or the sky smears over the cracks and the holograms. */
-			const float moved[3] = { eye[0] - g_cockpit3d.eye[0], eye[1] - g_cockpit3d.eye[1], eye[2] - g_cockpit3d.eye[2] };
-			const float distance = sqrtf(moved[0] * moved[0] + moved[1] * moved[1] + moved[2] * moved[2]);
-			AeronScene_SetMotionBlurStill(scene, distance / TIE_COCKPIT3D_NEAREST_SCREEN_M);
+			/* Motion blur still has to take it as fixed to the camera, or the sky smears over the cracks and the holograms.
+			 * A move sideways or up shifts the whole picture; one back or forth moves its corners the most. */
+			const float across = hypotf(eye[0] - g_cockpit3d.eye[0], eye[2] - g_cockpit3d.eye[2]);
+			const float along = fabsf(eye[1] - g_cockpit3d.eye[1]);
+			const float corner = hypotf(tanf(camera->h_half_rad) * (1.0f + fabsf(camera->proj_x_offset)),
+										tanf(camera->v_half_rad) * (1.0f + fabsf(camera->proj_y_offset)));
+			AeronScene_SetMotionBlurStill(scene, (across + along * corner) / TIE_COCKPIT3D_NEAREST_SCREEN_M);
 		}
 		memcpy(g_cockpit3d.eye, eye, sizeof g_cockpit3d.eye);
 		g_cockpit3d.drawn = true;
