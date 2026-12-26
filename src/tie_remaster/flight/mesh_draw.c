@@ -391,6 +391,9 @@ static void TieFlightRenderer_BuildInstance(TieFlightRenderer* g, AeronSceneMesh
 		in->velocity_stamp = 1;
 		TieFlightRenderer_BuildProjectileAxialC2w(fl, position_local, cam_pos, view_proj, NULL, NULL, 0, 0,
 												  in->transform);
+		/* The first column is the axis across the bolt. */
+		for (int row = 0; row < 3; ++row)
+			in->transform[4 * row] *= bolt->width;
 	} else if (is_projectile) {
 		TieFlightRenderer_BuildProjectileAxialC2w(fl, position_local, cam_pos, view_proj, s->mesh->bound_min,
 												  s->mesh->bound_max, g->rt_w, g->rt_h, in->transform);

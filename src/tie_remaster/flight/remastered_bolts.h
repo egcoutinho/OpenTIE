@@ -22,6 +22,7 @@ struct TieFlightObjectState;
 typedef struct TieRemasteredBolt {
 	AeronSceneMesh* mesh;
 	float bound_radius; /* around the shot's position, in metres */
+	float width;		/* the bolt is drawn this many times as wide as its model */
 	bool warhead;
 	/* AeronSceneMeshInstance.variant for each colour number of TFTC-C: only the colours in use are uploaded. */
 	uint8_t variants[TIE_REMASTERED_BOLT_COLOURS];

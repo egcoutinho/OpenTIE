@@ -28,6 +28,10 @@
 /* OpenXWA's 0.7, times its bloom intensity (0.15) over this game's (0.2): the glow comes out the same. */
 #define BOLT_BLOOM_SCALE 0.525f
 
+/* TFTC-C's ion bolts fill their whole picture, where the lasers only fill the middle of theirs. An ion cannon close to
+ * the pilot's eye then fires a wide blade, so this mode draws the ions narrower than TFTC-C does. */
+#define BOLT_ION_WIDTH 0.4f
+
 /* The light of a warhead: XwaRemasterShip_ScenePointLight and `point_lights` of OpenXWA. */
 #define WARHEAD_LIGHT_MATCH_M 27.5f
 #define WARHEAD_LIGHT_ILLUMINANCE 300.0f
@@ -150,6 +154,7 @@ void TieRemasteredBolts_Prepare(uint16_t species) {
 		radius_sq += side * side;
 	}
 	bolt->bound_radius = sqrtf(radius_sq);
+	bolt->width = entry->weapon == TIE_BOLT_ION || entry->weapon == TIE_BOLT_ION_TURBO ? BOLT_ION_WIDTH : 1.0f;
 	bolt->warhead = entry->weapon == TIE_BOLT_WARHEAD;
 	Aeron_LogInfo("tie.remastered", "loaded %s: %u colours, %u lights", file, variants.count, bolt->mesh->light_count);
 }
