@@ -24,6 +24,7 @@
 #include "xwau_sound_banks.h"
 
 #include "tie_app/remastered_import/cockpit_names.h"
+#include "tie_app/remastered_import/reuse.h"
 #include "tie_app/remastered_import/screens.h"
 #include "tie_remaster/flight/remastered_bolt_table.h"
 #include "tie_remaster/flight/remastered_ship_table.h"
@@ -347,7 +348,8 @@ static bool WriteSuns(const char* path, const char* source, const SkyMission* mi
 					(double)tint[1], (double)tint[2]);
 		}
 	}
-	return fclose(f) == 0;
+	const bool written = !ferror(f);
+	return fclose(f) == 0 && written;
 }
 
 /* The baker's name: lower-case letters, digits, '.' and '_'. */
@@ -406,8 +408,8 @@ static bool BakeCube(const char* folder, const char* cube, const char* sky_dir, 
 	return ok;
 }
 
-static bool ImportSkyboxes(const char* source, const char* target, int jobs, TieRemasterImportProgress* progress,
-						   int* cubes, int* listed, int* skipped) {
+static bool MakeSkyboxes(const char* source, const char* target, int jobs, TieRemasterReuse* reuse,
+						 TieRemasterImportProgress* progress, int* cubes, int* listed, int* skipped) {
 	char missions_dir[TIE_REMASTER_PATH_MAX], sky_dir[TIE_REMASTER_PATH_MAX], work_dir[TIE_REMASTER_PATH_MAX],
 		tsv[TIE_REMASTER_PATH_MAX], suns_tsv[TIE_REMASTER_PATH_MAX];
 	if (!Xwau_FindDir(source, "Missions", missions_dir, sizeof missions_dir))
@@ -502,6 +504,8 @@ static bool ImportSkyboxes(const char* source, const char* target, int jobs, Tie
 			if (strcmp(missions[k].cube, missions[i].cube) == 0)
 				missions[k].baked = baked;
 		*cubes += baked;
+		if (!baked)
+			TieRemasterReuse_Spoil(reuse);
 		Step(progress);
 	}
 
@@ -521,14 +525,37 @@ static bool ImportSkyboxes(const char* source, const char* target, int jobs, Tie
 						(double)missions[i].rotation[2], (double)TIE_REMASTER_SKY_INTENSITY);
 				++*listed;
 			}
-			fclose(f);
-			if (!WriteSuns(suns_tsv, source, missions, count))
+			const bool written = !ferror(f);
+			if (fclose(f) != 0 || !written)
+				ok = Fail(progress, "Could not write %s.", tsv);
+			else if (!WriteSuns(suns_tsv, source, missions, count))
 				ok = Fail(progress, "Could not write %s.", suns_tsv);
 		}
 	}
 	RemoveTree(work_dir);
 	free(missions);
 	return ok;
+}
+
+/* Makes the skies, or keeps the ones of the import that is replaced. */
+static bool ImportSkyboxes(const char* source, const char* target, int jobs, TieRemasterReuse* reuse,
+						   TieRemasterImportProgress* progress, int* cubes, int* listed, int* skipped) {
+	const int versions[] = { TIE_REMASTER_SKY_VERSION, SKY_BAKE_VERSION };
+	const uint64_t identity = TieRemasterReuse_Hash(TIE_REMASTER_HASH_START, versions, sizeof versions);
+	int counts[3] = { 0 };
+	SetPhase(progress, TIE_REMASTER_PHASE_SKYBOXES, 0);
+	if (!TieRemasterReuse_Keep(reuse, "skies", identity, target, "skyboxes", counts, 3)) {
+		memset(counts, 0, sizeof counts);
+		TieRemasterReuse_Watch(reuse);
+		if (!MakeSkyboxes(source, target, jobs, reuse, progress, &counts[0], &counts[1], &counts[2]))
+			return false;
+		if (!Cancelled(progress))
+			TieRemasterReuse_Record(reuse, "skies", identity, target, "skyboxes", counts, 3);
+	}
+	*cubes = counts[0];
+	*listed = counts[1];
+	*skipped = counts[2];
+	return true;
 }
 
 /* ---- Manifest and run ------------------------------------------------------------ */
@@ -1167,11 +1194,65 @@ static void LogBakeLine(void* user, ToolLogLevel level, const char* line) {
 		Aeron_LogWarn("tie.remastered", "%s", line);
 }
 
-/* Bakes the light that the cockpit's lamps and screens cast on the cabin into its GLB, as OpenXWA's mod importer does
- * (tools/mod_importer/emissive_light.c). A failure leaves the model as it was. */
-static void BakeCockpitLight(AeronEmissiveLightGpu* gpu, const char* name, const char* glb, const char* effects_dir,
-							 const float eye[3], uint32_t hidden_parts, int jobs) {
-	size_t size = 0, lit_size = 0;
+/* What the bakes share. */
+typedef struct CockpitLight {
+	const char* target;
+	char effects_dir[TIE_REMASTER_PATH_MAX];
+	int jobs;
+	TieRemasterReuse* reuse;
+	char* denoiser; /* the weights of the denoiser */
+	size_t denoiser_size;
+	uint64_t denoiser_hash[2];
+	AeronEmissiveLightGpu* gpu; /* opened for the first cockpit that needs a bake */
+	bool gpu_failed;
+} CockpitLight;
+
+/* Bakes the light into `glb`, whose `size` bytes are at `model`. Returns false, and leaves the file as it was, when that
+ * fails. */
+static bool BakeCockpitLight(CockpitLight* light, const char* name, const char* glb, const char* model, size_t size,
+							 const AeronEmissiveLightHints* hints) {
+	if (!light->gpu && !light->gpu_failed) {
+		light->gpu = aeron_emissive_light_gpu_open(light->denoiser, light->denoiser_size);
+		light->gpu_failed = !light->gpu;
+		if (!light->gpu)
+			Aeron_LogWarn("tie.remastered", "The cockpit's lamps don't light the cabin: the GPU can't bake their light");
+	}
+	if (!light->gpu)
+		return false;
+	AeronEmissiveLightReport report = { 0 };
+	uint8_t* lit = NULL;
+	size_t lit_size = 0;
+	const AeronEmissiveLightResult result = aeron_gltf_cook_emissive_light(
+		(const uint8_t*)model, size, light->effects_dir, hints, NULL, light->jobs, light->gpu, false, &lit, &lit_size,
+		&report);
+	const bool ok = result == AERON_EMISSIVE_LIGHT_BAKED && aeron_gltf_cook_replace_file(glb, lit, lit_size);
+	if (ok) {
+		Aeron_LogInfo("tie.remastered",
+					  "%s: cabin light baked in %.1f s: %u emitters, lightmap %u x %u, %.0f%% of the view is cockpit, "
+					  "%u flipbook frames missing",
+					  name, report.seconds, report.emitters, report.width, report.height, 100.0 * report.surface_share,
+					  report.missing_frames);
+		Aeron_LogInfo("tie.remastered",
+					  "%s: emitters %.1f s, sight %.1f s, charts %.1f s, light %.1f s (of which bounce %.1f s, sky %.1f s, "
+					  "denoising %.1f s)",
+					  name, report.emitter_seconds, report.sight_seconds, report.xatlas_seconds, report.light_seconds,
+					  report.bounce_seconds, report.sky_seconds, report.denoise_seconds);
+	} else {
+		Aeron_LogWarn("tie.remastered", "%s: the light bake failed, so its lamps don't light the cabin", name);
+	}
+	free(lit);
+	return ok;
+}
+
+/* Adds the light that the cockpit's lamps and screens cast on the cabin to its GLB, as OpenXWA's mod importer does
+ * (tools/mod_importer/emissive_light.c). The key of the bake covers everything that it reads, so with the same key as in
+ * the import that is replaced, that one's lit GLB is the same file. A failure leaves the model as it was. */
+static void LightCockpit(CockpitLight* light, const char* name, const float eye[3], uint32_t hidden_parts) {
+	char glb[TIE_REMASTER_PATH_MAX], made[96];
+	size_t size = 0;
+	snprintf(made, sizeof made, "cockpits/%s.glb", name);
+	if (!PathFormat(glb, sizeof glb, "%s/%s", light->target, made) || !IsFile(glb))
+		return;
 	char* model = ReadWholeFile(glb, &size);
 	if (!model) {
 		Aeron_LogWarn("tie.remastered", "%s: the model can't be read, so its lamps don't light the cabin", name);
@@ -1181,46 +1262,39 @@ static void BakeCockpitLight(AeronEmissiveLightGpu* gpu, const char* name, const
 	for (int i = 0; i < 3; ++i)
 		hints.eye[i] = eye[i] / AERON_OPT_UNITS_PER_METER;
 	hints.optional_parts[0] = hidden_parts;
-	AeronEmissiveLightReport report = { 0 };
-	uint8_t* lit = NULL;
-	const AeronEmissiveLightResult result =
-		aeron_gltf_cook_emissive_light((const uint8_t*)model, size, effects_dir, &hints, NULL, jobs > 0 ? jobs : 1, gpu,
-									   false, &lit, &lit_size, &report);
-	if (result == AERON_EMISSIVE_LIGHT_BAKED && aeron_gltf_cook_replace_file(glb, lit, lit_size))
-		Aeron_LogInfo("tie.remastered",
-					  "%s: cabin light baked in %.1f s: %u emitters, lightmap %u x %u, %.0f%% of the view is cockpit, "
-					  "%u flipbook frames missing",
-					  name, report.seconds, report.emitters, report.width, report.height, 100.0 * report.surface_share,
-					  report.missing_frames);
-	else
-		Aeron_LogWarn("tie.remastered", "%s: the light bake failed, so its lamps don't light the cabin", name);
-	free(lit);
+	uint64_t key[2] = { 0 };
+	const bool keyed = aeron_emissive_light_input_hash(light->denoiser_hash, (const uint8_t*)model, size,
+													   light->effects_dir, &hints, NULL, false, key);
+	if (!keyed || !TieRemasterReuse_Keep(light->reuse, name, key[0], light->target, made, NULL, 0)) {
+		if (BakeCockpitLight(light, name, glb, model, size, &hints) && keyed)
+			TieRemasterReuse_Record(light->reuse, name, key[0], light->target, made, NULL, 0);
+	}
 	free(model);
 }
 
 /* A bake can't be stopped once it has started, so the import only checks for a cancel between them. */
-static void ImportCockpitLight(const char* target, int jobs, TieRemasterImportProgress* progress) {
-	char path[TIE_REMASTER_PATH_MAX], effects_dir[TIE_REMASTER_PATH_MAX];
+static void ImportCockpitLight(const char* target, int jobs, TieRemasterReuse* reuse,
+							   TieRemasterImportProgress* progress) {
+	char path[TIE_REMASTER_PATH_MAX];
 	const size_t count = sizeof kLitCockpits / sizeof kLitCockpits[0];
+	CockpitLight light = { .target = target, .jobs = jobs > 0 ? jobs : 1, .reuse = reuse };
 	SetPhase(progress, TIE_REMASTER_PHASE_COCKPIT_LIGHT, (int)count);
 	ToolLog_SetSink(LogBakeLine, NULL);
-	size_t weights_size = 0;
-	char* weights = cnn_network_path(AERON_EMISSIVE_LIGHT_DENOISER, path, sizeof path)
-						? ReadWholeFile(path, &weights_size)
-						: NULL;
-	AeronEmissiveLightGpu* gpu = weights ? aeron_emissive_light_gpu_open(weights, weights_size) : NULL;
-	if (!gpu)
-		Aeron_LogWarn("tie.remastered", "The cockpit's lamps don't light the cabin: %s",
-					  weights ? "the GPU can't bake their light" : AERON_EMISSIVE_LIGHT_DENOISER " can't be read");
-	free(weights);
-	const bool ready = gpu && PathFormat(effects_dir, sizeof effects_dir, "%s/cockpits/effects", target);
+	if (cnn_network_path(AERON_EMISSIVE_LIGHT_DENOISER, path, sizeof path))
+		light.denoiser = ReadWholeFile(path, &light.denoiser_size);
+	if (light.denoiser)
+		aeron_emissive_light_denoiser_hash(light.denoiser, light.denoiser_size, light.denoiser_hash);
+	else
+		Aeron_LogWarn("tie.remastered", "The cockpit's lamps don't light the cabin: " AERON_EMISSIVE_LIGHT_DENOISER
+										" can't be read");
+	const bool ready =
+		light.denoiser && PathFormat(light.effects_dir, sizeof light.effects_dir, "%s/cockpits/effects", target);
 	for (size_t i = 0; ready && i < count && !Cancelled(progress); ++i) {
-		if (PathFormat(path, sizeof path, "%s/cockpits/%s.glb", target, kLitCockpits[i].name) && IsFile(path))
-			BakeCockpitLight(gpu, kLitCockpits[i].name, path, effects_dir, kLitCockpits[i].eye,
-							 kLitCockpits[i].hidden_parts, jobs);
+		LightCockpit(&light, kLitCockpits[i].name, kLitCockpits[i].eye, kLitCockpits[i].hidden_parts);
 		Step(progress);
 	}
-	aeron_emissive_light_gpu_close(gpu);
+	aeron_emissive_light_gpu_close(light.gpu);
+	free(light.denoiser);
 	ToolLog_SetSink(NULL, NULL);
 }
 
@@ -1264,7 +1338,7 @@ static bool UseShipSkins(ModelConversion* mc, const char* dir) {
 
 /* Converts the laser bolts and warheads of remastered_bolt_table.h. */
 static bool ImportBolts(const ModelConversion* mc, const AeronGltfCookOptions* cook, const char* source,
-						const char* ships_dir, TieRemasterImportProgress* progress) {
+						const char* ships_dir, TieRemasterReuse* reuse, TieRemasterImportProgress* progress) {
 	char dir[TIE_REMASTER_PATH_MAX];
 	if (!PathFormat(dir, sizeof dir, "%s/bolts", ships_dir) || !MakeDirs(dir))
 		return Fail(progress, "Could not create %s. Check that the destination can be written to.", dir);
@@ -1272,17 +1346,20 @@ static bool ImportBolts(const ModelConversion* mc, const AeronGltfCookOptions* c
 		const char* model = kTieRemasteredBolts[i].model;
 		char opt[TIE_REMASTER_PATH_MAX], glb[TIE_REMASTER_PATH_MAX], rel[96];
 		snprintf(rel, sizeof rel, "FlightModels/%s.opt", model);
-		if (!Xwau_FindFile(source, rel, opt, sizeof opt))
+		if (!Xwau_FindFile(source, rel, opt, sizeof opt)) {
 			Report(rel, "TFTC-C has no such file; the original shot is drawn.");
-		else if (!PathFormat(glb, sizeof glb, "%s/%s.glb", dir, model) || !CookModel(mc, cook, opt, model, glb))
+		} else if (!PathFormat(glb, sizeof glb, "%s/%s.glb", dir, model) || !CookModel(mc, cook, opt, model, glb)) {
 			Report(rel, "not converted; the original shot is drawn.");
+			TieRemasterReuse_Spoil(reuse);
+		}
 		Step(progress);
 	}
 	return true;
 }
 
 /* Converts the models of remastered_ship_table.h, and the shots. */
-static bool ImportShips(const char* source, const char* target, TieRemasterImportProgress* progress, int* count) {
+static bool MakeShips(const char* source, const char* target, TieRemasterReuse* reuse,
+					  TieRemasterImportProgress* progress, int* count) {
 	const int total = (int)TIE_REMASTERED_SHIP_COUNT;
 	char dir[TIE_REMASTER_PATH_MAX], skins[TIE_REMASTER_PATH_MAX];
 	SetPhase(progress, TIE_REMASTER_PHASE_SHIPS, total + (int)TIE_REMASTERED_BOLT_COUNT);
@@ -1309,17 +1386,52 @@ static bool ImportShips(const char* source, const char* target, TieRemasterImpor
 			Step(progress);
 			continue;
 		}
-		if (!Xwau_FindFile(source, rel, opt, sizeof opt))
+		if (!Xwau_FindFile(source, rel, opt, sizeof opt)) {
 			Report(rel, "TFTC-C has no such file; the original ship is drawn.");
-		else if (!PathFormat(glb, sizeof glb, "%s/%s.glb", dir, model) || !CookModel(&mc, &cook, opt, model, glb))
+		} else if (!PathFormat(glb, sizeof glb, "%s/%s.glb", dir, model) || !CookModel(&mc, &cook, opt, model, glb)) {
 			Report(rel, "not converted; the original ship is drawn.");
-		else
+			TieRemasterReuse_Spoil(reuse);
+		} else {
 			++*count;
+		}
 		Step(progress);
 	}
-	const bool ok = ImportBolts(&mc, &cook, source, dir, progress);
+	const bool ok = ImportBolts(&mc, &cook, source, dir, reuse, progress);
 	ModelConversion_Free(&mc);
 	return ok;
+}
+
+/* Stands for what the ships are made from besides the TFTC-C folder. */
+static uint64_t ShipsIdentity(void) {
+	const int versions[] = { TIE_REMASTER_SHIPS_VERSION, TIE_REMASTER_BOLTS_VERSION, MODEL_CONVERSION_VERSION,
+							 GLTF_COOK_VERSION };
+	uint64_t hash = TieRemasterReuse_Hash(TIE_REMASTER_HASH_START, versions, sizeof versions);
+	hash = TieRemasterReuse_Hash(hash, kShipSkins, sizeof kShipSkins);
+	for (size_t i = 0; i < TIE_REMASTERED_SHIP_COUNT; ++i)
+		hash = TieRemasterReuse_Hash(hash, kTieRemasteredShips[i].model, strlen(kTieRemasteredShips[i].model) + 1);
+	for (size_t i = 0; i < TIE_REMASTERED_BOLT_COUNT; ++i)
+		hash = TieRemasterReuse_Hash(hash, kTieRemasteredBolts[i].model, strlen(kTieRemasteredBolts[i].model) + 1);
+	return hash;
+}
+
+/* Makes the ships, or keeps the ones of the import that is replaced. */
+static bool ImportShips(const char* source, const char* target, TieRemasterReuse* reuse,
+						TieRemasterImportProgress* progress, int* count) {
+	const uint64_t identity = ShipsIdentity();
+	char dir[TIE_REMASTER_PATH_MAX];
+	SetPhase(progress, TIE_REMASTER_PHASE_SHIPS, 0);
+	if (TieRemasterReuse_Keep(reuse, "ships", identity, target, "ships", count, 1))
+		return true;
+	*count = 0;
+	TieRemasterReuse_Watch(reuse);
+	/* The converter also reads files of this folder without looking them up, such as SPACECRAFT0.LST, so the whole folder
+	 * is looked up here. */
+	Xwau_FindDir(source, "FlightModels", dir, sizeof dir);
+	if (!MakeShips(source, target, reuse, progress, count))
+		return false;
+	if (!Cancelled(progress))
+		TieRemasterReuse_Record(reuse, "ships", identity, target, "ships", count, 1);
+	return true;
 }
 
 /* ---- Sounds --------------------------------------------------------------- */
@@ -1576,20 +1688,6 @@ static void StartScreens(void* context, int images) { SetPhase(context, TIE_REMA
 static void StepScreens(void* context) { Step(context); }
 static bool ScreensCancelled(void* context) { return Cancelled(context); }
 
-static bool CopyTree(const char* from, const char* to) {
-	size_t count = 0;
-	char** names = ListDir(from, false, &count);
-	bool ok = names && MakeDirs(to);
-	for (size_t i = 0; ok && i < count; ++i) {
-		char source[TIE_REMASTER_PATH_MAX], target[TIE_REMASTER_PATH_MAX];
-		ok = PathFormat(source, sizeof source, "%s/%s", from, names[i]) &&
-			 PathFormat(target, sizeof target, "%s/%s", to, names[i]) &&
-			 (IsDir(source) ? CopyTree(source, target) : SDL_CopyFile(source, target));
-	}
-	FreeList(names, count);
-	return ok;
-}
-
 /* Restores the screens of the dialogues from the art of an original installation, or keeps the ones that `current`, the
  * import in use, already has. Returns how many there are; without them the original screens stay, so this never stops
  * the import. */
@@ -1604,7 +1702,7 @@ static int ImportScreens(const TieRemasterImportOptions* options, const char* ta
 	RemoveTree(dir); /* what an import that stopped here left */
 	const int kept = current ? TieRemasterFolder_Screens(current) : 0;
 	if (kept && PathFormat(path, sizeof path, "%s/screens", current)) {
-		if (CopyTree(path, dir))
+		if (TieRemasterReuse_Copy(path, dir))
 			return kept;
 		RemoveTree(dir);
 	}
@@ -1678,6 +1776,7 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	bool staged = false, ok = true;
 	int music = 0, cubes = 0, listed = 0, skipped = 0, clips = 0, cockpits = 0, ships = 0, sounds = 0;
 	int screens = 0;
+	TieRemasterReuse* reuse = NULL;
 	progress->message[0] = '\0';
 	SetPhase(progress, TIE_REMASTER_PHASE_CHECK, 0);
 
@@ -1698,23 +1797,25 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 		goto done;
 	}
 
+	reuse = TieRemasterReuse_Open(options->source, staged ? options->destination : NULL);
 	ok = ImportMusic(options->source, target, progress, &music);
 	if (ok && !Cancelled(progress))
-		ok = ImportSkyboxes(options->source, target, options->jobs, progress, &cubes, &listed, &skipped);
+		ok = ImportSkyboxes(options->source, target, options->jobs, reuse, progress, &cubes, &listed, &skipped);
 	if (ok && !Cancelled(progress))
 		ok = ImportExplosions(options->source, target, options->jobs, progress, &clips);
 	if (ok && !Cancelled(progress))
-		ok = ImportShips(options->source, target, progress, &ships);
+		ok = ImportShips(options->source, target, reuse, progress, &ships);
 	if (ok && !Cancelled(progress)) /* after the ships: it also builds their effect pictures */
 		ok = ImportCockpits(options->source, target, progress, &cockpits);
 	if (ok && !Cancelled(progress))
-		ImportCockpitLight(target, options->jobs, progress);
+		ImportCockpitLight(target, options->jobs, reuse, progress);
 	if (ok && !Cancelled(progress))
 		ok = ImportSounds(options->source, target, progress, &sounds);
 	if (ok && !Cancelled(progress))
 		screens = ImportScreens(options, target, staged ? options->destination : NULL, progress);
 	if (ok && !Cancelled(progress)) {
 		SetPhase(progress, TIE_REMASTER_PHASE_FINISH, 1);
+		TieRemasterReuse_Save(reuse, target);
 		ok = WriteManifest(target, options->source, music, cubes, listed, clips, cockpits, ships, sounds, screens,
 						   progress);
 		Step(progress);
@@ -1739,6 +1840,7 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 			 screens ? "" : " (they keep the original art, see the log)");
 
 done:
+	TieRemasterReuse_Close(reuse);
 	Aeron_AtomicStore(&progress->result, (int)result);
 	Aeron_AtomicStore(&progress->finished, 1);
 	return result;

@@ -16,10 +16,13 @@
  *     ships/            one cooked GLB for each ship model that is drawn in the missions
  *     sounds/           the flight sound effects, and sounds.tsv, which says what each one is for
  *     screens/          the screens of the dialogues, restored from the original game (screens.h)
+ *     reuse.txt         what the slow parts were made from (reuse.h)
  *
  * An import into a folder that already holds a complete import goes to
  * "<folder>.staging", and TieRemasterFolder_ApplyStaged swaps it in at the
- * next start, so the files in use are never replaced.
+ * next start, so the files in use are never replaced. It keeps the skies, the
+ * ships and the cockpits' light of the import in use when they would come out
+ * the same.
  */
 
 #include <stdbool.h>

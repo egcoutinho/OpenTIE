@@ -231,7 +231,8 @@ void TieRemasteredImportUi_Draw(AeronUiContext* ui, TieAppLaunchOptions* launch,
 	Poll();
 	TieRemasterImportOptions wanted;
 	BuildOptions(&wanted, launch, destination);
-	if (!g_import.check_valid || !SameOptions(&wanted, &g_import.checked)) {
+	/* Not while an import runs: both look up files in the TFTC-C folder, and the import notes what it looks up. */
+	if (g_import.view != VIEW_RUNNING && (!g_import.check_valid || !SameOptions(&wanted, &g_import.checked))) {
 		g_import.checked = wanted;
 		g_import.check_ok = TieRemasterImport_Check(&wanted, g_import.check_message, sizeof g_import.check_message);
 		g_import.check_valid = true;

@@ -13,6 +13,7 @@
  *     ships/bolts/      the laser bolts and warheads
  *     sounds/           the sound effects, and sounds.tsv
  *     screens/          the restored screens of the dialogues
+ *     reuse.txt         what the slow parts were made from, for the next import
  *
  * Only the game's own needs are here (where the folder is, whether it is
  * usable, applying a staged re-import at start); the import itself is in
@@ -25,6 +26,7 @@
 #define TIE_REMASTER_PATH_MAX 1100
 #define TIE_REMASTER_FORMAT 1
 #define TIE_REMASTER_MANIFEST "remastered.yaml"
+#define TIE_REMASTER_REUSE_FILE "reuse.txt"
 
 /* The version of each part of the import, which the manifest records. Raise one when a change to the importer makes the
  * same TFTC-C files give different output: the settings then ask for a new import. */

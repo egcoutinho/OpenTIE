@@ -128,7 +128,7 @@ TieRemasterStatus TieRemasterFolder_Status(const char* folder, char* detail, siz
 		any = true;
 		if (!strcmp(name, "Music") || !strcmp(name, "skyboxes") || !strcmp(name, "explosions") ||
 			!strcmp(name, "cockpits") || !strcmp(name, "ships") || !strcmp(name, "sounds") ||
-			!strcmp(name, "screens") || !strcmp(name, TIE_REMASTER_MANIFEST))
+			!strcmp(name, "screens") || !strcmp(name, TIE_REMASTER_REUSE_FILE) || !strcmp(name, TIE_REMASTER_MANIFEST))
 			ours = true;
 		else
 			foreign = true;
