@@ -9,6 +9,7 @@
 #include "aeron/aeron.h"
 #include "aeron/compat/host.h"
 #include "tie_app/hotkeys.h"
+#include "tie_app/notice.h"
 #include "tie_app/settings/flight_options.h"
 #include "tie_app/settings/settings.h"
 #include "tie_remaster/flight/cockpit3d.h"
@@ -199,6 +200,7 @@ void TieFrameLoop_Run(void) {
 		const TieSnapshot* snapshot = TieSnapshot_Current();
 		TieFrameLoop_SubmitGameLayers(&previous_output_kind, snapshot, &flight_options, delta_us,
 									  hotkey_frame.paused || menu_open);
+		TieNotice_Frame();
 		/* Do not let the input edge that opened the menu close it again. */
 		if (!settings_opened_this_frame)
 			TieSettings_Frame(input, (float)delta_us * 1e-6f);

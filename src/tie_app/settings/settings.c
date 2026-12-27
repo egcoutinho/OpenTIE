@@ -9,6 +9,7 @@
 #include "aeron/scene/ui_file_picker.h"
 
 #include "tie_app/midi_resources.h"
+#include "tie_app/notice.h"
 #include "tie_app/settings/audio_options.h"
 #include "tie_app/settings/controller_page.h"
 #include "tie_app/settings/flight_options.h"
@@ -370,14 +371,16 @@ void TieSettings_ToggleMusicSource(void) {
 	TieLaunchOptions_Get(&launch);
 	if (launch.music_source == TIE_MUSIC_TIE98)
 		return;
-	TieSettings_SwitchMusicSource(TieMusicPolicy_Source() == TIE_MUSIC_TFTC ? TIE_MUSIC_IMUSE : TIE_MUSIC_TFTC);
+	const bool tftc = TieMusicPolicy_Source() != TIE_MUSIC_TFTC;
+	if (TieSettings_SwitchMusicSource(tftc ? TIE_MUSIC_TFTC : TIE_MUSIC_IMUSE))
+		TieNotice_Show(tftc ? "Music: TFTC-C" : "Music: iMUSE");
 }
 
 void TieSettings_ToggleSoundEffects(void) {
 	if (!g_settings.available)
 		return;
 	if (!TieRemasteredMode_Active()) {
-		TieRuntime_FlightNotice("TFTC sound effects need Remastered mode");
+		TieNotice_Show("TFTC sound effects need Remastered mode");
 		return;
 	}
 	TieAppLiveAudioOptions audio;
@@ -386,7 +389,7 @@ void TieSettings_ToggleSoundEffects(void) {
 	audio.tftc_sound_effects = !audio.tftc_sound_effects;
 	if (!TieAudioOptions_Set(&audio, error, sizeof error))
 		return;
-	TieRuntime_FlightNotice(audio.tftc_sound_effects ? "Sound effects: TFTC" : "Sound effects: original");
+	TieNotice_Show(audio.tftc_sound_effects ? "Sound effects: TFTC" : "Sound effects: original");
 }
 
 void TieSettings_CycleSound3d(void) {
@@ -397,14 +400,14 @@ void TieSettings_CycleSound3d(void) {
 	char error[512];
 	TieAudioOptions_Get(&audio);
 	if (!TieRemasteredMode_Active() || !audio.tftc_sound_effects) {
-		TieRuntime_FlightNotice(audio.tftc_sound_effects ? "3D sound needs Remastered mode"
-														 : "3D sound needs TFTC sound effects");
+		TieNotice_Show(audio.tftc_sound_effects ? "3D sound needs Remastered mode"
+												: "3D sound needs TFTC sound effects");
 		return;
 	}
 	audio.sound_3d = (TieSound3d)((audio.sound_3d + 1) % TIE_SOUND_3D_COUNT);
 	if (!TieAudioOptions_Set(&audio, error, sizeof error))
 		return;
-	TieRuntime_FlightNotice(notices[audio.sound_3d]);
+	TieNotice_Show(notices[audio.sound_3d]);
 }
 
 /* Live switching needs the TIE98 flight engine in this run (the HD scene
@@ -426,15 +429,15 @@ void TieSettings_ToggleRemastered(void) {
 	if (!g_settings.available)
 		return;
 	if (!g_settings.has_remastered || !g_settings.has_tie98 || !TieRemasteredMode_Available()) {
-		TieRuntime_FlightNotice("Remastered is not available");
+		TieNotice_Show("Remastered is not available");
 		return;
 	}
 	if (!TieSettings_CanSwitchRemastered()) {
-		TieRuntime_FlightNotice("Remastered needs the TIE98 flight engine");
+		TieNotice_Show("Remastered needs the TIE98 flight engine");
 		return;
 	}
 	TieSettings_ApplyRemastered(!g_settings.remastered_live);
-	TieRuntime_FlightNotice(g_settings.remastered_live ? "Remastered: on" : "Remastered: off");
+	TieNotice_Show(g_settings.remastered_live ? "Remastered: on" : "Remastered: off");
 }
 
 /* Applies the pending changes and writes the config file. */

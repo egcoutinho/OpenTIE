@@ -1,11 +1,11 @@
 #include "tie_app/hotkeys.h"
 
 #include "aeron/aeron.h"
+#include "tie_app/notice.h"
 #include "tie_app/settings/settings.h"
 #include "tie_app/settings/video_options.h"
 #include "tie_runtime/input/input.h"
 #include "tie_runtime/input/keyboard_mapping.h"
-#include "tie_runtime/runtime/runtime.h"
 #include "tie_runtime/snapshot/snapshot.h"
 
 static void TieHotkeys_ReconcileFullscreen(TieHotkeys* hotkeys) {
@@ -98,9 +98,9 @@ static void TieHotkeys_ProcessScreenshot(const AeronInputSnapshot* input) {
 	}
 	const int result = Aeron_TakeWindowScreenshotResult();
 	if (result > 0)
-		TieRuntime_FlightNotice("Screenshot copied");
+		TieNotice_Show("Screenshot copied");
 	else if (result < 0)
-		TieRuntime_FlightNotice("Screenshot failed");
+		TieNotice_Show("Screenshot failed");
 }
 
 static bool TieHotkeys_ControllerStartPressed(const AeronInputSnapshot* input) {

@@ -45,7 +45,7 @@ void TieMusicPolicy_SwitchSource(TieMusicSource source) {
 		return;
 	TieTftcMusic_PlayRoom(NULL);
 	TieAudio_SetMusicSource(source);
-	if (tie_switchflightmusic(source == TIE_MUSIC_TFTC))
+	if (tie_switchflightmusic())
 		return;
 	if (frontendflag == 1)
 		mfscript_RestartMusic();

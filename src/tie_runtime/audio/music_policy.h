@@ -32,8 +32,7 @@ void TieMusicPolicy_UpdateFlightMusic(void);
 void TieMusicPolicy_UpdateFrame(void);
 /* Switch the running music between iMUSE and TFTC: what plays stops, and
  * the new source starts the music for the same moment (front end state,
- * sequence and cue, or flight state) from the start of its piece. In
- * flight, the message bar says which source now plays. */
+ * sequence and cue, or flight state) from the start of its piece. */
 void TieMusicPolicy_SwitchSource(TieMusicSource source);
 void TieMusicPolicy_Shutdown(void);
 

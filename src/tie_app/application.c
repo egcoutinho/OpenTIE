@@ -22,6 +22,7 @@
 
 #include "tie_app/config/app_config.h"
 #include "tie_app/midi_resources.h"
+#include "tie_app/notice.h"
 #include "tie_app/settings/flight_options.h"
 #include "tie_app/settings/settings.h"
 #include "tie_app/settings/video_options.h"
@@ -107,6 +108,7 @@ static void TieApplication_Shutdown(AeronVfs* vfs, TieAppConfigState* config,
 		Aeron_LogError("tie.config", "%s", error);
 	if (!TieAppConfig_Save(vfs, config, error, sizeof error))
 		Aeron_LogError("tie.config", "%s", error);
+	TieNotice_Shutdown();
 	TieSettings_Shutdown();
 #ifdef AERON_DEBUG_UI
 	TieDebugTools_Shutdown();
@@ -492,6 +494,7 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 		if (!TieSettings_Init(&app_ui, &app_config, installations.has_tie95, installations.has_tie98,
 							  installations.has_remastered, settings_error, sizeof settings_error))
 			Aeron_RequestFatalError("Settings Menu Error", settings_error);
+		(void)TieNotice_Init(&app_ui.font, app_config.requested.ui.font);
 	}
 	if (startup_cmd) {
 		if (Aeron_FatalErrorRequested()) {
@@ -505,6 +508,7 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 	Aeron_PumpEvents();
 
 	if (Aeron_FatalErrorRequested()) {
+		TieNotice_Shutdown();
 		TieSettings_Shutdown();
 		TieFlightMarker_Shutdown();
 		TieRemaster_Shutdown();
