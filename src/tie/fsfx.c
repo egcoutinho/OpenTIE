@@ -657,6 +657,11 @@ int16_t fsfx_loadvoicelfd(void) {
  * Trigger dispatchers.
  * -------------------------------------------------------------------------- */
 
+#ifdef TIE_MODERN
+/* TFTC-C's sound for the ship that blows up now, or 0. */
+static uint16_t tftc_ship_explosion;
+#endif
+
 // FUNCTION: TIE95 0x24F5C
 int8_t fsfx_triggersfx(uint16_t sound_id, uint16_t src_obj) {
 	int16_t vol_buf;
@@ -702,6 +707,16 @@ int8_t fsfx_triggersfx(uint16_t sound_id, uint16_t src_obj) {
 													  (float)vol_buf / (float)fullvolume[sound_id], pan, priority))
 			return 1;
 	}
+	/* And for the explosions, 18..24, and the lasers that hit a hull, 25, which
+	 * are the same for every craft. Lasers fired together that hit in the same
+	 * frame are heard once, as when they are fired. */
+	if (sound_id >= 18 && sound_id <= 25) {
+		const uint16_t source =
+			sound_id == 25 && src_obj < NUM_OBJECTS ? (uint16_t)objects[src_obj].self_idx : src_obj;
+		if (TieTftcSounds_Play(tftc_ship_explosion ? tftc_ship_explosion : sound_id, 0, source,
+							   (float)vol_buf / (float)fullvolume[sound_id], pan, priority))
+			return 1;
+	}
 #endif
 
 	if (lolevel_ImGetParam(sound_id, IM_PARAM_IS_PLAYING)) {
@@ -719,6 +734,32 @@ int8_t fsfx_triggersfx(uint16_t sound_id, uint16_t src_obj) {
 	lolevel_ImSetParam(sound_id, IM_PARAM_VOLUME, (uint16_t)vol_buf);
 	return 1;
 }
+
+#ifdef TIE_MODERN
+int8_t fsfx_triggershipexplosion(uint16_t sound_id, uint16_t src_obj, uint16_t genus) {
+	switch (genus) {
+		case GENUS_FIGHTER:
+			tftc_ship_explosion = TIE_TFTC_EXPLOSION_FIGHTER;
+			break;
+		case GENUS_TRANSPORT:
+		case GENUS_FREIGHTER: /* and the containers */
+			tftc_ship_explosion = TIE_TFTC_EXPLOSION_FREIGHTER;
+			break;
+		case GENUS_UTILITY:
+			tftc_ship_explosion = TIE_TFTC_EXPLOSION_UTILITY;
+			break;
+		case GENUS_STARSHIP:
+		case GENUS_PLATFORM:
+			tftc_ship_explosion = TIE_TFTC_EXPLOSION_STARSHIP;
+			break;
+		default: /* missiles and debris play a small explosion */
+			break;
+	}
+	const int8_t played = fsfx_triggersfx(sound_id, src_obj);
+	tftc_ship_explosion = 0;
+	return played;
+}
+#endif
 
 // FUNCTION: TIE95 0x25108
 int8_t fsfx_triggerlasersfx(uint16_t projectile_obj) {

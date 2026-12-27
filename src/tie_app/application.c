@@ -12,6 +12,7 @@
 #include "aeron/aeron.h"
 #include "aeron/compat/host.h"
 #include "tie_runtime/audio/music_policy.h"
+#include "tie_runtime/audio/tftc_sounds.h"
 #include "tie_runtime/display/classic_display.h"
 #include "tie_runtime/display/classic_framebuffer.h"
 #include "tie_runtime/runtime/runtime.h"
@@ -371,6 +372,7 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 								installations.has_remastered && tie98_installation ? installations.remastered.root : "",
 								app_config.requested.remastered_cockpit_3d);
 	TieFlightCockpit3d_SetHeadSway(app_config.requested.cockpit_head_sway);
+	TieTftcSounds_SetChosen(app_config.requested.tftc_sound_effects);
 
 	/* TFTC music plays from the Remastered folder; without one this run uses
 	 * iMUSE and the saved choice is left as it is. */

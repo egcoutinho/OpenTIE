@@ -1711,6 +1711,7 @@ char collide_makeobjectexplosion(uint16_t obj_idx, uint16_t ship_variant) {
 	TIE_FLIGHT_TRACE_EXPLOSION(obj_idx, ship_variant);
 
 #ifdef TIE_MODERN
+	const uint16_t exploding_genus = objects[obj_idx].genus;
 	{ /* SNAPSHOT-ONLY: the length of what is blowing up, for the Remastered explosion */
 		const FlightObject* src = &objects[obj_idx];
 		uint32_t extent = 0;
@@ -1756,7 +1757,11 @@ char collide_makeobjectexplosion(uint16_t obj_idx, uint16_t ship_variant) {
 #endif
 
 	/* Random sfx in [19..22] (4 craft-explosion variants). */
+#ifdef TIE_MODERN
+	return fsfx_triggershipexplosion((math2_getrandom() & 3) + 19, obj_idx, exploding_genus);
+#else
 	return fsfx_triggersfx((math2_getrandom() & 3) + 19, obj_idx);
+#endif
 }
 
 /* ---------- 2. collide_roughdistance3du ---------- */

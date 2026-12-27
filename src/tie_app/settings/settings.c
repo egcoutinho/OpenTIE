@@ -25,6 +25,7 @@
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/remaster.h"
 #include "tie_runtime/audio/music_policy.h"
+#include "tie_runtime/audio/tftc_sounds.h"
 #include "tie_runtime/input/controller_mapping.h"
 #include "tie_runtime/runtime/runtime.h"
 
@@ -222,6 +223,8 @@ static bool TieSettings_ApplyAudioOptions(const TieAppLiveAudioOptions* previous
 		snprintf(error, error_capacity, "could not apply the synthesizer level");
 		return false;
 	}
+	TieTftcSounds_SetChosen(requested->tftc_sound_effects);
+	TieTftcSounds_Load();
 	return true;
 }
 
@@ -366,6 +369,22 @@ void TieSettings_ToggleMusicSource(void) {
 	if (launch.music_source == TIE_MUSIC_TIE98)
 		return;
 	TieSettings_SwitchMusicSource(TieMusicPolicy_Source() == TIE_MUSIC_TFTC ? TIE_MUSIC_IMUSE : TIE_MUSIC_TFTC);
+}
+
+void TieSettings_ToggleSoundEffects(void) {
+	if (!g_settings.available)
+		return;
+	if (!TieRemasteredMode_Active()) {
+		TieRuntime_FlightNotice("TFTC sound effects need Remastered mode");
+		return;
+	}
+	TieAppLiveAudioOptions audio;
+	char error[512];
+	TieAudioOptions_Get(&audio);
+	audio.tftc_sound_effects = !audio.tftc_sound_effects;
+	if (!TieAudioOptions_Set(&audio, error, sizeof error))
+		return;
+	TieRuntime_FlightNotice(audio.tftc_sound_effects ? "Sound effects: TFTC" : "Sound effects: original");
 }
 
 /* Live switching needs the TIE98 flight engine in this run (the HD scene
@@ -1061,6 +1080,20 @@ static void TieSettings_AudioPage(AeronUiContext* ui) {
 		char error[512];
 		if (!TieInflightSettings_Set(&inflight, error, sizeof error))
 			TieSettings_SettingsReportError(error);
+	}
+	if (g_settings.has_remastered && g_settings.has_tie98) {
+		static const char* const source_labels[] = { "Original", "TFTC" };
+		int source = audio.tftc_sound_effects ? 1 : 0;
+		AeronUi_Spacer(ui, 8.0f);
+		AeronUi_Header(ui, "Sound Effects");
+		if (AeronUi_Selector(ui, "Sound Effects Source", &source, source_labels, 2)) {
+			char error[512];
+			audio.tftc_sound_effects = source == 1;
+			if (!TieAudioOptions_Set(&audio, error, sizeof error))
+				TieSettings_SettingsReportError(error);
+		}
+		AeronUi_Help(ui, "TFTC plays TFTC-C's sounds in Remastered mode, and the original ones where TFTC-C has "
+						 "none. Ctrl+Alt+X switches while playing.");
 	}
 	AeronUi_Spacer(ui, 8.0f);
 	AeronUi_Header(ui, "Music");

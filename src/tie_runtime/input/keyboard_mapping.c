@@ -50,6 +50,10 @@ TieKeyboardShortcut TieKeyboardMapping_Shortcut(AeronKeyChord source) {
 	 * Alt+S (sound effects on/off) has no Ctrl. */
 	if (key == AERON_KEY_A + ('s' - 'a') && mod == (AERON_KEY_MOD_CTRL | AERON_KEY_MOD_ALT))
 		return TIE_KEYBOARD_SHORTCUT_MUSIC;
+	/* Ctrl+Alt+X: switch the sound effects of Remastered mode between the
+	 * original ones and TFTC-C's. */
+	if (key == AERON_KEY_A + ('x' - 'a') && mod == (AERON_KEY_MOD_CTRL | AERON_KEY_MOD_ALT))
+		return TIE_KEYBOARD_SHORTCUT_SOUND_EFFECTS;
 	/* Ctrl+Alt+V: switch Remastered mode on and off while playing. Not R or T:
 	 * window managers such as Magnet and Rectangle take Ctrl+Alt+R and T. */
 	if (key == AERON_KEY_A + ('v' - 'a') && mod == (AERON_KEY_MOD_CTRL | AERON_KEY_MOD_ALT))

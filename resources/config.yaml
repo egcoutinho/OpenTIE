@@ -25,6 +25,8 @@ audio:
   prefer_tie95_frontend_voices: true
   music_ducking_volume_percent: 37
   midi_level_db: 0
+  # In Remastered mode, plays TFTC-C's sound effects instead of the original ones.
+  tftc_sound_effects: true
   player_engine_sound_volume_percent: 30
   fluidsynth:
     soundfont_file: ""

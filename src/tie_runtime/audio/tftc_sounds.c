@@ -40,6 +40,15 @@
 #define TFTC_HYPER_ZOOM 49
 #define TFTC_HYPER_END 50
 #define TFTC_ENGINE 109
+/* The explosions. The original has four small ones, 19..22, and two for a part
+ * that breaks off, 23 and 24. The table keeps the small ones as 19, and TFTC-C's
+ * only break as 23. */
+#define TFTC_BIG_EXPLOSION 18
+#define TFTC_SMALL_EXPLOSION 19
+#define TFTC_SMALL_EXPLOSION_LAST 22
+#define TFTC_BREAK 23
+#define TFTC_BREAK_LAST 24
+#define TFTC_SPARKS 25
 /* The engine keeps a voice of its own, after the others, so no sound takes it. */
 #define TFTC_ENGINE_VOICE TFTC_VOICES
 /* The sample rate at which XWA plays the engine's file, whatever the file's
@@ -64,13 +73,15 @@ typedef struct TieTftcSoundFile {
 
 /* A line of the table: a sound of a ship, or with species 0, the one for every
  * ship. Lines with the same species and sound are versions of it, and any one
- * of them plays each time. */
+ * of them plays each time. A line that is also a small explosion is here twice. */
 typedef struct TieTftcSound {
 	uint8_t species;
 	uint8_t sound_id;
 	uint8_t volume; /* 0..127 */
+	float level;	/* on top of the volume, 1 for the file as it is */
 	AeronClip clip;
 	int rate;
+	bool played; /* a small explosion that waits for the others */
 } TieTftcSound;
 
 typedef struct TieTftcSoundVoice {
@@ -91,6 +102,7 @@ typedef struct TieTftcSoundVoice {
 } TieTftcSoundVoice;
 
 static bool s_enabled;
+static bool s_chosen = true;
 static bool s_loaded;
 static TieTftcSoundFile* s_files;
 static size_t s_file_count;
@@ -182,14 +194,33 @@ static const TieTftcSoundFile* TieTftcSounds_File(const char* path) {
 
 /* TFTC-C's list for every ship is in the order of XWA's sound numbers. Those
  * of the weapons are the same as TIE's up to 14. XWA then has the Falcon's two
- * lasers before the space bomb, the heavy rocket and the mag pulse. Returns 0
- * for a sound that isn't a weapon's. */
+ * lasers before the space bomb, the heavy rocket and the mag pulse. Its
+ * explosions follow; for the small ones, 25..32, see TieTftcSounds_SmallLevel.
+ * Returns 0 for a sound that isn't used. */
 static uint8_t TieTftcSounds_FromXwa(unsigned number) {
 	if (number >= 4 && number <= 14)
 		return (uint8_t)number;
 	if (number >= 17 && number <= 19)
 		return (uint8_t)(number - 2);
-	return 0;
+	switch (number) {
+		case 24:
+			return TFTC_BIG_EXPLOSION;
+		case 33:
+			return TFTC_BREAK;
+		case 34:
+			return TFTC_SPARKS;
+		case 35:
+			return TIE_TFTC_EXPLOSION_UTILITY;
+		case 36:
+			return TIE_TFTC_EXPLOSION_FIGHTER;
+		case 37:
+			return TIE_TFTC_EXPLOSION_FREIGHTER;
+		case 38:
+		case 39:
+			return TIE_TFTC_EXPLOSION_STARSHIP;
+		default:
+			return 0;
+	}
 }
 
 /* The flight sound of a line, or 0 when the game doesn't play it. */
@@ -214,29 +245,90 @@ static uint8_t TieTftcSounds_SoundId(const char* bank, unsigned number) {
 	return 0;
 }
 
+/* TFTC-C's explosions are up to 10 dB quieter than the ones of the original.
+ * This makes each kind as loud as the one it replaces. The sparks already are. */
+static float TieTftcSounds_ExplosionLevel(uint16_t sound_id) {
+	switch (sound_id) {
+		case TFTC_BIG_EXPLOSION:
+		case TIE_TFTC_EXPLOSION_FIGHTER:
+			return 2.5f;
+		case TFTC_BREAK:
+			return 3.2f;
+		case TIE_TFTC_EXPLOSION_UTILITY:
+			return 2.2f;
+		case TIE_TFTC_EXPLOSION_FREIGHTER:
+			return 2.0f;
+		case TIE_TFTC_EXPLOSION_STARSHIP:
+			return 1.35f;
+		default:
+			return 1.0f;
+	}
+}
+
+/* All but one of TFTC-C's eight small explosions are nearly only bass, and can
+ * hardly be heard. So that one, 28, takes turns with three other explosions: the
+ * break, 33, the container's, 35, and the fighter's, 36. While a ship breaks up,
+ * they are about as loud above 300 Hz as the small ones of the original. Returns
+ * 0 for the other sounds. */
+static float TieTftcSounds_SmallLevel(unsigned number) {
+	switch (number) {
+		case 28:
+			return 1.85f;
+		case 33:
+			return 3.0f;
+		case 35:
+			return 1.75f;
+		case 36:
+			return 1.5f;
+		default:
+			return 0.0f;
+	}
+}
+
+static void TieTftcSounds_Add(TieTftcSound sound) {
+	TieTftcSound* sounds = realloc(s_sounds, (s_sound_count + 1) * sizeof *sounds);
+	if (!sounds)
+		return;
+	s_sounds = sounds;
+	s_sounds[s_sound_count++] = sound;
+}
+
 static void TieTftcSounds_AddLine(const char* line) {
 	char bank[16], name[80], path[96];
 	unsigned species, number, volume, distance;
 	if (sscanf(line, "%15s %u %u %u %u %79s", bank, &species, &number, &volume, &distance, name) != 6)
 		return;
 	const uint8_t sound_id = TieTftcSounds_SoundId(bank, number);
-	if (!sound_id || species > UINT8_MAX || volume > 127)
+	const float small_level = strcmp(bank, "generic") == 0 ? TieTftcSounds_SmallLevel(number) : 0.0f;
+	if ((!sound_id && small_level == 0.0f) || species > UINT8_MAX || volume > 127)
 		return;
 	/* TFTC-C ends the charged shots of the TIE Advanced and the TIE Defender with
 	 * a hiss of more than a second. They use the sound of the other TIEs. */
 	const bool hiss = strcmp(name, "Sfx_Weapon/EmpireLaserChChChhh.wav") == 0;
 	snprintf(path, sizeof path, "sounds/%s", hiss ? "Sfx_Weapon/EmpireLaserHigh1.wav" : name);
 	const TieTftcSoundFile* file = TieTftcSounds_File(path);
-	TieTftcSound* sounds = file ? realloc(s_sounds, (s_sound_count + 1) * sizeof *sounds) : NULL;
-	if (!sounds)
+	if (!file)
 		return;
-	s_sounds = sounds;
-	s_sounds[s_sound_count++] =
-		(TieTftcSound) { (uint8_t)species, sound_id, (uint8_t)volume, file->clip, file->rate };
+	TieTftcSound sound = {
+		.species = (uint8_t)species, .volume = (uint8_t)volume, .clip = file->clip, .rate = file->rate
+	};
+	if (sound_id) {
+		sound.sound_id = sound_id;
+		sound.level = TieTftcSounds_ExplosionLevel(sound_id);
+		TieTftcSounds_Add(sound);
+	}
+	if (small_level > 0.0f) {
+		sound.sound_id = TFTC_SMALL_EXPLOSION;
+		sound.level = small_level;
+		TieTftcSounds_Add(sound);
+	}
 }
 
+/* Whether TFTC-C's sounds play instead of the original ones. */
+static bool TieTftcSounds_Active(void) { return s_enabled && s_chosen; }
+
 void TieTftcSounds_Load(void) {
-	if (!s_enabled || s_loaded)
+	if (!TieTftcSounds_Active() || s_loaded)
 		return;
 	s_loaded = true; /* also when it fails, so it isn't tried again at every shot */
 	size_t size = 0;
@@ -269,6 +361,14 @@ void TieTftcSounds_SetEnabled(bool on) {
 	s_enabled = on;
 }
 
+void TieTftcSounds_SetChosen(bool on) {
+	if (s_chosen == on)
+		return;
+	s_chosen = on;
+	if (!on)
+		TieTftcSounds_StopAll();
+}
+
 /* Not the game's own random numbers: replays depend on their order. */
 static uint32_t TieTftcSounds_Random(void) {
 	s_random = s_random * 1664525u + 1013904223u;
@@ -288,6 +388,25 @@ static const TieTftcSound* TieTftcSounds_Find(uint16_t sound_id, uint8_t species
 				found = &s_sounds[i];
 		if (found)
 			return found;
+	}
+	return NULL;
+}
+
+/* As XWA: a small explosion isn't heard again until all of them have played. */
+static const TieTftcSound* TieTftcSounds_FindSmallExplosion(void) {
+	for (int round = 0; round < 2; ++round) {
+		TieTftcSound* found = NULL;
+		uint32_t left = 0;
+		for (size_t i = 0; i < s_sound_count; ++i)
+			if (s_sounds[i].sound_id == TFTC_SMALL_EXPLOSION && !s_sounds[i].played &&
+				TieTftcSounds_Random() % ++left == 0)
+				found = &s_sounds[i];
+		if (found) {
+			found->played = true;
+			return found;
+		}
+		for (size_t i = 0; i < s_sound_count; ++i)
+			s_sounds[i].played = false;
 	}
 	return NULL;
 }
@@ -359,13 +478,18 @@ static TieTftcSoundVoice* TieTftcSounds_Slot(int priority, uint64_t now) {
 }
 
 bool TieTftcSounds_Play(uint16_t sound_id, uint8_t species, uint16_t source, float level, int pan, int priority) {
-	if (!s_enabled)
+	if (!TieTftcSounds_Active())
 		return false;
 	TieTftcSounds_Load();
 	const bool fly_by = sound_id >= TFTC_FLY_BY && sound_id <= TFTC_FLY_BY_LAST;
 	if (fly_by)
 		sound_id = TFTC_FLY_BY;
-	const TieTftcSound* sound = TieTftcSounds_Find(sound_id, species);
+	else if (sound_id >= TFTC_SMALL_EXPLOSION && sound_id <= TFTC_SMALL_EXPLOSION_LAST)
+		sound_id = TFTC_SMALL_EXPLOSION;
+	else if (sound_id == TFTC_BREAK_LAST)
+		sound_id = TFTC_BREAK;
+	const TieTftcSound* sound = sound_id == TFTC_SMALL_EXPLOSION ? TieTftcSounds_FindSmallExplosion()
+																 : TieTftcSounds_Find(sound_id, species);
 	if (!sound)
 		return false;
 	if (TieTftcSounds_Paused())
@@ -381,6 +505,13 @@ bool TieTftcSounds_Play(uint16_t sound_id, uint8_t species, uint16_t source, flo
 		if (s_voices[i].clip && s_voices[i].sound_id == sound_id && s_voices[i].source == source &&
 			(s_voices[i].frame == s_frame || (fly_by && Aeron_AudioVoiceIsPlaying(s_voices[i].voice))))
 			return true;
+	/* As the original's four, each small explosion plays once at a time: the next
+	 * one starts it again. A big ship sets off up to 12 a second while it breaks
+	 * up, and all of them together would cover the rest and take every voice. */
+	if (sound_id == TFTC_SMALL_EXPLOSION)
+		for (size_t i = 0; i < TFTC_VOICES; ++i)
+			if (s_voices[i].sound_id == sound_id && s_voices[i].clip == sound->clip)
+				TieTftcSoundVoice_Stop(&s_voices[i]);
 	const uint64_t now = Aeron_NowUs();
 	TieTftcSoundVoice* v = TieTftcSounds_Slot(priority, now);
 	if (!v)
@@ -394,7 +525,7 @@ bool TieTftcSounds_Play(uint16_t sound_id, uint8_t species, uint16_t source, flo
 	if (volume > 1.0f)
 		volume = 1.0f;
 	v->clip = sound->clip;
-	v->gain = volume * (left > right ? left : right);
+	v->gain = volume * sound->level * (left > right ? left : right);
 	v->pan = left > right ? right / left - 1.0f : 1.0f - left / right;
 	v->pitch = 1.0f;
 	v->fade = 1.0f;
@@ -410,7 +541,7 @@ bool TieTftcSounds_Play(uint16_t sound_id, uint8_t species, uint16_t source, flo
 }
 
 bool TieTftcSounds_HasFlyBy(uint8_t species) {
-	if (!s_enabled)
+	if (!TieTftcSounds_Active())
 		return false;
 	TieTftcSounds_Load();
 	for (size_t i = 0; i < s_sound_count; ++i)
@@ -420,7 +551,7 @@ bool TieTftcSounds_HasFlyBy(uint8_t species) {
 }
 
 bool TieTftcSounds_PlayEngine(uint8_t species, int throttle, float level) {
-	if (!s_enabled)
+	if (!TieTftcSounds_Active())
 		return false;
 	TieTftcSounds_Load();
 	const TieTftcSound* sound = TieTftcSounds_Find(TFTC_ENGINE, species);

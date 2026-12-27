@@ -35,6 +35,12 @@ int16_t fsfx_loadvoicelfd(void);
  * other sounds cap at 125. Active looping IDs 0x2A..0x2F are not restarted. */
 int8_t fsfx_triggersfx(uint16_t sound_id, uint16_t src_obj);
 
+#ifdef TIE_MODERN
+/* The same, for the last explosion of an object of this genus: in Remastered
+ * mode, TFTC-C has a sound for each kind of ship. */
+int8_t fsfx_triggershipexplosion(uint16_t sound_id, uint16_t src_obj, uint16_t genus);
+#endif
+
 /*
  * Fire the appropriate laser/missile variant based on the firing
  * FlightObject's ship_idx (weapon-species 0x89..0x9A).

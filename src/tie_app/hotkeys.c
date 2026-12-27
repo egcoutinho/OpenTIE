@@ -65,6 +65,14 @@ static void TieHotkeys_ProcessMusic(const AeronInputSnapshot* input) {
 	TieInput_SuppressKey(trigger);
 }
 
+static void TieHotkeys_ProcessSoundEffects(const AeronInputSnapshot* input) {
+	const int trigger = TieHotkeys_Trigger(input, TIE_KEYBOARD_SHORTCUT_SOUND_EFFECTS);
+	if (trigger < 0)
+		return;
+	TieSettings_ToggleSoundEffects();
+	TieInput_SuppressKey(trigger);
+}
+
 static void TieHotkeys_ProcessRemastered(const AeronInputSnapshot* input) {
 	const int trigger = TieHotkeys_Trigger(input, TIE_KEYBOARD_SHORTCUT_REMASTERED);
 	if (trigger < 0)
@@ -145,6 +153,7 @@ TieHotkeysFrame TieHotkeys_Process(TieHotkeys* hotkeys, const AeronInputSnapshot
 		TieHotkeys_ProcessDebugUi(input);
 		TieHotkeys_ProcessFullscreen(input);
 		TieHotkeys_ProcessMusic(input);
+		TieHotkeys_ProcessSoundEffects(input);
 		TieHotkeys_ProcessRemastered(input);
 		TieHotkeys_ProcessScreenshot(input);
 	}

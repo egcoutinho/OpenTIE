@@ -19,7 +19,8 @@ static bool TieAudioOptions_Valid(const TieAppLiveAudioOptions* options) {
 
 static bool TieAudioOptions_Equal(const TieAppLiveAudioOptions* left, const TieAppLiveAudioOptions* right) {
 	return left->music_ducking_volume_percent == right->music_ducking_volume_percent &&
-		   left->midi_level_db == right->midi_level_db;
+		   left->midi_level_db == right->midi_level_db &&
+		   left->tftc_sound_effects == right->tftc_sound_effects;
 }
 
 bool TieAudioOptions_Configure(const TieAppLiveAudioOptions* requested, TieAudioOptionsApplyFn apply,

@@ -176,7 +176,7 @@ static bool TieAppConfig_ValidateSchemaKeys(const AeronConfigFile* document, boo
 	VALIDATE_KEYS(document, "paths.installations", warn, "tie95", "tie98", "tftc");
 	VALIDATE_KEYS(document, "audio", warn, "midi_backend", "music", "sb16_filter",
 				  "prefer_tie95_frontend_voices", "music_ducking_volume_percent", "midi_level_db",
-				  "player_engine_sound_volume_percent", "fluidsynth", "sc55");
+				  "tftc_sound_effects", "player_engine_sound_volume_percent", "fluidsynth", "sc55");
 	VALIDATE_KEYS(document, "audio.fluidsynth", warn, "soundfont_file");
 	VALIDATE_KEYS(document, "audio.sc55", warn, "rom_directory");
 	VALIDATE_KEYS(document, "ui", warn, "font");
@@ -485,6 +485,9 @@ static bool TieAppConfig_ParseComplete(const AeronConfigFile* document,
 		return false;
 	if (!TieAppConfig_ReadInt(document, "audio.midi_level_db", TIE_MIDI_LEVEL_DB_MIN, TIE_MIDI_LEVEL_DB_MAX,
 							  &out->midi_level_db, error, capacity))
+		return false;
+	if (!TieAppConfig_ReadBool(document, "audio.tftc_sound_effects", &out->tftc_sound_effects, error,
+							   capacity))
 		return false;
 	if (!TieAppConfig_ReadInt(document, "audio.player_engine_sound_volume_percent", 0, 100,
 							  &out->player_engine_sound_volume_percent, error, capacity))
@@ -819,6 +822,7 @@ void TieAppConfig_GetLiveAudioOptions(const TieAppConfig* config, TieAppLiveAudi
 	*out = (TieAppLiveAudioOptions) {
 		.music_ducking_volume_percent = config->music_ducking_volume_percent,
 		.midi_level_db = config->midi_level_db,
+		.tftc_sound_effects = config->tftc_sound_effects,
 	};
 }
 
@@ -896,7 +900,9 @@ bool TieAppConfig_SetLiveAudioOptions(TieAppConfigState* state, const TieAppLive
 	if (!AeronConfigFile_Clone(state->user_document, &candidate, &aeron_error) ||
 		!AeronConfigFile_SetInt(candidate, "audio.music_ducking_volume_percent",
 								options->music_ducking_volume_percent, &aeron_error) ||
-		!AeronConfigFile_SetInt(candidate, "audio.midi_level_db", options->midi_level_db, &aeron_error)) {
+		!AeronConfigFile_SetInt(candidate, "audio.midi_level_db", options->midi_level_db, &aeron_error) ||
+		!AeronConfigFile_SetBool(candidate, "audio.tftc_sound_effects", options->tftc_sound_effects,
+								 &aeron_error)) {
 		AeronConfigFile_Destroy(candidate);
 		return TieAppConfig_LogAeronError(&aeron_error, error, capacity);
 	}

@@ -1396,7 +1396,7 @@ static const struct {
 } kSoundWeapons[SOUND_WEAPONS] = { { 4, 280 },  { 5, 281 },  { 6, 282 },  { 7, 283 }, { 8, 284 },
 								   { 9, 285 }, { 12, 288 }, { 13, 289 }, { 14, 290 } };
 
-/* The lists with one line for each ship. Only the weapons play so far; the rest is imported with them, so that the
+/* The lists with one line for each ship. Not all of them play yet; the rest is imported with them, so that the
  * next sounds don't need another import. */
 static const struct {
 	const char* list;
