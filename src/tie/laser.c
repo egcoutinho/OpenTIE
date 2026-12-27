@@ -11,6 +11,9 @@
 #include "tie/starship.h"
 #include "tie/static.h"
 #include "tie/tie.h"
+#ifdef TIE_MODERN
+#include "tie_runtime/input/rumble.h"
+#endif
 #include "tie/trig2.h"
 #include "tie/user.h"
 #include "tie_runtime/audio/config.h"
@@ -601,6 +604,10 @@ void laser_firelasersystem(uint16_t shooter_obj_idx, uint16_t group_idx) {
 
 				if (shots_fired < 2)
 					fsfx_triggerlasersfx(pslot);
+#ifdef TIE_MODERN
+				if (shooter_obj_idx == pstate.object_idx && shots_fired == 0)
+					TieRumble_Play(TIE_RUMBLE_LASER);
+#endif
 
 				if ((int8_t)craftptr->weapon_slots[i].charge < 0)
 					craftptr->weapon_slots[i].charge = 0;
@@ -711,6 +718,10 @@ uint16_t laser_firemissile(uint16_t shooter_obj_idx, uint16_t weapon_slot_idx, u
 				pstate.player_warhead_fired++;
 
 			fsfx_triggerlasersfx(wh);
+#ifdef TIE_MODERN
+			if (shooter_obj_idx == pstate.object_idx)
+				TieRumble_Play(TIE_RUMBLE_WARHEAD);
+#endif
 
 			if (!inflight_unlimited || shooter_obj_idx != pstate.object_idx)
 				craftptr->weapon_slots[weapon_slot_idx].ammo--;

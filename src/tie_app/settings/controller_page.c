@@ -1,6 +1,8 @@
 #include "tie_app/settings/controller_page.h"
 
+#include "tie_app/settings/rumble_options.h"
 #include "tie_runtime/input/controller_mapping.h"
+#include "tie_runtime/input/rumble.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -9,6 +11,28 @@ enum {
 	CONTROLLER_PAGE_AXES = 0,
 	CONTROLLER_PAGE_ACTIONS,
 };
+
+/* The rumble options are global, not per controller; they sit at the end of the
+ * Axes scroll. They apply at once and are saved when the settings close. */
+static void TieControllerSettings_RumblePage(TieControllerSettings* settings, AeronUiContext* ui) {
+	TieRumbleOptions rumble;
+	TieRumbleOptions_Get(&rumble);
+	const TieRumbleOptions previous = rumble;
+	AeronUi_Header(ui, "Rumble");
+	int enabled = rumble.enabled;
+	if (AeronUi_Toggle(ui, "Rumble", &enabled))
+		rumble.enabled = enabled != 0;
+	AeronUi_SliderInt(ui, "Strength", &rumble.strength, TIE_RUMBLE_STRENGTH_MIN, TIE_RUMBLE_STRENGTH_MAX, 1,
+					  "%d");
+	AeronUi_Help(ui, "Vibrates every connected controller that supports it, on hits, damage, collisions, "
+					 "explosions nearby, firing and hyperspace.");
+	AeronUi_Help(ui, "Ctrl+Alt+B switches it off or sets the strength to 2, 4, 6 or 8 while flying.");
+	if (rumble.enabled != previous.enabled || rumble.strength != previous.strength) {
+		char error[sizeof settings->error];
+		if (!TieRumbleOptions_Set(&rumble, error, sizeof error))
+			snprintf(settings->error, sizeof settings->error, "%s", error);
+	}
+}
 
 static const char* const k_axis_names[TIE_INPUT_AXIS_COUNT] = { "Yaw", "Pitch", "Roll", "Throttle" };
 
@@ -780,6 +804,7 @@ void TieControllerSettings_Draw(TieControllerSettings* settings, AeronUiContext*
 			scroll_height = 180.0f;
 		if (AeronUi_BeginScroll(ui, "Flight Axes", scroll_height)) {
 			TieControllerSettings_AxisPage(settings, ui, controller);
+			TieControllerSettings_RumblePage(settings, ui);
 			AeronUi_EndScroll(ui);
 		}
 	} else if (controller && compatible) {

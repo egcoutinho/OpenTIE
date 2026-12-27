@@ -21,6 +21,7 @@
 #include "tie_runtime/input/input.h"
 #include "tie_runtime/input/keyboard_mapping.h"
 #include "tie_runtime/input/mouse_flight.h"
+#include "tie_runtime/input/rumble.h"
 #include "tie_runtime/runtime/exports.h"
 #include "tie_runtime/runtime/profile.h"
 #include "tie_runtime/storage/storage.h"
@@ -116,6 +117,7 @@ typedef struct TieAppConfig {
 	TieControllerOptions controller;
 	TieKeyboardBindings keyboard;
 	TieMouseFlightOptions mouse;
+	TieRumbleOptions rumble;
 	TieAppVideoConfig video;
 	TieFlightRenderConfig render;
 	TieFlightPbrConfig pbr;
@@ -166,6 +168,8 @@ bool TieAppConfig_SetKeyboard(TieAppConfigState* state, const TieKeyboardBinding
 bool TieAppConfig_RestoreKeyboard(TieAppConfigState* state, char* error, size_t capacity);
 bool TieAppConfig_SetMouse(TieAppConfigState* state, const TieMouseFlightOptions* mouse, char* error,
 						   size_t error_capacity);
+bool TieAppConfig_SetRumble(TieAppConfigState* state, const TieRumbleOptions* rumble, char* error,
+							size_t error_capacity);
 bool TieAppConfig_SetController(TieAppConfigState* state, const TieControllerOptions* controller, char* error,
 								size_t error_capacity);
 

@@ -20,6 +20,7 @@
 #include "tie_runtime/display/classic_framebuffer.h"
 #include "tie_runtime/flight_assets/service.h"
 #include "tie_runtime/input/input.h"
+#include "tie_runtime/input/rumble.h"
 #include "tie_runtime/presentation/classic_layer.h"
 #include "tie_runtime/presentation/flight_marker.h"
 #include "tie_runtime/presentation/presentation.h"
@@ -193,6 +194,11 @@ void TieFrameLoop_Run(void) {
 			audio_paused = pause_requested;
 			Aeron_LogInfo("tie", "%s", audio_paused ? "paused" : "resumed");
 		}
+		/* Rumble only in live flight: not in menus, pause, other scenes or the replay viewer. */
+		TieRumble_Update(input, delta_us,
+						 !pause_requested && input->has_focus && TieSnapshot_Current() &&
+							 TieSnapshot_Current()->scene_kind == TIE_SCENE_FLIGHT &&
+							 TieSnapshot_Current()->replay_mode != 2);
 		TieMusicPolicy_UpdateFrame();
 		TieTftcSounds_Update();
 

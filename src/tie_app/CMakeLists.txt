@@ -16,6 +16,7 @@ add_executable(tie
     settings/flight_options.c
 	settings/audio_options.c
     settings/mouse_options.c
+    settings/rumble_options.c
     settings/inflight_options.c
     settings/launch_options.c
     settings/video_options.c

@@ -1,6 +1,9 @@
 /* Flight-engine globals and per-frame driver. */
 
 #include "tie/tie.h"
+#ifdef TIE_MODERN
+#include "tie_runtime/input/rumble.h"
+#endif
 #include "tie_runtime/audio/imuse_api.h"
 #ifdef TIE_MODERN
 #include "tie_runtime/hooks/ship_sounds.h"
@@ -1452,6 +1455,9 @@ void tie_simulator(int replay_mode) {
 					if (TIE_DISPLAY_DX5)
 						FlightSurface_Unlock();
 					hyperspaceflag = 2;
+#ifdef TIE_MODERN
+					TieRumble_Play(TIE_RUMBLE_HYPER_IN);
+#endif
 					colorcycleuserflag = 0;
 					drawbackdropflag = 0;
 					drawdebrisflag = 0;

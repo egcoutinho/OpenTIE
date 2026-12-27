@@ -21,6 +21,9 @@
 #include "tie/starship.h"
 #include "tie/static.h"
 #include "tie/tie.h"
+#ifdef TIE_MODERN
+#include "tie_runtime/input/rumble.h"
+#endif
 #include "tie/trig2.h"
 #include "tie/user.h"
 #include "tie_runtime/diagnostics/flight_trace.h"
@@ -159,6 +162,9 @@ void collide_collisions(void) {
 								fsfx_triggersfx(0x1C, pstate.object_idx);
 							else
 								fsfx_triggersfx(0x1D, pstate.object_idx);
+#ifdef TIE_MODERN
+							TieRumble_Play(TIE_RUMBLE_COLLISION);
+#endif
 						} else {
 							/* Real combat: elastic momentum bounce on
 							 * fighter / freighter / shuttle (genus 0..2). */
@@ -249,6 +255,9 @@ void collide_collisions(void) {
 								msg_messageprintf(MSG_COLLISION_OCCURRED);
 								fsfx_triggersfx(0x1C, pstate.object_idx);
 								fsfx_triggersfx(0x1D, target_idx);
+#ifdef TIE_MODERN
+								TieRumble_Play(TIE_RUMBLE_COLLISION);
+#endif
 							}
 							if (inflight_collision || objects[target_idx].genus == GENUS_STARSHIP ||
 								objects[target_idx].genus == GENUS_FREIGHTER ||
@@ -1305,9 +1314,17 @@ char collide_damagecraft(uint16_t target_obj_idx, uint16_t component_idx, uint16
 		if (target_obj_idx == pstate.object_idx) {
 			shieldblink = (uint8_t)shield_side;
 			timers[TIMER_SHIELD_FLASH] += 59;
+#ifdef TIE_MODERN
+			if (damage > 0)
+				TieRumble_Play(TIE_RUMBLE_SHIELD_HIT);
+#endif
 		}
 	} else {
 		/* Step 4: shield overflow. */
+#ifdef TIE_MODERN
+		if (target_obj_idx == pstate.object_idx && damage > (&craftptr->forward_shield)[shield_side])
+			TieRumble_Play(TIE_RUMBLE_HULL_HIT);
+#endif
 		if ((&craftptr->forward_shield)[shield_side] && !craftptr->hull_damage)
 			fsfx_checkcriticalcraft(target_obj_idx, 0x59);
 
@@ -1408,6 +1425,9 @@ char collide_damagecraft(uint16_t target_obj_idx, uint16_t component_idx, uint16
 					craftptr->working_subsystems &= ~bit;
 					if (target_obj_idx == pstate.object_idx) {
 						fsfx_triggersfx(0x1B, target_obj_idx);
+#ifdef TIE_MODERN
+						TieRumble_Play(TIE_RUMBLE_SYSTEMS_DOWN);
+#endif
 						ret_no_panel_update = 0;
 					}
 					panel_dirty = 1;
@@ -1712,6 +1732,21 @@ char collide_makeobjectexplosion(uint16_t obj_idx, uint16_t ship_variant) {
 
 #ifdef TIE_MODERN
 	const uint16_t exploding_genus = objects[obj_idx].genus;
+	if (obj_idx == pstate.object_idx) {
+		TieRumble_Play(TIE_RUMBLE_DESTROYED);
+	} else if (obj_idx < NUM_OBJECTS && pstate.object_idx < NUM_OBJECTS &&
+			   (exploding_genus == GENUS_FIGHTER || exploding_genus == GENUS_TRANSPORT ||
+				exploding_genus == GENUS_UTILITY || exploding_genus == GENUS_FREIGHTER ||
+				exploding_genus == GENUS_STARSHIP || exploding_genus == GENUS_PLATFORM)) {
+		/* The same distances as XWA's, which are also the explosion sound's range (0x6000). */
+		const int32_t dist = collide_roughdistance3d(objects[obj_idx].world_x - objects[pstate.object_idx].world_x,
+													 objects[obj_idx].world_y - objects[pstate.object_idx].world_y,
+													 objects[obj_idx].world_z - objects[pstate.object_idx].world_z);
+		if (dist < 0x4000)
+			TieRumble_Play(TIE_RUMBLE_EXPLOSION_NEAR);
+		else if (dist < 0x6000)
+			TieRumble_Play(TIE_RUMBLE_EXPLOSION_MID);
+	}
 	{ /* SNAPSHOT-ONLY: the length of what is blowing up, for the Remastered explosion */
 		const FlightObject* src = &objects[obj_idx];
 		uint32_t extent = 0;

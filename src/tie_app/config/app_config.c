@@ -198,7 +198,7 @@ static bool TieAppConfig_ValidateSchemaKeys(const AeronConfigFile* document, boo
 	VALIDATE_KEYS(document, "flight.models", warn, "source", "smooth_angle_degrees", "opt_emissive_strength",
 				  "opt_projectile_emissive_strength");
 	VALIDATE_KEYS(document, "input", warn, "controllers", "gamepad_defaults", "keyboard", "mouse_flight",
-				  "mouse_mode", "mouse_sensitivity", "mouse_invert_y");
+				  "mouse_mode", "mouse_sensitivity", "mouse_invert_y", "rumble_enabled", "rumble_strength");
 	VALIDATE_KEYS(document, "video", warn, "fullscreen", "widescreen", "hdr", "sdr_content_gamma", "paper_white_nits");
 	VALIDATE_KEYS(document, "render", warn, "anisotropy", "ssao", "temporal_upscaling", "shadows", "tonemap",
 				  "motion_blur", "msaa_samples", "starfield_style");
@@ -597,7 +597,10 @@ static bool TieAppConfig_ParseComplete(const AeronConfigFile* document,
 	if (!TieAppConfig_ReadBool(document, "input.mouse_flight", &out->mouse.enabled, error, capacity) ||
 		!TieAppConfig_ReadInt(document, "input.mouse_sensitivity", TIE_MOUSE_SENSITIVITY_MIN,
 							  TIE_MOUSE_SENSITIVITY_MAX, &out->mouse.sensitivity, error, capacity) ||
-		!TieAppConfig_ReadBool(document, "input.mouse_invert_y", &out->mouse.invert_y, error, capacity))
+		!TieAppConfig_ReadBool(document, "input.mouse_invert_y", &out->mouse.invert_y, error, capacity) ||
+		!TieAppConfig_ReadBool(document, "input.rumble_enabled", &out->rumble.enabled, error, capacity) ||
+		!TieAppConfig_ReadInt(document, "input.rumble_strength", TIE_RUMBLE_STRENGTH_MIN,
+							  TIE_RUMBLE_STRENGTH_MAX, &out->rumble.strength, error, capacity))
 		return false;
 	const bool parsed = TieControllerConfig_Read(document, &out->controller, error, capacity) &&
 						TieKeyboardConfig_Read(document, &out->keyboard, error, capacity) &&
@@ -1246,6 +1249,28 @@ bool TieAppConfig_SetMouse(TieAppConfigState* state, const TieMouseFlightOptions
 									 defaults->sensitivity, &aeron_error) ||
 		!TieAppConfig_SetBoolOverride(candidate, "input.mouse_invert_y", mouse->invert_y, defaults->invert_y,
 									  &aeron_error)) {
+		AeronConfigFile_Destroy(candidate);
+		return TieAppConfig_LogAeronError(&aeron_error, error, capacity);
+	}
+	if (!TieAppConfig_ReplaceUserCandidate(state, candidate, error, capacity)) {
+		AeronConfigFile_Destroy(candidate);
+		return false;
+	}
+	return true;
+}
+
+bool TieAppConfig_SetRumble(TieAppConfigState* state, const TieRumbleOptions* rumble, char* error,
+							size_t capacity) {
+	AeronConfigFile* candidate = NULL;
+	AeronConfigError aeron_error = { 0 };
+	if (!state || !TieRumble_OptionsValid(rumble))
+		return TieAppConfig_ConfigError(error, capacity, "invalid rumble settings");
+	const TieRumbleOptions* defaults = &state->defaults.rumble;
+	if (!AeronConfigFile_Clone(state->user_document, &candidate, &aeron_error) ||
+		!TieAppConfig_SetBoolOverride(candidate, "input.rumble_enabled", rumble->enabled, defaults->enabled,
+									  &aeron_error) ||
+		!TieAppConfig_SetIntOverride(candidate, "input.rumble_strength", rumble->strength, defaults->strength,
+									 &aeron_error)) {
 		AeronConfigFile_Destroy(candidate);
 		return TieAppConfig_LogAeronError(&aeron_error, error, capacity);
 	}

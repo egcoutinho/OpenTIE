@@ -29,6 +29,9 @@
 #include "tie/species.h"
 #include "tie/starship.h"
 #include "tie/tie.h"
+#ifdef TIE_MODERN
+#include "tie_runtime/input/rumble.h"
+#endif
 #include "tie/tie_render_tie98.h"
 #include "tie/transfm2.h"
 #include "tie/trig2.h"
@@ -1106,6 +1109,9 @@ void anim_dohyperspace(void) {
 			*(int16_t*)&hyperstardata[6] = 32272;
 			*(int16_t*)&hyperstardata[12] = 32256;
 			fsfx_triggersfx(0x30, 0xFFFF);
+#ifdef TIE_MODERN
+			TieRumble_Play(TIE_RUMBLE_HYPER_OUT);
+#endif
 #ifdef TIE_MODERN
 			{
 				/* HYPER_FLASH event on phase 3 entry (jump in).

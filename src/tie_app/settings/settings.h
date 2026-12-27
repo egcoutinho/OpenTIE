@@ -50,6 +50,9 @@ void TieSettings_ToggleSoundEffects(void);
 /* The 3D sound hotkey: off, speakers, headphones and off again, and saves the
  * choice. Needs TFTC-C's sound effects, and says so when they don't play. */
 void TieSettings_CycleSound3d(void);
+/* The rumble hotkey: off, then strength 2, 4, 6 and 8 of 8, and saves the
+ * choice. */
+void TieSettings_CycleRumble(void);
 /* The Remastered hotkey: switches the whole mode (not the music) on or off
  * and saves the choice. Needs the TIE98 flight engine in this run, and says so
  * when it cannot switch. */

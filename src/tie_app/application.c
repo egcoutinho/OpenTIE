@@ -39,6 +39,7 @@
 #include "tie_runtime/input/controller_mapping.h"
 #include "tie_runtime/input/input.h"
 #include "tie_runtime/input/mouse_flight.h"
+#include "tie_runtime/input/rumble.h"
 #include "tie_runtime/presentation/flight_marker.h"
 #include "tie_runtime/presentation/presentation.h"
 #ifdef AERON_DEBUG_UI
@@ -187,6 +188,7 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 		TieKeyboardMapping_Install(&app_config.requested.keyboard);
 		TieControllerMapping_SetOptions(&app_config.requested.controller);
 		TieMouseFlight_SetOptions(&app_config.requested.mouse);
+		TieRumble_SetOptions(&app_config.requested.rumble);
 		TieAxisInputHook_SetEnabled(app_config.requested.fix_axis_input_bias);
 		if (!Aeron_SetFullscreen(app_config.requested.video.fullscreen))
 			Aeron_LogWarn("tie.config", "could not apply fullscreen setting");

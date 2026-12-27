@@ -17,6 +17,8 @@
 #include "tie_app/settings/keyboard_page.h"
 #include "tie_app/settings/launch_options.h"
 #include "tie_app/settings/mouse_options.h"
+#include "tie_app/settings/rumble_options.h"
+#include "tie_runtime/input/rumble.h"
 #include "tie_app/settings/remastered_import_ui.h"
 #include "tie_app/settings/video_options.h"
 #include "tie_app/setup/installation.h"
@@ -247,6 +249,21 @@ static bool TieSettings_PersistMouseOptions(const TieMouseFlightOptions* options
 	return TieAppConfig_SetMouse((TieAppConfigState*)user, options, error, error_capacity);
 }
 
+static bool TieSettings_ApplyRumbleOptions(const TieRumbleOptions* previous, const TieRumbleOptions* requested,
+										   void* user, char* error, size_t error_capacity) {
+	(void)previous;
+	(void)user;
+	(void)error;
+	(void)error_capacity;
+	TieRumble_SetOptions(requested);
+	return true;
+}
+
+static bool TieSettings_PersistRumbleOptions(const TieRumbleOptions* options, void* user, char* error,
+											 size_t error_capacity) {
+	return TieAppConfig_SetRumble((TieAppConfigState*)user, options, error, error_capacity);
+}
+
 static bool TieSettings_PersistAudioOptions(const TieAppLiveAudioOptions* options, void* user, char* error,
 											size_t error_capacity) {
 	return TieAppConfig_SetLiveAudioOptions((TieAppConfigState*)user, options, error, error_capacity);
@@ -303,6 +320,8 @@ bool TieSettings_Init(TieUi* ui, TieAppConfigState* config, bool has_tie95, bool
 								   config) ||
 		!TieMouseOptions_Configure(&config->requested.mouse, TieSettings_ApplyMouseOptions,
 								   TieSettings_PersistMouseOptions, config) ||
+		!TieRumbleOptions_Configure(&config->requested.rumble, TieSettings_ApplyRumbleOptions,
+									TieSettings_PersistRumbleOptions, config) ||
 		!TieInflightSettings_Configure(&inflight) ||
 		!TieLaunchOptions_Configure(&launch, TieSettings_PersistLaunchOptions, config)) {
 		snprintf(error, error_capacity, "could not configure modern settings state");
@@ -310,6 +329,7 @@ bool TieSettings_Init(TieUi* ui, TieAppConfigState* config, bool has_tie95, bool
 		TieFlightOptions_Shutdown();
 		TieAudioOptions_Shutdown();
 		TieMouseOptions_Shutdown();
+		TieRumbleOptions_Shutdown();
 		TieInflightSettings_Shutdown();
 		TieLaunchOptions_Shutdown();
 		AeronUiFilePicker_Destroy(g_settings.path_picker);
@@ -333,6 +353,7 @@ void TieSettings_Shutdown(void) {
 	TieFlightOptions_Shutdown();
 	TieAudioOptions_Shutdown();
 	TieMouseOptions_Shutdown();
+	TieRumbleOptions_Shutdown();
 	TieInflightSettings_Shutdown();
 	TieLaunchOptions_Shutdown();
 	AeronUiFilePicker_Destroy(g_settings.path_picker);
@@ -347,6 +368,7 @@ bool TieSettings_CapturesKeyboard(void) { return g_settings.open && g_settings.c
 bool TieSettings_Flush(char* error, size_t error_capacity) {
 	if (!TieVideoOptions_Flush(error, error_capacity) || !TieFlightOptions_Flush(error, error_capacity) ||
 		!TieAudioOptions_Flush(error, error_capacity) || !TieMouseOptions_Flush(error, error_capacity) ||
+		!TieRumbleOptions_Flush(error, error_capacity) ||
 		!TieInflightSettings_Flush(error, error_capacity) || !TieLaunchOptions_Flush(error, error_capacity))
 		return false;
 	return !g_settings.open ||
@@ -390,6 +412,31 @@ void TieSettings_ToggleSoundEffects(void) {
 	if (!TieAudioOptions_Set(&audio, error, sizeof error))
 		return;
 	TieNotice_Show(audio.tftc_sound_effects ? "Sound effects: TFTC" : "Sound effects: original");
+}
+
+void TieSettings_CycleRumble(void) {
+	if (!g_settings.available)
+		return;
+	TieRumbleOptions rumble;
+	char error[512];
+	char notice[32];
+	TieRumbleOptions_Get(&rumble);
+	const int next = rumble.enabled && rumble.strength > 0 ? rumble.strength + 2 : 2;
+	if (next > TIE_RUMBLE_STRENGTH_MAX) {
+		rumble.enabled = false;
+	} else {
+		rumble.enabled = true;
+		rumble.strength = next;
+	}
+	if (!TieRumbleOptions_Set(&rumble, error, sizeof error))
+		return;
+	if (rumble.enabled) {
+		snprintf(notice, sizeof notice, "Rumble: %d/%d", rumble.strength, TIE_RUMBLE_STRENGTH_MAX);
+		TieRumble_Play(TIE_RUMBLE_SHIELD_HIT); /* so the strength can be felt */
+	} else {
+		snprintf(notice, sizeof notice, "Rumble: off");
+	}
+	TieNotice_Show(notice);
 }
 
 void TieSettings_CycleSound3d(void) {
