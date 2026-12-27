@@ -105,6 +105,7 @@ static void TieApplication_Shutdown(AeronVfs* vfs, TieAppConfigState* config,
 									TieInstallationSet* installations, TieUi* ui,
 									ImuseNukedSc55Romset* sc55_romset) {
 	char error[512];
+	TieRumble_Stop();
 	if (!TieSettings_Flush(error, sizeof error))
 		Aeron_LogError("tie.config", "%s", error);
 	if (!TieAppConfig_Save(vfs, config, error, sizeof error))

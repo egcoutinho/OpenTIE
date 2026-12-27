@@ -29,6 +29,9 @@ static const RumblePulse k_pulses[TIE_RUMBLE_EVENT_COUNT] = {
 };
 
 enum { RUMBLE_SLOTS = 8, RUMBLE_REFRESH_US = 60000, RUMBLE_SEND_MS = 150 };
+/* Of 65535. Keeps the motors running between pulses: stopping and restarting them within a few
+ * milliseconds loses the later pulses of a burst on macOS. Imperceptible. */
+enum { RUMBLE_IDLE = 1 };
 
 static struct {
 	TieRumbleOptions options;
@@ -124,10 +127,14 @@ void TieRumble_Update(const AeronInputSnapshot* input, int32_t delta_us, bool fl
 	}
 	/* Strength 1..8 of XWA: 1250 per step of 10000. */
 	const uint32_t scale = (uint32_t)g_rumble.options.strength * 1250u;
-	const uint16_t out_low = (uint16_t)(low * scale / 10000u * 65535u / 10000u);
-	const uint16_t out_high = (uint16_t)(high * scale / 10000u * 65535u / 10000u);
+	uint16_t out_low = (uint16_t)(low * scale / 10000u * 65535u / 10000u);
+	uint16_t out_high = (uint16_t)(high * scale / 10000u * 65535u / 10000u);
+	if (out_low < RUMBLE_IDLE)
+		out_low = RUMBLE_IDLE;
+	if (out_high < RUMBLE_IDLE)
+		out_high = RUMBLE_IDLE;
 	g_rumble.since_send_us += delta_us;
 	if (out_low != g_rumble.sent_low || out_high != g_rumble.sent_high ||
-		((out_low || out_high) && g_rumble.since_send_us >= RUMBLE_REFRESH_US))
+		g_rumble.since_send_us >= RUMBLE_REFRESH_US)
 		TieRumble_Send(input, out_low, out_high);
 }
