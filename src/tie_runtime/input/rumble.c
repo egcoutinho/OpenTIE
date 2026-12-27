@@ -3,6 +3,7 @@
 #include "aeron/aeron.h"
 #include "aeron/input.h"
 #include "tie/tie.h"
+#include "tie_runtime/input/controller_mapping.h"
 
 #include <string.h>
 
@@ -34,6 +35,7 @@ static struct {
 	int32_t left_us[TIE_RUMBLE_EVENT_COUNT]; /* of each event's pulse; 0 when it is over */
 	bool started[TIE_RUMBLE_EVENT_COUNT];    /* since the last update */
 	int playing;                             /* the event that the motors play */
+	uint32_t instance;                       /* the controller that plays it */
 } g_rumble = { .playing = NO_EVENT };
 
 bool TieRumble_OptionsValid(const TieRumbleOptions* options) {
@@ -73,18 +75,20 @@ void TieRumble_PlayCollision(int32_t speed) {
 	TieRumble_PlayFor(TIE_RUMBLE_COLLISION, ms);
 }
 
+/* Only the controller that plays vibrates. */
 static void TieRumble_Send(const AeronInputSnapshot* input, uint16_t level, uint32_t ms) {
-	for (int i = 0; i < AERON_CONTROLLER_MAX; ++i) {
-		const AeronControllerSnapshot* pad = &input->controllers[i];
-		if (pad->connected && pad->has_rumble && pad->kind != AERON_CONTROLLER_KIND_VR_HAND)
-			Aeron_RumbleController(pad->instance_id, level, level, ms);
-	}
+	const AeronControllerSnapshot* pad = TieControllerMapping_Playing(input);
+	const uint32_t instance = pad && pad->has_rumble ? pad->instance_id : 0;
+	if (g_rumble.instance && g_rumble.instance != instance)
+		Aeron_RumbleController(g_rumble.instance, 0, 0, 0);
+	g_rumble.instance = instance;
+	if (instance)
+		Aeron_RumbleController(instance, level, level, ms);
 }
 
 void TieRumble_Stop(void) {
-	const AeronInputSnapshot* input = Aeron_InputSnapshot();
-	if (input && g_rumble.playing != NO_EVENT)
-		TieRumble_Send(input, 0, 0);
+	if (g_rumble.playing != NO_EVENT && g_rumble.instance)
+		Aeron_RumbleController(g_rumble.instance, 0, 0, 0);
 	memset(g_rumble.left_us, 0, sizeof g_rumble.left_us);
 	memset(g_rumble.started, 0, sizeof g_rumble.started);
 	g_rumble.playing = NO_EVENT;

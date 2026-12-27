@@ -197,8 +197,9 @@ static bool TieAppConfig_ValidateSchemaKeys(const AeronConfigFile* document, boo
 				  "player_engine_sound", "fix_axis_input_bias", "laser_hits", "models");
 	VALIDATE_KEYS(document, "flight.models", warn, "source", "smooth_angle_degrees", "opt_emissive_strength",
 				  "opt_projectile_emissive_strength");
-	VALIDATE_KEYS(document, "input", warn, "controllers", "gamepad_defaults", "keyboard", "mouse_flight",
-				  "mouse_mode", "mouse_sensitivity", "mouse_invert_y", "rumble_enabled", "rumble_strength");
+	VALIDATE_KEYS(document, "input", warn, "active_controller", "controllers", "gamepad_defaults", "keyboard",
+				  "mouse_flight", "mouse_mode", "mouse_sensitivity", "mouse_invert_y", "rumble_enabled",
+				  "rumble_strength");
 	VALIDATE_KEYS(document, "video", warn, "fullscreen", "widescreen", "hdr", "sdr_content_gamma", "paper_white_nits");
 	VALIDATE_KEYS(document, "render", warn, "anisotropy", "ssao", "temporal_upscaling", "shadows", "tonemap",
 				  "motion_blur", "msaa_samples", "starfield_style");

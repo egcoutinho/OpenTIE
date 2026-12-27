@@ -1321,6 +1321,7 @@ void TieSettings_Frame(const AeronInputSnapshot* input, float dt_seconds) {
 	AeronUi_BeginFrame(g_settings.ui, &(AeronUiFrameDesc) {
 										  .input = input,
 										  .dt_seconds = dt_seconds,
+										  .ignore_controllers = 1,
 									  });
 	TieControllerSettings_Discover(&g_settings.controller, g_settings.ui, input,
 								   &g_settings.config->gamepad_defaults);

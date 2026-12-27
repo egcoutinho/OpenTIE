@@ -35,6 +35,7 @@ typedef struct TieControllerModel {
 typedef struct TieControllerOptions {
 	TieControllerModel models[TIE_CONTROLLER_MODEL_CAP];
 	size_t count;
+	char active[33]; /* GUID of the controller chosen in the settings; empty until there is a choice. */
 } TieControllerOptions;
 
 void TieControllerMapping_ClearProfile(TieControllerProfile* profile, AeronControllerKind kind);
@@ -45,10 +46,13 @@ bool TieControllerMapping_AddModel(TieControllerOptions* options, const AeronCon
 bool TieControllerMapping_InitializeGamepads(TieControllerOptions* options,
 											 const TieControllerProfile* defaults,
 											 const AeronInputSnapshot* input, char* error, size_t capacity);
-const AeronControllerSnapshot* TieControllerMapping_Resolve(const TieControllerModel* model,
-															const AeronInputSnapshot* input,
-															uint32_t preferred);
-uint32_t TieControllerMapping_AnalogInstance(const char* guid);
+/* The one controller that plays: the chosen one, or another while that is not connected. */
+const AeronControllerSnapshot* TieControllerMapping_Active(const TieControllerOptions* options,
+														   const AeronInputSnapshot* input);
+/* The same, with the options in force. */
+const AeronControllerSnapshot* TieControllerMapping_Playing(const AeronInputSnapshot* input);
+/* Tells apart two controllers of the chosen model, which share a GUID. Lasts for this run. */
+void TieControllerMapping_PreferInstance(uint32_t instance_id);
 uint16_t TieControllerMapping_ThrottlePosition(int16_t raw, AeronControllerKind kind, int source,
 											   bool invert);
 bool TieControllerMapping_ThrottleSample(uint16_t* position, uint32_t* generation);

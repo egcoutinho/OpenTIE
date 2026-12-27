@@ -272,7 +272,7 @@ uint16_t feinput_getrawinput(void) {
 	joystickcount = xjoy_Joystick_Init();
 	joystickflag = (joystickcount != 0);
 	if (joystickflag) {
-		/* The host combines physical models into yaw, pitch, and roll. */
+		/* The host gives the yaw, pitch, and roll of the controller in use. */
 		int16_t raw[3] = { 0 };
 		const TieInputMapping* mapping;
 		joybuttons = xjoy_Joystick_Read_Axes(raw, 3, 0);

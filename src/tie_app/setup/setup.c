@@ -486,6 +486,7 @@ static TieSetupResult TieSetup_RunDialog(TieUi* ui, TieSetupDialog* setup, char*
 		AeronUi_BeginFrame(context, &(AeronUiFrameDesc) {
 										.input = Aeron_InputSnapshot(),
 										.dt_seconds = (float)delta_us * 1e-6f,
+										.ignore_controllers = 1,
 									});
 		const TieSetupFrameResult frame_result = TieSetup_DrawWindow(setup, context);
 		char selected[TIE_GAME_DATA_PATH_MAX];

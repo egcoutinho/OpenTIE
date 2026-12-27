@@ -326,6 +326,11 @@ bool TieControllerConfig_Read(const AeronConfigFile* document, TieControllerOpti
 	if (!list)
 		return false;
 	memset(options, 0, sizeof *options);
+	if (!TieAppConfig_ReadString(document, "input.active_controller", options->active, sizeof options->active,
+								 error, capacity))
+		return false;
+	for (size_t i = 0; options->active[i]; ++i)
+		options->active[i] = (char)tolower((unsigned char)options->active[i]);
 	options->count = AeronConfigNode_SequenceCount(list);
 	if (options->count > TIE_CONTROLLER_MODEL_CAP)
 		return TieAppConfig_ConfigError(error, capacity, "controller model capacity exceeded");
@@ -507,7 +512,8 @@ bool TieControllerConfig_Write(AeronConfigFile* document, const TieControllerOpt
 	for (size_t i = 0; i < options->count; ++i)
 		ModelValue(&options->models[i], &scratch[i], &models[i]);
 	AeronConfigValue list = { .type = AERON_CONFIG_SEQUENCE, .value.sequence = { models, options->count } };
-	bool ok = AeronConfigFile_SetValue(document, "input.controllers", &list, error) != 0;
+	bool ok = AeronConfigFile_SetValue(document, "input.controllers", &list, error) &&
+			  AeronConfigFile_SetString(document, "input.active_controller", options->active, error);
 	free(scratch);
 	return ok;
 }

@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Physical holds are independent even when several instances share a profile. */
+/* The physical holds of the controller that plays. */
 typedef struct ControllerInstance {
 	uint32_t id;
 	int model;
@@ -16,8 +16,8 @@ typedef struct ControllerInstance {
 } ControllerInstance;
 static struct {
 	TieControllerOptions options;
-	ControllerInstance instances[AERON_CONTROLLER_MAX];
-	uint32_t analog[TIE_CONTROLLER_MODEL_CAP];
+	ControllerInstance playing;
+	uint32_t preferred; /* the instance that plays, or that was chosen; kept while suspended */
 	bool suspended, present, throttle_valid;
 	int16_t axes[3];
 	uint16_t throttle;
@@ -53,7 +53,7 @@ static bool TieControllerMapping_ProfileEqual(const TieControllerProfile* left,
 bool TieControllerMapping_Optionsequal(const TieControllerOptions* left, const TieControllerOptions* right) {
 	if (!left || !right)
 		return left == right;
-	if (left->count != right->count)
+	if (left->count != right->count || strcmp(left->active, right->active))
 		return false;
 	for (size_t i = 0; i < left->count; ++i) {
 		const TieControllerModel *a = &left->models[i], *b = &right->models[i];
@@ -169,22 +169,18 @@ static bool GuidValid(const char* guid) {
 bool TieControllerMapping_OptionsValid(const TieControllerOptions* options, char* error, size_t capacity) {
 	if (!options || options->count > TIE_CONTROLLER_MODEL_CAP)
 		return TieControllerMapping_ValidationError(error, capacity, "controller model capacity exceeded");
+	if (options->active[0] && !GuidValid(options->active))
+		return TieControllerMapping_ValidationError(error, capacity, "invalid active controller GUID");
 	for (size_t i = 0; i < options->count; ++i) {
 		const TieControllerModel* m = &options->models[i];
 		if (!GuidValid(m->guid) || !memchr(m->name, 0, sizeof m->name))
 			return TieControllerMapping_ValidationError(error, capacity, "invalid controller model identity");
 		if (!TieControllerMapping_Profilevalidate(&m->profile, m->kind, error, capacity))
 			return false;
-		for (size_t j = 0; j < i; ++j) {
+		for (size_t j = 0; j < i; ++j)
 			if (!strcmp(m->guid, options->models[j].guid))
 				return TieControllerMapping_ValidationError(error, capacity,
 															"duplicate controller model GUID");
-			for (int axis = 0; axis < TIE_INPUT_AXIS_COUNT; ++axis)
-				if (m->profile.mapping.axes[axis].source >= 0 &&
-					options->models[j].profile.mapping.axes[axis].source >= 0)
-					return TieControllerMapping_ValidationError(error, capacity,
-																"logical axis has multiple model owners");
-		}
 	}
 	return true;
 }
@@ -229,33 +225,39 @@ bool TieControllerMapping_InitializeGamepads(TieControllerOptions* options,
 			continue;
 		if (!TieControllerMapping_AddModel(options, sorted[i], error, capacity))
 			return false;
-		TieControllerProfile* p = &options->models[options->count - 1].profile;
-		*p = *defaults;
-		for (size_t j = 0; j + 1 < options->count; ++j)
-			for (int axis = 0; axis < TIE_INPUT_AXIS_COUNT; ++axis)
-				if (options->models[j].profile.mapping.axes[axis].source >= 0)
-					p->mapping.axes[axis].source = -1;
+		options->models[options->count - 1].profile = *defaults;
 	}
 	return true;
 }
 
-const AeronControllerSnapshot* TieControllerMapping_Resolve(const TieControllerModel* model,
-															const AeronInputSnapshot* input,
-															uint32_t preferred) {
+const AeronControllerSnapshot* TieControllerMapping_Active(const TieControllerOptions* options,
+														   const AeronInputSnapshot* input) {
 	const AeronControllerSnapshot* best = NULL;
-	if (!input)
+	int best_score = -1;
+	if (!options || !input)
 		return NULL;
 	for (int i = 0; i < AERON_CONTROLLER_MAX; ++i) {
 		const AeronControllerSnapshot* d = &input->controllers[i];
-		if (!d->connected || strcmp(model->guid, d->guid) || d->kind != model->kind)
+		if (!d->connected)
 			continue;
-		if (d->instance_id == preferred)
-			return d;
-		if (!best || d->instance_id < best->instance_id)
+		/* The chosen model comes first, then one with saved bindings, then the instance that already
+		 * plays, then the first slot. */
+		const int score = 4 * (options->active[0] && !strcmp(d->guid, options->active)) +
+						  2 * (TieControllerMapping_FindModel(options, d->guid) >= 0) +
+						  (d->instance_id == g_controller.preferred);
+		if (score > best_score) {
 			best = d;
+			best_score = score;
+		}
 	}
 	return best;
 }
+
+const AeronControllerSnapshot* TieControllerMapping_Playing(const AeronInputSnapshot* input) {
+	return TieControllerMapping_Active(&g_controller.options, input);
+}
+
+void TieControllerMapping_PreferInstance(uint32_t instance_id) { g_controller.preferred = instance_id; }
 
 static void ReleaseInstance(ControllerInstance* state) {
 	if (state->id) {
@@ -278,27 +280,15 @@ bool TieControllerMapping_SetOptions(const TieControllerOptions* options) {
 	}
 	if (TieControllerMapping_Optionsequal(options, &g_controller.options))
 		return true;
-	uint32_t analog[TIE_CONTROLLER_MODEL_CAP] = { 0 };
-	for (int i = 0; i < AERON_CONTROLLER_MAX; ++i) {
-		ControllerInstance* state = &g_controller.instances[i];
-		if (!state->id)
-			continue;
+	ControllerInstance* state = &g_controller.playing;
+	if (state->id) {
 		const TieControllerModel* old = &g_controller.options.models[state->model];
 		int next = TieControllerMapping_FindModel(options, old->guid);
 		if (next < 0 || old->kind != options->models[next].kind ||
 			!TieControllerMapping_ProfileEqual(&old->profile, &options->models[next].profile))
 			ReleaseInstance(state);
-	}
-	for (size_t i = 0; i < options->count; ++i) {
-		int old = TieControllerMapping_FindModel(&g_controller.options, options->models[i].guid);
-		if (old >= 0 && options->models[i].kind == g_controller.options.models[old].kind)
-			analog[i] = g_controller.analog[old];
-	}
-	for (int i = 0; i < AERON_CONTROLLER_MAX; ++i) {
-		ControllerInstance* state = &g_controller.instances[i];
-		if (state->id)
-			state->model =
-				TieControllerMapping_FindModel(options, g_controller.options.models[state->model].guid);
+		else
+			state->model = next;
 	}
 	/* Only changes to the effective throttle binding invalidate its movement baseline. */
 	for (size_t i = 0; i < g_controller.options.count; ++i) {
@@ -314,13 +304,11 @@ bool TieControllerMapping_SetOptions(const TieControllerOptions* options) {
 			TieInput_ResetThrottle();
 	}
 	g_controller.options = *options;
-	memcpy(g_controller.analog, analog, sizeof analog);
 	return true;
 }
 
 void TieControllerMapping_Suspend(void) {
-	for (int i = 0; i < AERON_CONTROLLER_MAX; ++i)
-		ReleaseInstance(&g_controller.instances[i]);
+	ReleaseInstance(&g_controller.playing);
 	g_controller.suspended = true;
 	g_controller.present = false;
 	g_controller.throttle_valid = false;
@@ -440,59 +428,25 @@ void TieControllerMapping_Update(const AeronInputSnapshot* input) {
 	g_controller.present = false;
 	g_controller.throttle_valid = false;
 	memset(g_controller.axes, 0, sizeof g_controller.axes);
-	for (int i = 0; i < AERON_CONTROLLER_MAX; ++i) {
-		ControllerInstance* state = &g_controller.instances[i];
-		bool found = false;
-		for (int j = 0; j < AERON_CONTROLLER_MAX && state->id; ++j) {
-			const AeronControllerSnapshot* d = &input->controllers[j];
-			const TieControllerModel* m = &g_controller.options.models[state->model];
-			if (d->connected && d->instance_id == state->id && !strcmp(d->guid, m->guid) &&
-				d->kind == m->kind)
-				found = true;
-		}
-		if (!found)
-			ReleaseInstance(state);
-	}
+	const AeronControllerSnapshot* device = TieControllerMapping_Active(&g_controller.options, input);
+	int model = device ? TieControllerMapping_FindModel(&g_controller.options, device->guid) : -1;
+	if (model >= 0 && g_controller.options.models[model].kind != device->kind)
+		model = -1;
+	ControllerInstance* state = &g_controller.playing;
+	/* Another controller plays now: let go of what this one was holding. */
+	if (state->id && (model < 0 || state->id != device->instance_id || state->model != model))
+		ReleaseInstance(state);
+	if (device)
+		g_controller.preferred = device->instance_id;
 	TieInputMapping mapping = { 0 };
 	for (int axis = 0; axis < TIE_INPUT_AXIS_COUNT; ++axis)
 		mapping.axes[axis].source = -1;
-	for (size_t model = 0; model < g_controller.options.count; ++model) {
-		const AeronControllerSnapshot* analog = TieControllerMapping_Resolve(
-			&g_controller.options.models[model], input, g_controller.analog[model]);
-		g_controller.analog[model] = analog ? analog->instance_id : 0;
-		if (analog) {
-			g_controller.present = true;
-			SampleAnalog(model, analog, &mapping);
-		}
-		uint32_t previous = 0;
-		for (int n = 0; n < AERON_CONTROLLER_MAX; ++n) {
-			const AeronControllerSnapshot* d = NULL;
-			for (int j = 0; j < AERON_CONTROLLER_MAX; ++j) {
-				const AeronControllerSnapshot* candidate = &input->controllers[j];
-				if (candidate->connected && candidate->instance_id > previous &&
-					!strcmp(candidate->guid, g_controller.options.models[model].guid) &&
-					candidate->kind == g_controller.options.models[model].kind &&
-					(!d || candidate->instance_id < d->instance_id))
-					d = candidate;
-			}
-			if (!d)
-				break;
-			previous = d->instance_id;
-			ControllerInstance* state = NULL;
-			for (int j = 0; j < AERON_CONTROLLER_MAX; ++j)
-				if (g_controller.instances[j].id == d->instance_id)
-					state = &g_controller.instances[j];
-			if (!state)
-				for (int j = 0; j < AERON_CONTROLLER_MAX; ++j)
-					if (!g_controller.instances[j].id) {
-						state = &g_controller.instances[j];
-						state->id = d->instance_id;
-						state->model = (int)model;
-						break;
-					}
-			if (state)
-				SampleDigital(state, d);
-		}
+	if (model >= 0) {
+		g_controller.present = true;
+		SampleAnalog((size_t)model, device, &mapping);
+		state->id = device->instance_id;
+		state->model = model;
+		SampleDigital(state, device);
 	}
 	if (!g_controller.throttle_valid) {
 		g_controller.throttle_instance = 0;
@@ -501,10 +455,6 @@ void TieControllerMapping_Update(const AeronInputSnapshot* input) {
 	TieInput_SetMapping(&mapping);
 }
 
-uint32_t TieControllerMapping_AnalogInstance(const char* guid) {
-	int i = TieControllerMapping_FindModel(&g_controller.options, guid);
-	return i < 0 ? 0 : g_controller.analog[i];
-}
 bool TieControllerMapping_ThrottleSample(uint16_t* position, uint32_t* generation) {
 	*position = g_controller.throttle;
 	*generation = g_controller.generation;

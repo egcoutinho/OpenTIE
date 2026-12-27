@@ -24,7 +24,7 @@ static void TieControllerSettings_RumblePage(TieControllerSettings* settings, Ae
 		rumble.enabled = enabled != 0;
 	AeronUi_SliderInt(ui, "Strength", &rumble.strength, TIE_RUMBLE_STRENGTH_MIN, TIE_RUMBLE_STRENGTH_MAX, 1,
 					  "%d");
-	AeronUi_Help(ui, "Vibrates every connected controller that supports it, on hits, damage, collisions, "
+	AeronUi_Help(ui, "Vibrates the selected controller, if it supports it, on hits, damage, collisions, "
 					 "explosions nearby, firing and hyperspace.");
 	AeronUi_Help(ui, "Ctrl+Alt+B switches it off or sets the strength to 2, 4, 6 or 8 while flying.");
 	if (rumble.enabled != previous.enabled || rumble.strength != previous.strength) {
@@ -256,14 +256,27 @@ bool TieControllerSettings_Commit(TieControllerSettings* settings, TieAppConfigS
 	return true;
 }
 
+/* The controller in the box is the one that plays. */
+static void TieControllerSettings_ChooseDevice(TieControllerSettings* settings,
+											   const AeronControllerSnapshot* device) {
+	TieControllerOptions candidate = settings->draft;
+	snprintf(candidate.active, sizeof candidate.active, "%s", device->guid);
+	if (!TieControllerMapping_OptionsValid(&candidate, settings->error, sizeof settings->error))
+		return;
+	settings->draft = candidate;
+	settings->dirty = !TieControllerMapping_Optionsequal(&settings->draft, &settings->original);
+	TieControllerMapping_SetOptions(&settings->draft);
+	TieControllerMapping_PreferInstance(device->instance_id);
+}
+
 static void TieControllerSettings_DeviceSelector(TieControllerSettings* settings, AeronUiContext* ui,
 												 const AeronInputSnapshot* input) {
 	enum { CAP = AERON_CONTROLLER_MAX };
 	char labels[CAP][192];
 	const char* options[CAP];
-	const char* guids[CAP];
-	uint32_t ids[CAP];
-	int count = 0, selected = -1;
+	const AeronControllerSnapshot* devices[CAP];
+	const AeronControllerSnapshot* active = TieControllerMapping_Active(&settings->draft, input);
+	int count = 0, selected = 0;
 	for (int i = 0; i < AERON_CONTROLLER_MAX; ++i) {
 		const AeronControllerSnapshot* d = &input->controllers[i];
 		if (!d->connected)
@@ -279,9 +292,8 @@ static void TieControllerSettings_DeviceSelector(TieControllerSettings* settings
 		else
 			snprintf(labels[count], sizeof labels[count], "%s", d->name);
 		options[count] = labels[count];
-		guids[count] = d->guid;
-		ids[count] = d->instance_id;
-		if (settings->selected_instance == d->instance_id)
+		devices[count] = d;
+		if (d == active)
 			selected = count;
 		++count;
 	}
@@ -292,15 +304,17 @@ static void TieControllerSettings_DeviceSelector(TieControllerSettings* settings
 		AeronUi_Help(ui, "Connect a controller to configure its controls.");
 		return;
 	}
-	bool changed = selected < 0;
-	if (selected < 0)
-		selected = 0;
 	AeronUi_Header(ui, "Device");
-	changed |= AeronUi_Selector(ui, "##controller_device", &selected, options, count) != 0;
-	if (changed || settings->selected_instance != ids[selected]) {
+	const bool changed = AeronUi_Selector(ui, "##controller_device", &selected, options, count) != 0;
+	if (count > 1)
+		AeronUi_Help(ui, "The selected controller is the one used in the game.");
+	if (changed || settings->selected_instance != devices[selected]->instance_id) {
 		TieControllerSettings_ResetDeviceEditState(settings, ui);
-		snprintf(settings->selected_guid, sizeof settings->selected_guid, "%s", guids[selected]);
-		settings->selected_instance = ids[selected];
+		snprintf(settings->selected_guid, sizeof settings->selected_guid, "%s", devices[selected]->guid);
+		settings->selected_instance = devices[selected]->instance_id;
+		/* While the chosen controller is not connected another one shows here, but the choice stays. */
+		if (changed || !settings->draft.active[0])
+			TieControllerSettings_ChooseDevice(settings, devices[selected]);
 		const AeronControllerSnapshot* selected_device =
 			TieControllerPage_SelectedController(settings, input);
 		TieControllerMapping_ClearProfile(&settings->unconfigured, selected_device
@@ -399,8 +413,6 @@ static void TieControllerSettings_InstallAxis(TieControllerSettings* settings,
 		candidate.models[model].profile = settings->unconfigured;
 	}
 	TieControllerProfile* p = &candidate.models[model].profile;
-	for (size_t i = 0; i < candidate.count; ++i)
-		candidate.models[i].profile.mapping.axes[axis].source = -1;
 	for (int i = 0; i < TIE_INPUT_AXIS_COUNT; ++i)
 		if (p->mapping.axes[i].source == source)
 			p->mapping.axes[i].source = -1;
@@ -415,14 +427,6 @@ static void TieControllerSettings_AssignCapturedAxis(TieControllerSettings* sett
 													 TieInputAxis axis, int source) {
 	settings->conflict_text[0] = 0;
 	const TieControllerProfile* p = TieControllerPage_ActiveProfileConst(settings, controller);
-	for (size_t i = 0; i < settings->draft.count; ++i) {
-		const TieControllerModel* m = &settings->draft.models[i];
-		if (strcmp(m->guid, controller->guid) && m->profile.mapping.axes[axis].source >= 0) {
-			char text[192];
-			snprintf(text, sizeof text, "%s on %s", k_axis_names[axis], m->name);
-			TieControllerSettings_AppendText(settings->conflict_text, sizeof settings->conflict_text, text);
-		}
-	}
 	for (int i = 0; i < TIE_INPUT_AXIS_COUNT; ++i)
 		if (i != (int)axis && p->mapping.axes[i].source == source)
 			TieControllerSettings_AppendText(settings->conflict_text, sizeof settings->conflict_text,
@@ -758,20 +762,8 @@ void TieControllerSettings_Draw(TieControllerSettings* settings, AeronUiContext*
 		for (int i = 0; i < AERON_CONTROLLER_MAX; ++i)
 			if (input->controllers[i].connected && !strcmp(input->controllers[i].guid, controller->guid))
 				++matches;
-		if (matches > 1) {
+		if (matches > 1)
 			AeronUi_Help(ui, "Bindings shared by all controllers of this model.");
-			uint32_t preferred = TieControllerMapping_AnalogInstance(controller->guid);
-			int model = TieControllerMapping_FindModel(&settings->draft, controller->guid);
-			const AeronControllerSnapshot* analog =
-				model >= 0 ? TieControllerMapping_Resolve(&settings->draft.models[model], input, preferred)
-						   : NULL;
-			for (int i = 0; analog && i < AERON_CONTROLLER_MAX; ++i)
-				if (analog == &input->controllers[i]) {
-					char text[160];
-					snprintf(text, sizeof text, "Analog input: %s #%d", analog->name, i + 1);
-					AeronUi_Help(ui, text);
-				}
-		}
 		if (AeronUi_Button(ui, "Clear Bindings")) {
 			int model = TieControllerMapping_FindModel(&settings->draft, controller->guid);
 			if (model >= 0)

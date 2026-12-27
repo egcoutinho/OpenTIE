@@ -70,9 +70,11 @@ input:
   mouse_mode: classic
   mouse_sensitivity: 5
   mouse_invert_y: true
-  # Vibrates every connected controller that supports it. Strength is 0 to 8.
+  # Vibrates the controller in use, if it supports it. Strength is 0 to 8.
   rumble_enabled: false
   rumble_strength: 6
+  # GUID of the controller in use, chosen in the settings. Empty until one is chosen.
+  active_controller: ""
   controllers: []
   gamepad_defaults:
     axes:
