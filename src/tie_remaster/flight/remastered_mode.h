@@ -38,6 +38,9 @@ void TieRemasteredMode_SetActive(bool on);
 /* Changes with every switch. */
 unsigned TieRemasteredMode_Generation(void);
 
+/* The TFRemastered folder in use, or NULL when the mode is unavailable. */
+const char* TieRemasteredMode_Folder(void);
+
 /* Closes every feature. Called once at exit. */
 void TieRemasteredMode_Shutdown(void);
 

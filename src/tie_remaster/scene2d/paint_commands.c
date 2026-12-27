@@ -9,6 +9,7 @@
 #include "tie_remaster/scene2d/paint_commands.h"
 #include "tie_remaster/scene2d/viewport.h" /* TieScene2dViewportTransform + TieScene2dViewport_ComputeXform */
 
+#include <math.h>
 #include <string.h>
 
 static inline TieScene2dRect TieScene2dPaint_ClassicRect(const TieScene2dViewportTransform* vx, int cx,
@@ -199,20 +200,17 @@ void TieScene2dPaintCommands_Record(TieScene2dCanvas* canvas, const TiePaintCmd*
 			case TIE_PAINT_SHADE_RECT: {
 				/* Darken-toward-color rect. Models shade_Shadow_Line_List
 				 * (src/tie/shade.c) which dims classic-FB pixels through a
-				 * palette LUT. The PMA alpha-over pipeline gives the same
-				 * per-channel result as the engine's RGB shift toward
-				 * target by intensity:
-				 *   dst_new = dst*(1-a) + src
-				 * with src = (target_R*a, target_G*a, target_B*a, a) and
-				 * a = intensity / 256. For target=(0,0,0) this is a pure
-				 * darken (dst * (1-a)); for target=(R,0,0) it tints toward
-				 * red. colors[0..2] carry target RGB in 0..255, colors[3]
+				 * palette LUT: dst*(1-a) + target*a on the encoded colors,
+				 * with a = intensity / 256. The pipeline blends linear
+				 * light, where the same darkening is dst * (1-a)^2.2; it is
+				 * exact for a black target, and close for others.
+				 * colors[0..2] carry target RGB in 0..255, colors[3]
 				 * carries the engine intensity byte. */
-				float a = (float)p->colors[3] / 256.0f;
-				float tr = (float)p->colors[0] / 255.0f;
-				float tg = (float)p->colors[1] / 255.0f;
-				float tb = (float)p->colors[2] / 255.0f;
-				TieScene2dRgba tint = { tr * a, tg * a, tb * a, a };
+				const float a = (float)p->colors[3] / 256.0f;
+				const float r = powf((float)p->colors[0] / 255.0f * a, 2.2f);
+				const float g = powf((float)p->colors[1] / 255.0f * a, 2.2f);
+				const float b = powf((float)p->colors[2] / 255.0f * a, 2.2f);
+				TieScene2dRgba tint = { r, g, b, 1.0f - powf(1.0f - a, 2.2f) };
 				TieScene2dPaint_RecordSolid(canvas, TieScene2dPaint_ClassicRect(&vx, p->x, p->y, p->w, p->h),
 											tint);
 				break;

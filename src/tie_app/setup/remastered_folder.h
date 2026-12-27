@@ -12,6 +12,7 @@
  *     explosions/       the flat flipbooks of the explosions and sparks, and explosions.tsv
  *     ships/bolts/      the laser bolts and warheads
  *     sounds/           the sound effects, and sounds.tsv
+ *     screens/          the restored screens of the dialogues
  *
  * Only the game's own needs are here (where the folder is, whether it is
  * usable, applying a staged re-import at start); the import itself is in
@@ -33,6 +34,7 @@
 #define TIE_REMASTER_SHIPS_VERSION 3
 #define TIE_REMASTER_BOLTS_VERSION 1
 #define TIE_REMASTER_SOUNDS_VERSION 1
+#define TIE_REMASTER_SCREENS_VERSION 1
 
 /* What a folder holds. */
 typedef enum TieRemasterStatus {
@@ -53,6 +55,9 @@ TieRemasterStatus TieRemasterFolder_Status(const char* folder, char* detail, siz
 
 /* Whether the import in `folder` was made by an older importer. It still works, without what was added since. */
 bool TieRemasterFolder_Outdated(const char* folder);
+
+/* How many restored dialogue screens the complete import in `folder` has; 0 when another version made them. */
+int TieRemasterFolder_Screens(const char* folder);
 
 /* At start: if "<folder>.staging" holds a complete import, replaces `folder`
  * with it. Returns true when it did. */

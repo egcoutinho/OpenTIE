@@ -15,6 +15,7 @@
  *     cockpits/         one cooked GLB for each craft's 3D cockpit, with its Dynamic Cockpit screens
  *     ships/            one cooked GLB for each ship model that is drawn in the missions
  *     sounds/           the flight sound effects, and sounds.tsv, which says what each one is for
+ *     screens/          the screens of the dialogues, restored from the original game (screens.h)
  *
  * An import into a folder that already holds a complete import goes to
  * "<folder>.staging", and TieRemasterFolder_ApplyStaged swaps it in at the
@@ -36,6 +37,7 @@ typedef enum TieRemasterImportPhase {
 	TIE_REMASTER_PHASE_COCKPITS,
 	TIE_REMASTER_PHASE_COCKPIT_LIGHT,
 	TIE_REMASTER_PHASE_SOUNDS,
+	TIE_REMASTER_PHASE_SCREENS,
 	TIE_REMASTER_PHASE_FINISH,
 	TIE_REMASTER_PHASE_COUNT,
 } TieRemasterImportPhase;
@@ -66,10 +68,11 @@ typedef struct TieRemasterImportProgress {
 typedef struct TieRemasterImportOptions {
 	char source[TIE_REMASTER_PATH_MAX];      /* the TFTC-C folder */
 	char destination[TIE_REMASTER_PATH_MAX]; /* the TFRemastered folder */
-	/* The original installations, when known: the destination can't be, or contain, one. */
+	/* The original installations, when known: the destination can't be, or contain, one. The screens of the dialogues
+	 * are restored from the first that has them. */
 	char tie95[TIE_REMASTER_PATH_MAX];
 	char tie98[TIE_REMASTER_PATH_MAX];
-	int jobs; /* threads for the sky conversion; 0 = the baker's default */
+	int jobs; /* threads for the skies and the screens; 0 = the default */
 } TieRemasterImportOptions;
 
 /* Whether `source` is a TFTC-C folder the import can read. */

@@ -24,6 +24,7 @@
 #include "xwau_sound_banks.h"
 
 #include "tie_app/remastered_import/cockpit_names.h"
+#include "tie_app/remastered_import/screens.h"
 #include "tie_remaster/flight/remastered_bolt_table.h"
 #include "tie_remaster/flight/remastered_ship_table.h"
 
@@ -1566,8 +1567,65 @@ static bool ImportSounds(const char* source, const char* target, TieRemasterImpo
 	return true;
 }
 
+/* ---- Dialogue screens ----------------------------------------------------- */
+
+/* The weights of the network that restores the pictures, beside the light bake's. */
+#define TIE_REMASTER_SCREEN_WEIGHTS "realesr-general-x4v3.tza"
+
+static void StartScreens(void* context, int images) { SetPhase(context, TIE_REMASTER_PHASE_SCREENS, images); }
+static void StepScreens(void* context) { Step(context); }
+static bool ScreensCancelled(void* context) { return Cancelled(context); }
+
+static bool CopyTree(const char* from, const char* to) {
+	size_t count = 0;
+	char** names = ListDir(from, false, &count);
+	bool ok = names && MakeDirs(to);
+	for (size_t i = 0; ok && i < count; ++i) {
+		char source[TIE_REMASTER_PATH_MAX], target[TIE_REMASTER_PATH_MAX];
+		ok = PathFormat(source, sizeof source, "%s/%s", from, names[i]) &&
+			 PathFormat(target, sizeof target, "%s/%s", to, names[i]) &&
+			 (IsDir(source) ? CopyTree(source, target) : SDL_CopyFile(source, target));
+	}
+	FreeList(names, count);
+	return ok;
+}
+
+/* Restores the screens of the dialogues from the art of an original installation, or keeps the ones that `current`, the
+ * import in use, already has. Returns how many there are; without them the original screens stay, so this never stops
+ * the import. */
+static int ImportScreens(const TieRemasterImportOptions* options, const char* target, const char* current,
+						 TieRemasterImportProgress* progress) {
+	const char* const games[] = { options->tie95, options->tie98 };
+	const ScreensProgress follow = { progress, StartScreens, StepScreens, ScreensCancelled };
+	char dir[TIE_REMASTER_PATH_MAX], path[TIE_REMASTER_PATH_MAX], problem[TIE_REMASTER_PATH_MAX + 128];
+	SetPhase(progress, TIE_REMASTER_PHASE_SCREENS, 0);
+	if (!PathFormat(dir, sizeof dir, "%s/screens", target))
+		return 0;
+	RemoveTree(dir); /* what an import that stopped here left */
+	const int kept = current ? TieRemasterFolder_Screens(current) : 0;
+	if (kept && PathFormat(path, sizeof path, "%s/screens", current)) {
+		if (CopyTree(path, dir))
+			return kept;
+		RemoveTree(dir);
+	}
+	snprintf(problem, sizeof problem, "the folder of the original game isn't set");
+	const int jobs = options->jobs > 0 ? options->jobs : Aeron_CpuThreadCount();
+	const bool ready = cnn_network_path(TIE_REMASTER_SCREEN_WEIGHTS, path, sizeof path);
+	if (!ready)
+		snprintf(problem, sizeof problem, TIE_REMASTER_SCREEN_WEIGHTS " is missing");
+	for (size_t i = 0; ready && i < sizeof games / sizeof games[0] && !Cancelled(progress); ++i) {
+		const int made = games[i][0] ? Screens_Import(games[i], path, dir, jobs, &follow, problem, sizeof problem) : 0;
+		if (made)
+			return made;
+		RemoveTree(dir);
+	}
+	if (!Cancelled(progress))
+		Aeron_LogWarn("tie.remastered", "The dialogues keep their original screens: %s", problem);
+	return 0;
+}
+
 static bool WriteManifest(const char* target, const char* source, int music, int cubes, int missions, int clips,
-						  int cockpits, int ships, int sounds, TieRemasterImportProgress* progress) {
+						  int cockpits, int ships, int sounds, int screens, TieRemasterImportProgress* progress) {
 	char path[TIE_REMASTER_PATH_MAX], text[2 * TIE_REMASTER_PATH_MAX + 512], quoted[2 * TIE_REMASTER_PATH_MAX];
 	char date[32];
 	const time_t now = time(NULL);
@@ -1588,11 +1646,12 @@ static bool WriteManifest(const char* target, const char* source, int music, int
 								"explosions_version: %d\nexplosion_clips: %d\n"
 								"cockpit_version: %d\ncockpits: %d\n"
 								"ships_version: %d\nships: %d\nbolts_version: %d\n"
-								"sounds_version: %d\nsound_files: %d\n",
+								"sounds_version: %d\nsound_files: %d\n"
+								"screens_version: %d\nscreens: %d\n",
 								TIE_REMASTER_FORMAT, date, quoted, TIE_REMASTER_SKY_VERSION, music, cubes, missions,
 								TIE_REMASTER_EXPLOSIONS_VERSION, clips, TIE_REMASTER_COCKPIT_VERSION, cockpits,
 								TIE_REMASTER_SHIPS_VERSION, ships, TIE_REMASTER_BOLTS_VERSION,
-								TIE_REMASTER_SOUNDS_VERSION, sounds);
+								TIE_REMASTER_SOUNDS_VERSION, sounds, TIE_REMASTER_SCREENS_VERSION, screens);
 	if (!PathFormat(path, sizeof path, "%s/%s", target, TIE_REMASTER_MANIFEST) || length <= 0 ||
 		(size_t)length >= sizeof text || !WriteWholeFile(path, text, (size_t)length))
 		return Fail(progress, "Could not write %s.", path);
@@ -1608,7 +1667,7 @@ const char* TieRemasterImport_PhaseName(TieRemasterImportPhase phase) {
 																  "Converting skyboxes", "Converting explosions",
 																  "Converting ships", "Converting cockpits",
 																  "Computing the cockpit light", "Importing sounds",
-																  "Finishing" };
+																  "Restoring the dialogue screens", "Finishing" };
 	return (unsigned)phase < TIE_REMASTER_PHASE_COUNT ? names[phase] : "";
 }
 
@@ -1618,6 +1677,7 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	char target[TIE_REMASTER_PATH_MAX], note[256];
 	bool staged = false, ok = true;
 	int music = 0, cubes = 0, listed = 0, skipped = 0, clips = 0, cockpits = 0, ships = 0, sounds = 0;
+	int screens = 0;
 	progress->message[0] = '\0';
 	SetPhase(progress, TIE_REMASTER_PHASE_CHECK, 0);
 
@@ -1651,9 +1711,12 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 		ImportCockpitLight(target, options->jobs, progress);
 	if (ok && !Cancelled(progress))
 		ok = ImportSounds(options->source, target, progress, &sounds);
+	if (ok && !Cancelled(progress))
+		screens = ImportScreens(options, target, staged ? options->destination : NULL, progress);
 	if (ok && !Cancelled(progress)) {
 		SetPhase(progress, TIE_REMASTER_PHASE_FINISH, 1);
-		ok = WriteManifest(target, options->source, music, cubes, listed, clips, cockpits, ships, sounds, progress);
+		ok = WriteManifest(target, options->source, music, cubes, listed, clips, cockpits, ships, sounds, screens,
+						   progress);
 		Step(progress);
 	}
 	if (!ok) {
@@ -1670,9 +1733,10 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	}
 	result = TIE_REMASTER_IMPORT_OK;
 	snprintf(progress->message, sizeof progress->message,
-			 "Imported %d music files, %d skyboxes for %d missions%s, %d explosions, %d cockpits, %d ships and "
-			 "%d sounds.",
-			 music, cubes, listed, skipped ? " (the rest keep the original sky)" : "", clips, cockpits, ships, sounds);
+			 "Imported %d music files, %d skyboxes for %d missions%s, %d explosions, %d cockpits, %d ships, "
+			 "%d sounds and %d dialogue screens%s.",
+			 music, cubes, listed, skipped ? " (the rest keep the original sky)" : "", clips, cockpits, ships, sounds, screens,
+			 screens ? "" : " (they keep the original art, see the log)");
 
 done:
 	Aeron_AtomicStore(&progress->result, (int)result);

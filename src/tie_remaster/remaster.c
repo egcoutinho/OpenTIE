@@ -5,6 +5,7 @@
 #include "aeron/compat/host.h"
 #include "aeron/scene/blend_ramp.h"
 #include "aeron/scene/present.h"
+#include "aeron/vfs.h"
 #include "tie_remaster/flight/cockpit/renderer.h"
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/flight/renderer.h"
@@ -79,6 +80,16 @@ typedef struct TieRemaster2D {
 	int target_width;
 	int target_height;
 	uint32_t render_generation;
+
+	/* The screens that the Remastered importer restored. They take the place of `cutscene` when there is no
+	 * remaster_dir, with a text renderer of their own, so that the flight's keeps its fonts. */
+	AeronVfs* screens_vfs; /* NULL while they aren't in use */
+	TieScene2dTextRenderer* screens_text;
+	bool screens_tried; /* they were looked for since the mode's last change, screens_generation */
+	unsigned screens_generation;
+	char picture_tag[64]; /* the scene that `target` shows; empty when it has no restored screen */
+	bool picture_shown;
+	bool picture_fading; /* it was shown, and it is fading out */
 } TieRemaster2D;
 
 typedef struct TiePresentationCursor {
@@ -239,11 +250,9 @@ static bool TieRemaster_LoadSharedText(AeronCommandBuffer* cmd, const char* rema
 	return !Aeron_FatalErrorRequested();
 }
 
-static bool TieRemaster_InitScene2d(AeronCommandBuffer* cmd, const char* remaster_dir,
-									const char* frontend_profile_id, int target_width, int target_height,
-									uint32_t render_generation) {
+static bool TieRemaster_CreateScene2dTarget(AeronCommandBuffer* cmd, int target_width, int target_height,
+											uint32_t render_generation) {
 	TieRemaster2D* scene = &g_remaster.scene2d;
-
 	scene->target = Aeron_CreateRenderTarget(&(AeronRenderTargetDesc) {
 		.width = target_width,
 		.height = target_height,
@@ -271,7 +280,21 @@ static bool TieRemaster_InitScene2d(AeronCommandBuffer* cmd, const char* remaste
 		return false;
 	}
 	Aeron_EndRenderPass(initial_clear);
+	return true;
+}
 
+static AeronDrawList2D* TieRemaster_CreateScene2dDrawList(void) {
+	return AeronDrawList_Create(3 * TIE_MAX_UI_TEXTS * TIE_UI_TEXT_MAX_CHARS + 9 * TIE_MAX_PAINT_CMDS +
+								2 * TIE_MAX_DRAWS_2D + TIE_MAX_TITLE_CRAWL_LINES);
+}
+
+static bool TieRemaster_InitScene2d(AeronCommandBuffer* cmd, const char* remaster_dir,
+									const char* frontend_profile_id, int target_width, int target_height,
+									uint32_t render_generation) {
+	TieRemaster2D* scene = &g_remaster.scene2d;
+
+	if (!TieRemaster_CreateScene2dTarget(cmd, target_width, target_height, render_generation))
+		return false;
 	if (!TieRemaster_LoadSharedText(cmd, remaster_dir))
 		return false;
 
@@ -283,9 +306,7 @@ static bool TieRemaster_InitScene2d(AeronCommandBuffer* cmd, const char* remaste
 	}
 
 	scene->map = TieScene2dMap_Init(cmd, TIE_REMASTER_2D_RT_FORMAT, scene->cutscene, scene->text);
-	scene->draw_list =
-		AeronDrawList_Create(3 * TIE_MAX_UI_TEXTS * TIE_UI_TEXT_MAX_CHARS + 9 * TIE_MAX_PAINT_CMDS +
-							 2 * TIE_MAX_DRAWS_2D + TIE_MAX_TITLE_CRAWL_LINES);
+	scene->draw_list = TieRemaster_CreateScene2dDrawList();
 	if (!scene->map || !scene->draw_list) {
 		if (!Aeron_FatalErrorRequested())
 			Aeron_RequestFatalRendererError("remaster 2D resource creation");
@@ -422,6 +443,8 @@ static bool TieRemaster_RebuildFlight(AeronCommandBuffer* cmd) {
 
 static bool TieRemaster_Scene2dActive(void) {
 	const TieRemaster2D* scene = &g_remaster.scene2d;
+	if (scene->screens_vfs)
+		return scene->picture_shown;
 	return scene->target && scene->cutscene && TieRemasterSnapshot_HasScene2dBundle(scene->cutscene);
 }
 
@@ -610,6 +633,7 @@ static bool TieRemaster_RenderScene2dTarget(const TieSnapshot* snapshot, bool fu
 	int current_cel = 0;
 	const char* lfd = NULL;
 	const char* film = NULL;
+	TieScene2dTextRenderer* text = scene->screens_vfs ? scene->screens_text : scene->text;
 	int source_w, source_h;
 	uint8_t source_pixel_aspect;
 	TieRemaster_SnapshotLandruSource(snapshot, &source_w, &source_h, &source_pixel_aspect);
@@ -630,8 +654,13 @@ static bool TieRemaster_RenderScene2dTarget(const TieSnapshot* snapshot, bool fu
 		return false;
 	}
 
-	TieScene2dCutscene_PrepUploads(scene->cutscene, cmd, lfd, film, current_cel, views, view_count);
-	bool prepared = !scene->text || TieScene2dTextRenderer_PrepTitleCrawl(scene->text, cmd, snapshot);
+	const bool complete =
+		TieScene2dCutscene_PrepUploads(scene->cutscene, cmd, lfd, film, current_cel, views, view_count);
+	if (scene->screens_vfs && !complete) {
+		Aeron_CancelCommandBuffer(cmd);
+		return false; /* the original screen stays */
+	}
+	bool prepared = !text || TieScene2dTextRenderer_PrepTitleCrawl(text, cmd, snapshot);
 	if (scene->map && snapshot) {
 		prepared = TieScene2dMap_Prep(scene->map, cmd, snapshot, views, view_count, lfd, film, current_cel) &&
 				   prepared;
@@ -677,8 +706,8 @@ static bool TieRemaster_RenderScene2dTarget(const TieSnapshot* snapshot, bool fu
 		TieScene2dCutscene_RecordActorsInSource(scene->cutscene, scene->draw_list, scene->target_width,
 												scene->target_height, source_w, source_h, source_pixel_aspect,
 												lfd, film, current_cel, views, view_count);
-		if (scene->text && snapshot && snapshot->ui_text_count > 0) {
-			TieScene2dTextRenderer_RecordInSpace(scene->text, scene->draw_list, scene->target_width,
+		if (text && snapshot && snapshot->ui_text_count > 0) {
+			TieScene2dTextRenderer_RecordInSpace(text, scene->draw_list, scene->target_width,
 												 scene->target_height, &text_space, snapshot->ui_texts,
 												 (int)snapshot->ui_text_count, snapshot->palette);
 		}
@@ -698,7 +727,7 @@ static bool TieRemaster_RenderScene2dTarget(const TieSnapshot* snapshot, bool fu
 			.source_pixel_aspect = source_pixel_aspect,
 			.accept_target = TIE_EMIT_TARGET_CUTSCENE,
 			.cutscene = scene->cutscene,
-			.text_renderer = scene->text,
+			.text_renderer = text,
 			.lfd = lfd,
 			.film = film,
 			.cur_cel = current_cel,
@@ -710,8 +739,8 @@ static bool TieRemaster_RenderScene2dTarget(const TieSnapshot* snapshot, bool fu
 									   &dispatch);
 	}
 
-	if (scene->text && snapshot && snapshot->title_crawl_count > 0) {
-		TieScene2dTextRenderer_RecordTitleCrawl(scene->text, scene->draw_list, scene->target_width,
+	if (text && snapshot && snapshot->title_crawl_count > 0) {
+		TieScene2dTextRenderer_RecordTitleCrawl(text, scene->draw_list, scene->target_width,
 												scene->target_height, snapshot, snapshot->palette);
 	}
 	if (!AeronDrawList_Prepare(scene->draw_list, cmd)) {
@@ -726,6 +755,123 @@ static bool TieRemaster_RenderScene2dTarget(const TieSnapshot* snapshot, bool fu
 		return false;
 	}
 	return true;
+}
+
+/* Lets go of the restored screens; the original ones show. */
+static void TieRemaster_CloseScreens(void) {
+	TieRemaster2D* scene = &g_remaster.scene2d;
+	if (!scene->screens_vfs)
+		return;
+	if (scene->screens_text)
+		TieScene2dTextRenderer_Shutdown(scene->screens_text);
+	if (scene->cutscene)
+		TieScene2dCutscene_Shutdown(scene->cutscene);
+	AeronVfs_Destroy(scene->screens_vfs);
+	scene->screens_text = NULL;
+	scene->cutscene = NULL;
+	scene->screens_vfs = NULL;
+	scene->picture_tag[0] = '\0';
+	scene->picture_shown = scene->picture_fading = false;
+}
+
+/* Makes what drawing the restored screens needs, before the first one. */
+static bool TieRemaster_PrepareScreens(const char* folder) {
+	TieRemaster2D* scene = &g_remaster.scene2d;
+	const TiePresentationLayout* presentation = TiePresentation_Layout();
+	char font[1024];
+	if (!presentation || snprintf(font, sizeof font, "%s/screens/fonts/font8", folder) >= (int)sizeof font)
+		return false;
+	AeronCommandBuffer* cmd = Aeron_AcquireCommandBuffer();
+	if (!cmd) {
+		Aeron_RequestFatalRendererError("restored screens command-buffer acquisition");
+		return false;
+	}
+	bool ready = scene->target ||
+				 TieRemaster_CreateScene2dTarget(cmd, presentation->render_width, presentation->render_height,
+												 presentation->render_generation);
+	if (ready && !scene->draw_list)
+		scene->draw_list = TieRemaster_CreateScene2dDrawList();
+	if (ready)
+		scene->screens_text = TieScene2dTextRenderer_Init(cmd, TIE_REMASTER_2D_RT_FORMAT, font);
+	if (!Aeron_SubmitCommandBuffer(cmd)) {
+		Aeron_RequestFatalRendererError("restored screens command-buffer submission");
+		return false;
+	}
+	return ready && scene->draw_list && scene->screens_text;
+}
+
+/* Opens the restored screens when the game shows its first film in Remastered mode, and again after each change of the
+ * mode or of its folder. A folder from an older import has none. */
+static void TieRemaster_UpdateScreens(const TieSnapshot* snapshot) {
+	TieRemaster2D* scene = &g_remaster.scene2d;
+	const char* folder = TieRemasteredMode_Folder();
+	if (scene->cutscene && !scene->screens_vfs)
+		return; /* remaster_dir has its own screens */
+	if (scene->screens_tried && scene->screens_generation != TieRemasteredMode_Generation()) {
+		TieRemaster_CloseScreens();
+		scene->screens_tried = false;
+	}
+	if (!TieRemasteredMode_Active() || !folder || !snapshot || !snapshot->current_film_name[0])
+		return;
+	if (!scene->screens_tried) {
+		char root[448]; /* the image cache takes paths of up to 511 bytes */
+		scene->screens_tried = true;
+		scene->screens_generation = TieRemasteredMode_Generation();
+		if (snprintf(root, sizeof root, "%s/screens", folder) >= (int)sizeof root)
+			return;
+		scene->screens_vfs = AeronVfs_Create(&(AeronVfsConfig) { .asset_root = root });
+		if (scene->screens_vfs && AeronVfs_Exists(scene->screens_vfs, AERON_VFS_ROOT_ASSET, "fonts/font8.png"))
+			scene->cutscene = TieScene2dCutscene_InitVfs(scene->screens_vfs, AERON_VFS_ROOT_ASSET, root, NULL);
+		if (!scene->cutscene)
+			TieRemaster_CloseScreens();
+	}
+	if (scene->screens_vfs && !scene->screens_text && TieRemasterSnapshot_HasScene2dBundle(scene->cutscene) &&
+		!TieRemaster_PrepareScreens(folder))
+		TieRemaster_CloseScreens();
+}
+
+/* Whether what the game draws now is all in the restored screen: the pilot's computer opens over a dialogue. */
+static bool TieRemaster_ScreenHasDraws(void) {
+	TieScene2dActorView views[256];
+	int cel = 0;
+	const char *lfd = NULL, *film = NULL;
+	const int count = TieRemasterSnapshot_BuildActorViews(views, 256, &cel, &lfd, &film);
+	return TieScene2dCutscene_NamesActors(g_remaster.scene2d.cutscene, lfd, film, views, count);
+}
+
+/* Draws the restored screen whenever the game draws the original one, and returns whether to show it. The two change
+ * together: a scene fades out its last picture while the next scene is already drawn, so the new screen waits for the
+ * second half of the fade, and the old one stays until the end of the first half. */
+static bool TieRemaster_FrameScreens(const TieSnapshot* snapshot) {
+	TieRemaster2D* scene = &g_remaster.scene2d;
+	const bool has_screen = snapshot && TieRemasterSnapshot_HasScene2dBundle(scene->cutscene);
+	if (has_screen && snapshot->draw_2D_count > 0) {
+		if (!TieRemaster_ScreenHasDraws()) {
+			scene->picture_tag[0] = '\0'; /* the original screen shows until the dialogue draws again */
+			scene->picture_shown = scene->picture_fading = false;
+			return false;
+		}
+		if (!TieRemaster_RenderScene2dTarget(snapshot, false, true)) {
+			if (!Aeron_FatalErrorRequested())
+				Aeron_LogWarn("tie.remastered", "%s is incomplete in the Remastered folder; the original screens show",
+							  snapshot->scene_tag);
+			TieRemaster_CloseScreens();
+			return false;
+		}
+		if (strcmp(scene->picture_tag, snapshot->scene_tag) != 0)
+			scene->picture_shown = false;
+		snprintf(scene->picture_tag, sizeof scene->picture_tag, "%s", snapshot->scene_tag);
+		scene->picture_fading = false;
+	}
+	if (snapshot && snapshot->fade.freeze_overlay) {
+		scene->picture_fading = scene->picture_shown;
+	} else if (!has_screen || scene->picture_fading || strcmp(scene->picture_tag, snapshot->scene_tag) != 0) {
+		scene->picture_tag[0] = '\0';
+		scene->picture_shown = scene->picture_fading = false;
+	} else {
+		scene->picture_shown = true;
+	}
+	return scene->picture_shown;
 }
 
 static bool TieRemaster_RenderFlightTarget(const TieSnapshot* snapshot, int32_t delta_us,
@@ -976,7 +1122,10 @@ static bool TieRemaster_ResolveCursorLayerPlacement(const TieSnapshot* snapshot,
 		external && g_remaster.aspect_correct_legacy_scenes && TieClassicFramebuffer_PresentedVga() != NULL;
 	if (presented_vga && (source_w != CLASSIC_FB_W || source_h != CLASSIC_FB_H))
 		return false;
-	const bool aspect_corrected_vga = presented_vga;
+	/* A restored screen is always 4:3, whatever the original picture under it is. */
+	const bool restored_screen = external && g_remaster.scene2d.screens_vfs && scene2d_is_active &&
+								 scene2d_alpha > 0.0f && source_w == CLASSIC_FB_W && source_h == CLASSIC_FB_H;
+	const bool aspect_corrected_vga = presented_vga || restored_screen;
 
 	AeronRectI source_rect = presentation->classic;
 	if (tie98_external && !aspect_corrected_vga && source_w == CLASSIC_FB_W && source_h == CLASSIC_FB_H) {
@@ -1187,7 +1336,9 @@ bool TieRemaster_Frame(const TieSnapshot* snapshot, int32_t delta_us, bool pause
 		g_remaster.blend.target = g_remaster.view_mode == TIE_REMASTER_VIEW_CLASSIC ? 0.0f : 1.0f;
 	}
 
-	bool scene2d_is_active = TieRemaster_Scene2dActive();
+	TieRemaster_UpdateScreens(snapshot);
+	const bool restored_screens = g_remaster.scene2d.screens_vfs != NULL;
+	bool scene2d_is_active = restored_screens ? TieRemaster_FrameScreens(snapshot) : TieRemaster_Scene2dActive();
 	bool flight_is_active =
 		TieRemaster_FlightActive(snapshot) && !TieRemaster_FlightRequiresClassicScreen(snapshot);
 	Aeron_BlendRampAdvance(&g_remaster.blend, delta_us, g_remaster.blend.target);
@@ -1202,7 +1353,9 @@ bool TieRemaster_Frame(const TieSnapshot* snapshot, int32_t delta_us, bool pause
 	g_remaster.overlay_was_frozen = freeze_overlay;
 
 	bool compose_scene2d = scene2d_is_active && alpha > 0.0f;
-	if (compose_scene2d && !freeze_overlay) {
+	if (restored_screens) {
+		/* FrameScreens has drawn it. */
+	} else if (compose_scene2d && !freeze_overlay) {
 		bool full_frame = snapshot && snapshot->redraw_model == TIE_REDRAW_FULL_FRAME;
 		compose_scene2d = TieRemaster_RenderScene2dTarget(snapshot, full_frame, just_unfroze);
 	} else if (compose_scene2d && freeze_overlay) {
@@ -1324,6 +1477,7 @@ void TieRemaster_Shutdown(void) {
 	if (cursor->renderer)
 		TieScene2dCursor_Shutdown(cursor->renderer);
 
+	TieRemaster_CloseScreens();
 	TieRemaster2D* scene = &g_remaster.scene2d;
 	AeronDrawList_Destroy(scene->draw_list);
 	if (scene->map)

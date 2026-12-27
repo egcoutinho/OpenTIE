@@ -128,7 +128,7 @@ TieRemasterStatus TieRemasterFolder_Status(const char* folder, char* detail, siz
 		any = true;
 		if (!strcmp(name, "Music") || !strcmp(name, "skyboxes") || !strcmp(name, "explosions") ||
 			!strcmp(name, "cockpits") || !strcmp(name, "ships") || !strcmp(name, "sounds") ||
-			!strcmp(name, TIE_REMASTER_MANIFEST))
+			!strcmp(name, "screens") || !strcmp(name, TIE_REMASTER_MANIFEST))
 			ours = true;
 		else
 			foreign = true;
@@ -170,6 +170,7 @@ bool TieRemasterFolder_Outdated(const char* folder) {
 		{ "ships_version:", TIE_REMASTER_SHIPS_VERSION },
 		{ "bolts_version:", TIE_REMASTER_BOLTS_VERSION },
 		{ "sounds_version:", TIE_REMASTER_SOUNDS_VERSION },
+		{ "screens_version:", TIE_REMASTER_SCREENS_VERSION },
 	};
 	char* text = folder && folder[0] ? ReadManifest(folder) : NULL;
 	bool outdated = false;
@@ -180,6 +181,15 @@ bool TieRemasterFolder_Outdated(const char* folder) {
 	}
 	SDL_free(text);
 	return outdated;
+}
+
+int TieRemasterFolder_Screens(const char* folder) {
+	char* text = folder && folder[0] ? ReadManifest(folder) : NULL;
+	int version = 0, screens = 0;
+	if (text && ReadNumber(text, "screens_version:", &version) && version == TIE_REMASTER_SCREENS_VERSION)
+		ReadNumber(text, "screens:", &screens);
+	SDL_free(text);
+	return screens;
 }
 
 /* ---- Applying a staged import at start ------------------------------------------- */

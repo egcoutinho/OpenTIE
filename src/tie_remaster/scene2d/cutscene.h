@@ -26,6 +26,11 @@ typedef struct TieScene2dCutscene TieScene2dCutscene;
  * exist, etc.); the caller proceeds without cutscene compositing. */
 TieScene2dCutscene* TieScene2dCutscene_Init(const char* remaster_dir, const char* frontend_profile_id);
 
+/* The same with the manifests of a folder outside the game's resources: `root`
+ * of `vfs` is remaster_dir itself. The VFS must outlive the result. */
+TieScene2dCutscene* TieScene2dCutscene_InitVfs(AeronVfs* vfs, AeronVfsRoot root, const char* remaster_dir,
+											   const char* frontend_profile_id);
+
 void TieScene2dCutscene_Shutdown(TieScene2dCutscene* g);
 
 /* Borrowed accessors for sibling modules that need to share the
@@ -90,10 +95,16 @@ bool TieScene2dCutscene_ActorHasManifest(const TieScene2dCutscene* g, const char
 /* Pre-render-pass: walks the actor list and ensures every needed
  * texture is loaded + uploaded. Issues copy passes on `cmd`. The
  * caller MUST NOT have an active render or copy pass at call time.
- * No-op when the (lfd, film) tuple has no complete bundle. */
-void TieScene2dCutscene_PrepUploads(TieScene2dCutscene* g, AeronCommandBuffer* cmd, const char* lfd_basename,
+ * No-op when the (lfd, film) tuple has no complete bundle. Returns
+ * whether every visible actor that isn't hidden has its texture. */
+bool TieScene2dCutscene_PrepUploads(TieScene2dCutscene* g, AeronCommandBuffer* cmd, const char* lfd_basename,
 									const char* film_name, int cur_cel, const TieScene2dActorView* actors,
 									int actor_count);
+
+/* Whether the film's manifest names every visible actor. Another screen drawn
+ * over the film, such as the pilot's computer, has actors of its own. */
+bool TieScene2dCutscene_NamesActors(const TieScene2dCutscene* g, const char* lfd_basename, const char* film_name,
+									const TieScene2dActorView* actors, int actor_count);
 
 /* In-render-pass: emits the per-actor blits. `viewport_w/h` are the
  * pixel dim of the bound color target's viewport (typically the 4K

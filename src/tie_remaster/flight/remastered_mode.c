@@ -99,6 +99,7 @@ bool TieRemasteredMode_Reload(const char* cache_dir) {
 bool TieRemasteredMode_Available(void) { return g_mode.available; }
 bool TieRemasteredMode_Active(void) { return g_mode.available && g_mode.active; }
 unsigned TieRemasteredMode_Generation(void) { return g_mode.generation; }
+const char* TieRemasteredMode_Folder(void) { return g_mode.folder; }
 
 void TieRemasteredMode_SetActive(bool on) {
 	if (!g_mode.available || g_mode.active == on)

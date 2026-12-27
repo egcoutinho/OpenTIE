@@ -179,12 +179,14 @@ endif()
 # The Remastered importer: converts a TFTC-C installation into OpenTIE's own
 # TFRemastered folder. It is built from the Aeron tool libraries.
 if(TIE_BUILD_IMPORTER)
-    add_library(tie_remastered_import STATIC remastered_import/import.c remastered_import/cockpit_names.c)
+    add_library(tie_remastered_import STATIC remastered_import/import.c remastered_import/cockpit_names.c
+        remastered_import/screens.c remastered_import/screen_upscale.c)
     target_include_directories(tie_remastered_import PUBLIC ${CMAKE_SOURCE_DIR}/src)
     target_link_libraries(tie_remastered_import
         PUBLIC aeron tie_remastered_folder
         PRIVATE xwau_files xwau_import_lib aeron_environment_bake_lib aeron_flipbook_bake
-                opt2gltf_tool aeron_gltf_cook_tool aeron_effect_library aeron_tool_log)
+                opt2gltf_tool aeron_gltf_cook_tool aeron_effect_library aeron_tool_log
+                aeron_tza tie_formats)
     set_target_properties(tie_remastered_import PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
     tie_enable_warnings(tie_remastered_import)
     target_sources(tie PRIVATE settings/remastered_import_ui.c)
@@ -209,5 +211,17 @@ if(TIE_BUILD_IMPORTER)
                 "$<TARGET_FILE_DIR:tie>/resources/aeron/networks"
             COMMENT "Staging the light bake's denoiser weights"
             VERBATIM)
+    endif()
+
+    # The network that restores the screens of the dialogues. The other systems
+    # copy the whole resources/ folder.
+    if(APPLE)
+        set(TIE_SCREEN_NETWORK
+            "${CMAKE_SOURCE_DIR}/resources/aeron/networks/realesr-general-x4v3.tza"
+            "${CMAKE_SOURCE_DIR}/resources/aeron/networks/realesr-general-x4v3-LICENSE.txt")
+        target_sources(tie PRIVATE ${TIE_SCREEN_NETWORK})
+        set_source_files_properties(${TIE_SCREEN_NETWORK} PROPERTIES
+            HEADER_FILE_ONLY TRUE
+            MACOSX_PACKAGE_LOCATION Resources/resources/aeron/networks)
     endif()
 endif()

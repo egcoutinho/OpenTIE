@@ -32,8 +32,12 @@ struct TieScene2dCutscene {
 };
 
 TieScene2dCutscene* TieScene2dCutscene_Init(const char* remaster_dir, const char* frontend_profile_id) {
-	TieScene2dManifest* cs = TieScene2dManifest_Open(Aeron_GetVfs(), AERON_VFS_ROOT_RESOURCE, "",
-													 remaster_dir, frontend_profile_id);
+	return TieScene2dCutscene_InitVfs(Aeron_GetVfs(), AERON_VFS_ROOT_RESOURCE, remaster_dir, frontend_profile_id);
+}
+
+TieScene2dCutscene* TieScene2dCutscene_InitVfs(AeronVfs* vfs, AeronVfsRoot root, const char* remaster_dir,
+											   const char* frontend_profile_id) {
+	TieScene2dManifest* cs = TieScene2dManifest_Open(vfs, root, "", remaster_dir, frontend_profile_id);
 	if (!cs)
 		return NULL;
 
@@ -246,15 +250,29 @@ static bool TieScene2dCutscene_ResolveActor(const TieScene2dFilmBundle* b, const
 	return true;
 }
 
-void TieScene2dCutscene_PrepUploads(TieScene2dCutscene* g, AeronCommandBuffer* cmd, const char* lfd_basename,
+bool TieScene2dCutscene_NamesActors(const TieScene2dCutscene* g, const char* lfd_basename, const char* film_name,
+									const TieScene2dActorView* actors, int actor_count) {
+	const TieScene2dFilmBundle* b =
+		g && lfd_basename && film_name ? TieScene2dManifest_FindBundle(g->cs, lfd_basename, film_name) : NULL;
+	for (int i = 0; b && i < actor_count; i++) {
+		const TieScene2dActorView* a = &actors[i];
+		if ((a->flags & ACTOR2D_VISIBLE) && a->w > 0 && a->h > 0 &&
+			!TieScene2dManifest_FindActor(b, a->res_name, a->film_entry_index))
+			return false;
+	}
+	return b != NULL;
+}
+
+bool TieScene2dCutscene_PrepUploads(TieScene2dCutscene* g, AeronCommandBuffer* cmd, const char* lfd_basename,
 									const char* film_name, int cur_cel, const TieScene2dActorView* actors,
 									int actor_count) {
 	if (!g || !cmd || !lfd_basename || !film_name)
-		return;
+		return false;
 	const TieScene2dFilmBundle* b = TieScene2dManifest_FindBundle(g->cs, lfd_basename, film_name);
 	if (!b || !b->complete)
-		return;
+		return false;
 
+	bool complete = true;
 	for (int i = 0; i < actor_count; i++) {
 		const TieScene2dActorView* a = &actors[i];
 		if (!(a->flags & ACTOR2D_VISIBLE))
@@ -263,6 +281,10 @@ void TieScene2dCutscene_PrepUploads(TieScene2dCutscene* g, AeronCommandBuffer* c
 			continue;
 		TieScene2dCutsceneResolvedActor r;
 		if (!TieScene2dCutscene_ResolveActor(b, a, cur_cel, &r)) {
+			const TieScene2dActorEntry* entry = TieScene2dManifest_FindActor(b, a->res_name, a->film_entry_index);
+			if (entry && entry->hide)
+				continue;
+			complete = false;
 			/* prep_uploads runs before draw_actors each frame, so this
 			 * is the single point that catches every visible-but-
 			 * unresolved actor. The dedup set inside the helper stops
@@ -271,10 +293,12 @@ void TieScene2dCutscene_PrepUploads(TieScene2dCutscene* g, AeronCommandBuffer* c
 			continue;
 		}
 		/* Side effect: upload the texture if it's not in the cache.
-		 * Return value not needed here — the draw phase looks it up
-		 * again, by which point the cache hit guarantees no upload. */
-		(void)Aeron_ImageCacheLoad(g->assets, cmd, r.full_path);
+		 * The draw phase looks it up again, by which point the cache
+		 * hit guarantees no upload. */
+		const AeronImageCacheEntry* image = Aeron_ImageCacheLoad(g->assets, cmd, r.full_path);
+		complete = complete && image && image->tex;
 	}
+	return complete;
 }
 
 void TieScene2dCutscene_RecordActorsInSource(TieScene2dCutscene* g, AeronDrawList2D* list, int viewport_w,
