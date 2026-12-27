@@ -18,6 +18,7 @@
 #include "tie/tie.h"
 #include "tie/trig2.h"
 #include "tie_runtime/diagnostics/flight_trace.h"
+#include "tie_runtime/hooks/ship_sounds.h"
 #include "tie_runtime/timing/ai_lead.h"
 
 #include <stdint.h>
@@ -935,6 +936,9 @@ int16_t paiman_intohyperspacemaneuver(void) {
 				break;
 
 			msg_craftmessage(ai.active_obj_idx, craftptr, 0x61);
+#ifdef TIE_MODERN
+			TieShipSounds_Jump(ai.active_obj_idx, false);
+#endif
 			score_craftexitscoring(ai.active_obj_idx, ai.fg_idx, 3);
 			objects[ai.active_obj_idx].ship_idx = 0;
 
@@ -996,6 +1000,9 @@ int16_t paiman_outofhyperspacemaneuver(void) {
 	}
 
 	if (done) {
+#ifdef TIE_MODERN
+		TieShipSounds_Jump(ai.active_obj_idx, true);
+#endif
 		order = (int8_t)fg_array[ai.fg_idx].ai[0].order;
 #ifdef TIE_MODERN
 		// HARDENING: orders past the 33-entry tables (retail HI1W.TIE uses 35) take the null plan.

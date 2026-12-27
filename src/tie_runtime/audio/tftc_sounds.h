@@ -2,6 +2,7 @@
 #define TIE_RUNTIME_AUDIO_TFTC_SOUNDS_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -28,13 +29,19 @@ void TieTftcSounds_SetChosen(bool on);
  * Does nothing when either is off or they are already read. */
 void TieTftcSounds_Load(void);
 
-/* The ships that blow up, which TFTC-C tells apart and the original doesn't.
- * TieTftcSounds_Play takes them as flight sounds. The game uses other numbers. */
+/* Sounds that the original doesn't have, or doesn't tell apart: the ships that
+ * blow up, and the other ships' jumps, hums and engine washes. The last two are
+ * loops, for TieTftcSounds_SetLoops, and TieTftcSounds_Play takes the others as
+ * flight sounds. The game uses other numbers. */
 enum {
 	TIE_TFTC_EXPLOSION_UTILITY = 120,
 	TIE_TFTC_EXPLOSION_FIGHTER = 121,
 	TIE_TFTC_EXPLOSION_FREIGHTER = 122,
 	TIE_TFTC_EXPLOSION_STARSHIP = 123,
+	TIE_TFTC_JUMP_OUT = 124,
+	TIE_TFTC_JUMP_IN = 125,
+	TIE_TFTC_HUM = 126,
+	TIE_TFTC_ENGINE_WASH = 127,
 };
 
 /* Plays TFTC-C's version of flight sound `sound_id` (fsfx.c's numbers).
@@ -55,6 +62,18 @@ bool TieTftcSounds_HasFlyBy(uint8_t species);
  * when the original engine has to play, as TieTftcSounds_Play does. */
 bool TieTftcSounds_PlayEngine(uint8_t species, int throttle, float level);
 void TieTftcSounds_StopEngine(void);
+
+/* A sound that goes on while the player is near a ship. */
+typedef struct TieTftcLoop {
+	uint16_t sound_id;
+	uint8_t species;
+	float level; /* 0 to 1 */
+} TieTftcLoop;
+
+/* Plays these loops and fades out those of the last call that aren't here. Of
+ * the ships that share a file only the loudest is heard. Call it once per game
+ * frame. */
+void TieTftcSounds_SetLoops(const TieTftcLoop* loops, size_t count);
 
 /* Once per frame: follows the sound volume, and holds the sounds while the
  * game is paused. */

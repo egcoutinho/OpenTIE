@@ -543,7 +543,9 @@ set(TIE_RUNTIME_SOURCES
     src/tie_runtime/hooks/laser_hull.c
     src/tie_runtime/hooks/laser_hull.h
     src/tie_runtime/hooks/orientation.c
-    src/tie_runtime/hooks/orientation.h)
+    src/tie_runtime/hooks/orientation.h
+    src/tie_runtime/hooks/ship_sounds.c
+    src/tie_runtime/hooks/ship_sounds.h)
 
 # Shared parsers and generated asset tables used by runtime and tools.
 add_library(tie_formats STATIC

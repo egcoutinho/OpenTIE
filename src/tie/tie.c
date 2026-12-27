@@ -3,6 +3,7 @@
 #include "tie/tie.h"
 #include "tie_runtime/audio/imuse_api.h"
 #ifdef TIE_MODERN
+#include "tie_runtime/hooks/ship_sounds.h"
 #include "tie_runtime/runtime/flight_requests.h"
 #include "tie_runtime/runtime/flight_task.h"
 #include "tie_runtime/runtime/inflight_info_task.h"
@@ -2128,6 +2129,9 @@ void tie_doframe(void) {
 		if (blastcount)
 			fsfx_checkblastqueue();
 		fsfx_checktieflyby();
+#ifdef TIE_MODERN
+		TieShipSounds_Update();
+#endif
 		if (TIE_FLIGHT_TIE98)
 			fsfx_UpdatePlayerEngineSound();
 	}
