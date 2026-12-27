@@ -53,7 +53,11 @@ typedef enum TieRemasterImportResult {
 
 /* Progress of a running import. Another thread reads the numbers with
  * Aeron_AtomicLoad and stops the import with Aeron_AtomicStore(&cancel, 1).
- * `message` is only valid once `finished` is set. */
+ * `message` is only valid once `finished` is set.
+ *
+ * While the GPU computes the cockpit light, the parts that only need the CPU
+ * are made beside it. `beside` has their phase and steps; its phase is
+ * TIE_REMASTER_PHASE_CHECK while nothing runs beside. */
 typedef struct TieRemasterImportProgress {
 	volatile int cancel;
 	volatile int finished;
@@ -62,6 +66,7 @@ typedef struct TieRemasterImportProgress {
 	volatile int done;   /* steps done in this phase */
 	volatile int total;  /* steps in this phase; 0 when not known yet */
 	char message[512];   /* why it failed, or a summary when it worked */
+	struct TieRemasterImportProgress* beside;
 } TieRemasterImportProgress;
 
 /* Free space the destination's drive needs: the import is about 1.4 GB, and
@@ -75,7 +80,7 @@ typedef struct TieRemasterImportOptions {
 	 * are restored from the first that has them. */
 	char tie95[TIE_REMASTER_PATH_MAX];
 	char tie98[TIE_REMASTER_PATH_MAX];
-	int jobs; /* threads for the skies and the screens; 0 = the default */
+	int jobs; /* threads for the ships, the skies and the screens; 0 = the default */
 } TieRemasterImportOptions;
 
 /* Whether `source` is a TFTC-C folder the import can read. */
@@ -86,7 +91,8 @@ bool TieRemasterImport_CheckSource(const char* source, char* message, size_t cap
  * new one will replace at the next start). */
 bool TieRemasterImport_Check(const TieRemasterImportOptions* options, char* message, size_t cap);
 
-void TieRemasterImport_ProgressInit(TieRemasterImportProgress* progress);
+/* Both must stay valid until the import has finished. */
+void TieRemasterImport_ProgressInit(TieRemasterImportProgress* progress, TieRemasterImportProgress* beside);
 const char* TieRemasterImport_PhaseName(TieRemasterImportPhase phase);
 
 /* Runs the import on the calling thread and sets `progress->finished` at the

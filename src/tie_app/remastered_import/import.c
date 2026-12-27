@@ -1,5 +1,6 @@
 #include "tie_app/remastered_import/import.h"
 
+#include "bc7_codec.h"
 #include "cJSON.h"
 #include "cnn.h"
 #include "effect_library.h"
@@ -65,8 +66,11 @@ static bool Fail(TieRemasterImportProgress* progress, const char* format, ...) {
 	return false;
 }
 
+/* Whether to stop. A failure of the parts that are made beside the cockpit light cancels their own progress, so that the
+ * light stops too. */
 static bool Cancelled(const TieRemasterImportProgress* progress) {
-	return Aeron_AtomicLoad((volatile int*)&progress->cancel) != 0;
+	return Aeron_AtomicLoad((volatile int*)&progress->cancel) != 0 ||
+		   Aeron_AtomicLoad((volatile int*)&progress->beside->cancel) != 0;
 }
 
 static void SetPhase(TieRemasterImportProgress* progress, TieRemasterImportPhase phase, int total) {
@@ -1015,7 +1019,6 @@ static bool DocumentImage(void* context, const char* uri, AeronGltfCookImageView
 static bool CookModel(const ModelConversion* mc, const AeronGltfCookOptions* cook, const char* opt,
 					  const char* base, const char* glb) {
 	ModelConversionModel* built = NULL;
-	ClearReportFatal();
 	if (!ModelConversion_Build(mc, opt, base, &built))
 		return false;
 	const OptGltfDocument* document = ModelConversion_Document(built);
@@ -1148,6 +1151,7 @@ static bool ImportCockpits(const char* source, const char* target, TieRemasterIm
 	for (int i = 0; i < total && !Cancelled(progress); ++i) {
 		char opt[TIE_REMASTER_PATH_MAX], glb[TIE_REMASTER_PATH_MAX], rel[96];
 		snprintf(rel, sizeof rel, "FlightModels/%s.opt", kCockpits[i]);
+		ClearReportFatal();
 		if (!Xwau_FindFile(source, rel, opt, sizeof opt))
 			Report(rel, "TFTC-C has no such file; that craft keeps the 2D cockpit.");
 		else if (!PathFormat(glb, sizeof glb, "%s/%s.glb", dir, kCockpits[i]) ||
@@ -1186,9 +1190,10 @@ static const struct {
 	{ "AssaultGunboatCockpit", { 0.0f, -39.0f, 18.0f }, 0 },
 	{ "MissileBoatCockpit", { 0.0f, -126.0f, 22.0f }, 0 },
 };
+#define LIT_COCKPIT_COUNT (sizeof kLitCockpits / sizeof kLitCockpits[0])
 
-/* Sends the bake's warnings and errors to the game's log. */
-static void LogBakeLine(void* user, ToolLogLevel level, const char* line) {
+/* Sends the warnings and errors of the tools to the game's log. */
+static void LogToolLine(void* user, ToolLogLevel level, const char* line) {
 	(void)user;
 	if (level >= TOOL_LOG_WARNING)
 		Aeron_LogWarn("tie.remastered", "%s", line);
@@ -1200,30 +1205,42 @@ typedef struct CockpitLight {
 	char effects_dir[TIE_REMASTER_PATH_MAX];
 	int jobs;
 	TieRemasterReuse* reuse;
-	char* denoiser; /* the weights of the denoiser */
+	TieRemasterImportProgress* progress;
+	volatile int next; /* the next of kLitCockpits to take */
+	char* denoiser;    /* the weights of the denoiser */
 	size_t denoiser_size;
 	uint64_t denoiser_hash[2];
+	AeronMutex* gpu_lock;       /* guards the next two */
 	AeronEmissiveLightGpu* gpu; /* opened for the first cockpit that needs a bake */
 	bool gpu_failed;
 } CockpitLight;
 
-/* Bakes the light into `glb`, whose `size` bytes are at `model`. Returns false, and leaves the file as it was, when that
- * fails. */
-static bool BakeCockpitLight(CockpitLight* light, const char* name, const char* glb, const char* model, size_t size,
-							 const AeronEmissiveLightHints* hints) {
+/* The GPU of the bakes, or NULL when it can't be used. */
+static AeronEmissiveLightGpu* LightGpu(CockpitLight* light) {
+	Aeron_MutexLock(light->gpu_lock);
 	if (!light->gpu && !light->gpu_failed) {
 		light->gpu = aeron_emissive_light_gpu_open(light->denoiser, light->denoiser_size);
 		light->gpu_failed = !light->gpu;
 		if (!light->gpu)
 			Aeron_LogWarn("tie.remastered", "The cockpit's lamps don't light the cabin: the GPU can't bake their light");
 	}
-	if (!light->gpu)
+	AeronEmissiveLightGpu* gpu = light->gpu;
+	Aeron_MutexUnlock(light->gpu_lock);
+	return gpu;
+}
+
+/* Bakes the light into `glb`, whose `size` bytes are at `model`. Returns false, and leaves the file as it was, when that
+ * fails. */
+static bool BakeCockpitLight(CockpitLight* light, const char* name, const char* glb, const char* model, size_t size,
+							 const AeronEmissiveLightHints* hints) {
+	AeronEmissiveLightGpu* gpu = LightGpu(light);
+	if (!gpu)
 		return false;
 	AeronEmissiveLightReport report = { 0 };
 	uint8_t* lit = NULL;
 	size_t lit_size = 0;
 	const AeronEmissiveLightResult result = aeron_gltf_cook_emissive_light(
-		(const uint8_t*)model, size, light->effects_dir, hints, NULL, light->jobs, light->gpu, false, &lit, &lit_size,
+		(const uint8_t*)model, size, light->effects_dir, hints, NULL, light->jobs, gpu, false, &lit, &lit_size,
 		&report);
 	const bool ok = result == AERON_EMISSIVE_LIGHT_BAKED && aeron_gltf_cook_replace_file(glb, lit, lit_size);
 	if (ok) {
@@ -1267,19 +1284,33 @@ static void LightCockpit(CockpitLight* light, const char* name, const float eye[
 													   light->effects_dir, &hints, NULL, false, key);
 	if (!keyed || !TieRemasterReuse_Keep(light->reuse, name, key[0], light->target, made, NULL, 0)) {
 		if (BakeCockpitLight(light, name, glb, model, size, &hints) && keyed)
-			TieRemasterReuse_Record(light->reuse, name, key[0], light->target, made, NULL, 0);
+			TieRemasterReuse_Add(light->reuse, name, key[0], light->target, made);
 	}
 	free(model);
 }
 
 /* A bake can't be stopped once it has started, so the import only checks for a cancel between them. */
+static int LightWorker(void* user) {
+	CockpitLight* light = user;
+	for (;;) {
+		const int i = Aeron_AtomicAdd(&light->next, 1);
+		if (i >= (int)LIT_COCKPIT_COUNT || Cancelled(light->progress))
+			return 0;
+		ToolLog_Hold(); /* so that the lines of two cockpits don't mix */
+		LightCockpit(light, kLitCockpits[i].name, kLitCockpits[i].eye, kLitCockpits[i].hidden_parts);
+		ToolLog_Release();
+		Step(light->progress);
+	}
+}
+
+/* Lights two cockpits at a time, as OpenXWA's mod importer does (tools/mod_importer/light_phase.c): while one bake uses
+ * the GPU, the other runs its steps that only need the CPU. */
 static void ImportCockpitLight(const char* target, int jobs, TieRemasterReuse* reuse,
 							   TieRemasterImportProgress* progress) {
 	char path[TIE_REMASTER_PATH_MAX];
-	const size_t count = sizeof kLitCockpits / sizeof kLitCockpits[0];
-	CockpitLight light = { .target = target, .jobs = jobs > 0 ? jobs : 1, .reuse = reuse };
-	SetPhase(progress, TIE_REMASTER_PHASE_COCKPIT_LIGHT, (int)count);
-	ToolLog_SetSink(LogBakeLine, NULL);
+	CockpitLight light = { .target = target, .jobs = jobs, .reuse = reuse, .progress = progress };
+	SetPhase(progress, TIE_REMASTER_PHASE_COCKPIT_LIGHT, (int)LIT_COCKPIT_COUNT);
+	light.gpu_lock = Aeron_MutexCreate();
 	if (cnn_network_path(AERON_EMISSIVE_LIGHT_DENOISER, path, sizeof path))
 		light.denoiser = ReadWholeFile(path, &light.denoiser_size);
 	if (light.denoiser)
@@ -1287,15 +1318,19 @@ static void ImportCockpitLight(const char* target, int jobs, TieRemasterReuse* r
 	else
 		Aeron_LogWarn("tie.remastered", "The cockpit's lamps don't light the cabin: " AERON_EMISSIVE_LIGHT_DENOISER
 										" can't be read");
-	const bool ready =
-		light.denoiser && PathFormat(light.effects_dir, sizeof light.effects_dir, "%s/cockpits/effects", target);
-	for (size_t i = 0; ready && i < count && !Cancelled(progress); ++i) {
-		LightCockpit(&light, kLitCockpits[i].name, kLitCockpits[i].eye, kLitCockpits[i].hidden_parts);
-		Step(progress);
+	if (light.gpu_lock && light.denoiser &&
+		PathFormat(light.effects_dir, sizeof light.effects_dir, "%s/cockpits/effects", target)) {
+		AeronThread* other = Aeron_ThreadCreate("cockpit-light", LightWorker, &light);
+		LightWorker(&light);
+		if (other)
+			Aeron_ThreadJoin(other);
+	} else {
+		Aeron_AtomicStore(&progress->done, (int)LIT_COCKPIT_COUNT);
 	}
 	aeron_emissive_light_gpu_close(light.gpu);
+	if (light.gpu_lock)
+		Aeron_MutexDestroy(light.gpu_lock);
 	free(light.denoiser);
-	ToolLog_SetSink(NULL, NULL);
 }
 
 /* ---- Ships ---------------------------------------------------------------- */
@@ -1336,68 +1371,136 @@ static bool UseShipSkins(ModelConversion* mc, const char* dir) {
 	return true;
 }
 
-/* Converts the laser bolts and warheads of remastered_bolt_table.h. */
-static bool ImportBolts(const ModelConversion* mc, const AeronGltfCookOptions* cook, const char* source,
-						const char* ships_dir, TieRemasterReuse* reuse, TieRemasterImportProgress* progress) {
-	char dir[TIE_REMASTER_PATH_MAX];
-	if (!PathFormat(dir, sizeof dir, "%s/bolts", ships_dir) || !MakeDirs(dir))
-		return Fail(progress, "Could not create %s. Check that the destination can be written to.", dir);
-	for (size_t i = 0; i < TIE_REMASTERED_BOLT_COUNT && !Cancelled(progress); ++i) {
-		const char* model = kTieRemasteredBolts[i].model;
-		char opt[TIE_REMASTER_PATH_MAX], glb[TIE_REMASTER_PATH_MAX], rel[96];
-		snprintf(rel, sizeof rel, "FlightModels/%s.opt", model);
-		if (!Xwau_FindFile(source, rel, opt, sizeof opt)) {
-			Report(rel, "TFTC-C has no such file; the original shot is drawn.");
-		} else if (!PathFormat(glb, sizeof glb, "%s/%s.glb", dir, model) || !CookModel(mc, cook, opt, model, glb)) {
-			Report(rel, "not converted; the original shot is drawn.");
+/* A ship or a shot to convert. */
+typedef struct ShipModel {
+	const char* model;
+	bool shot;
+	bool failed;
+	uint64_t size; /* of the OPT */
+	char opt[TIE_REMASTER_PATH_MAX];
+	char glb[TIE_REMASTER_PATH_MAX];
+} ShipModel;
+
+/* What the threads that convert the ships share. */
+typedef struct ShipPool {
+	ModelConversion conversion;
+	AeronGltfCookOptions cook;
+	ShipModel* models;
+	int count;
+	volatile int next;
+	bool alone; /* one model at a time */
+	TieRemasterImportProgress* progress;
+} ShipPool;
+
+/* The largest OPT first, so that no large one is left for the end, when the other threads have nothing to do. */
+static int CompareShips(const void* a, const void* b) {
+	const ShipModel* x = a;
+	const ShipModel* y = b;
+	return x->size != y->size ? (x->size < y->size ? 1 : -1) : strcmp(x->model, y->model);
+}
+
+/* Adds `model` to the pool when TFTC-C has it. `dir` is where its GLB goes. */
+static bool AddShip(ShipPool* pool, const char* source, const char* dir, const char* model, bool shot) {
+	ShipModel* ship = &pool->models[pool->count];
+	char rel[96];
+	SDL_PathInfo info;
+	snprintf(rel, sizeof rel, "FlightModels/%s.opt", model);
+	*ship = (ShipModel) { .model = model, .shot = shot };
+	if (!Xwau_FindFile(source, rel, ship->opt, sizeof ship->opt)) {
+		Report(rel, "TFTC-C has no such file; the original %s is drawn.", shot ? "shot" : "ship");
+		return true;
+	}
+	if (!PathFormat(ship->glb, sizeof ship->glb, "%s/%s.glb", dir, model))
+		return false;
+	ship->size = SDL_GetPathInfo(ship->opt, &info) ? info.size : 0;
+	++pool->count;
+	return true;
+}
+
+static int ShipWorker(void* user) {
+	ShipPool* pool = user;
+	for (;;) {
+		const int i = Aeron_AtomicAdd(&pool->next, 1);
+		if (i >= pool->count || Cancelled(pool->progress))
+			break;
+		ShipModel* ship = &pool->models[i];
+		if (pool->alone)
+			ClearReportFatal();
+		ship->failed = !CookModel(&pool->conversion, &pool->cook, ship->opt, ship->model, ship->glb);
+		Step(pool->progress);
+	}
+	bc7_codec_clear_cache(); /* the cache belongs to the thread */
+	return 0;
+}
+
+static void CookShips(ShipPool* pool, int workers) {
+	AeronThread* threads[32];
+	int started = 0;
+	SetPhase(pool->progress, TIE_REMASTER_PHASE_SHIPS, pool->count);
+	Aeron_AtomicStore(&pool->next, 0);
+	pool->alone = workers < 2;
+	while (started + 1 < workers && started < (int)(sizeof threads / sizeof threads[0]) &&
+		   (threads[started] = Aeron_ThreadCreate("ship-import", ShipWorker, pool)))
+		++started;
+	ShipWorker(pool); /* this thread is a worker too */
+	for (int i = 0; i < started; ++i)
+		Aeron_ThreadJoin(threads[i]);
+}
+
+/* Converts the ships of remastered_ship_table.h, and the shots of remastered_bolt_table.h, several at a time as OpenXWA's
+ * mod importer does (tools/mod_importer/models.c). */
+static bool ConvertShips(ShipPool* pool, const char* source, const char* dir, int jobs, TieRemasterReuse* reuse,
+						 TieRemasterImportProgress* progress, int* count) {
+	char bolts[TIE_REMASTER_PATH_MAX], skins[TIE_REMASTER_PATH_MAX];
+	if (!PathFormat(skins, sizeof skins, "%s/skins.tmp", dir) || !UseShipSkins(&pool->conversion, skins))
+		return Fail(progress, "Could not write into %s.", dir);
+	if (!PathFormat(bolts, sizeof bolts, "%s/bolts", dir) || !MakeDirs(bolts))
+		return Fail(progress, "Could not create %s. Check that the destination can be written to.", bolts);
+	bool ok = true;
+	for (size_t i = 0; ok && i < TIE_REMASTERED_SHIP_COUNT; ++i)
+		ok = ShipListedBefore(i) || AddShip(pool, source, dir, kTieRemasteredShips[i].model, false);
+	for (size_t i = 0; ok && i < TIE_REMASTERED_BOLT_COUNT; ++i)
+		ok = AddShip(pool, source, bolts, kTieRemasteredBolts[i].model, true);
+	if (!ok)
+		return Fail(progress, "The destination path is too long.");
+	qsort(pool->models, (size_t)pool->count, sizeof *pool->models, CompareShips);
+
+	/* Half of the threads convert a model each, and the compression of each one's pictures takes two. */
+	const int workers = jobs > 3 ? jobs / 2 : 1;
+	bc7_codec_set_max_threads(workers > 1 ? (unsigned)(jobs / workers) : 0);
+	ClearReportFatal();
+	CookShips(pool, workers);
+	/* A fatal report doesn't say which thread it came from, and CookModel then fails every model that it checks. So the
+	 * ships are converted again one at a time, and only the ones with a fatal report fail. */
+	if (workers > 1 && ReportFatalMessage() && !Cancelled(progress))
+		CookShips(pool, 1);
+	bc7_codec_set_max_threads(0);
+	for (int i = 0; i < pool->count && !Cancelled(progress); ++i) {
+		const ShipModel* ship = &pool->models[i];
+		if (ship->failed) {
+			Report(ship->model, "not converted; the original %s is drawn.", ship->shot ? "shot" : "ship");
 			TieRemasterReuse_Spoil(reuse);
+		} else if (!ship->shot) {
+			++*count;
 		}
-		Step(progress);
 	}
 	return true;
 }
 
-/* Converts the models of remastered_ship_table.h, and the shots. */
-static bool MakeShips(const char* source, const char* target, TieRemasterReuse* reuse,
+static bool MakeShips(const char* source, const char* target, int jobs, TieRemasterReuse* reuse,
 					  TieRemasterImportProgress* progress, int* count) {
-	const int total = (int)TIE_REMASTERED_SHIP_COUNT;
-	char dir[TIE_REMASTER_PATH_MAX], skins[TIE_REMASTER_PATH_MAX];
-	SetPhase(progress, TIE_REMASTER_PHASE_SHIPS, total + (int)TIE_REMASTERED_BOLT_COUNT);
-	if (!PathFormat(dir, sizeof dir, "%s/ships", target) || !MakeDirs(dir) ||
-		!PathFormat(skins, sizeof skins, "%s/skins.tmp", dir))
+	char dir[TIE_REMASTER_PATH_MAX];
+	if (!PathFormat(dir, sizeof dir, "%s/ships", target) || !MakeDirs(dir))
 		return Fail(progress, "Could not create %s. Check that the destination can be written to.", dir);
 	SetReportProgram("opt2gltf");
-	ModelConversion mc;
-	if (!ModelConversion_InitXwau(&mc, source) || !mc.missions) {
-		ModelConversion_Free(&mc);
-		return Fail(progress, "The computer ran out of memory.");
-	}
-	if (!UseShipSkins(&mc, skins)) {
-		ModelConversion_Free(&mc);
-		return Fail(progress, "Could not write into %s.", dir);
-	}
-	AeronGltfCookOptions cook;
-	aeron_gltf_cook_default_options(&cook);
-	for (int i = 0; i < total && !Cancelled(progress); ++i) {
-		const char* model = kTieRemasteredShips[i].model;
-		char opt[TIE_REMASTER_PATH_MAX], glb[TIE_REMASTER_PATH_MAX], rel[96];
-		snprintf(rel, sizeof rel, "FlightModels/%s.opt", model);
-		if (ShipListedBefore((size_t)i)) {
-			Step(progress);
-			continue;
-		}
-		if (!Xwau_FindFile(source, rel, opt, sizeof opt)) {
-			Report(rel, "TFTC-C has no such file; the original ship is drawn.");
-		} else if (!PathFormat(glb, sizeof glb, "%s/%s.glb", dir, model) || !CookModel(&mc, &cook, opt, model, glb)) {
-			Report(rel, "not converted; the original ship is drawn.");
-			TieRemasterReuse_Spoil(reuse);
-		} else {
-			++*count;
-		}
-		Step(progress);
-	}
-	const bool ok = ImportBolts(&mc, &cook, source, dir, reuse, progress);
-	ModelConversion_Free(&mc);
+	ShipPool pool = { .progress = progress };
+	aeron_gltf_cook_default_options(&pool.cook);
+	pool.models = calloc(TIE_REMASTERED_SHIP_COUNT + TIE_REMASTERED_BOLT_COUNT, sizeof *pool.models);
+	const bool ok = ModelConversion_InitXwau(&pool.conversion, source) && pool.conversion.missions && pool.models
+						? ConvertShips(&pool, source, dir, jobs, reuse, progress, count)
+						: Fail(progress, "The computer ran out of memory.");
+	ModelConversion_Free(&pool.conversion);
+	free(pool.models);
 	return ok;
 }
 
@@ -1415,7 +1518,7 @@ static uint64_t ShipsIdentity(void) {
 }
 
 /* Makes the ships, or keeps the ones of the import that is replaced. */
-static bool ImportShips(const char* source, const char* target, TieRemasterReuse* reuse,
+static bool ImportShips(const char* source, const char* target, int jobs, TieRemasterReuse* reuse,
 						TieRemasterImportProgress* progress, int* count) {
 	const uint64_t identity = ShipsIdentity();
 	char dir[TIE_REMASTER_PATH_MAX];
@@ -1427,7 +1530,7 @@ static bool ImportShips(const char* source, const char* target, TieRemasterReuse
 	/* The converter also reads files of this folder without looking them up, such as SPACECRAFT0.LST, so the whole folder
 	 * is looked up here. */
 	Xwau_FindDir(source, "FlightModels", dir, sizeof dir);
-	if (!MakeShips(source, target, reuse, progress, count))
+	if (!MakeShips(source, target, jobs, reuse, progress, count))
 		return false;
 	if (!Cancelled(progress))
 		TieRemasterReuse_Record(reuse, "ships", identity, target, "ships", count, 1);
@@ -1691,7 +1794,7 @@ static bool ScreensCancelled(void* context) { return Cancelled(context); }
 /* Restores the screens of the dialogues from the art of an original installation, or keeps the ones that `current`, the
  * import in use, already has. Returns how many there are; without them the original screens stay, so this never stops
  * the import. */
-static int ImportScreens(const TieRemasterImportOptions* options, const char* target, const char* current,
+static int ImportScreens(const TieRemasterImportOptions* options, const char* target, const char* current, int jobs,
 						 TieRemasterImportProgress* progress) {
 	const char* const games[] = { options->tie95, options->tie98 };
 	const ScreensProgress follow = { progress, StartScreens, StepScreens, ScreensCancelled };
@@ -1707,7 +1810,6 @@ static int ImportScreens(const TieRemasterImportOptions* options, const char* ta
 		RemoveTree(dir);
 	}
 	snprintf(problem, sizeof problem, "the folder of the original game isn't set");
-	const int jobs = options->jobs > 0 ? options->jobs : Aeron_CpuThreadCount();
 	const bool ready = cnn_network_path(TIE_REMASTER_SCREEN_WEIGHTS, path, sizeof path);
 	if (!ready)
 		snprintf(problem, sizeof problem, TIE_REMASTER_SCREEN_WEIGHTS " is missing");
@@ -1756,8 +1858,11 @@ static bool WriteManifest(const char* target, const char* source, int music, int
 	return true;
 }
 
-void TieRemasterImport_ProgressInit(TieRemasterImportProgress* progress) {
+void TieRemasterImport_ProgressInit(TieRemasterImportProgress* progress, TieRemasterImportProgress* beside) {
 	memset(progress, 0, sizeof *progress);
+	memset(beside, 0, sizeof *beside);
+	progress->beside = beside;
+	beside->beside = progress;
 }
 
 const char* TieRemasterImport_PhaseName(TieRemasterImportPhase phase) {
@@ -1769,13 +1874,62 @@ const char* TieRemasterImport_PhaseName(TieRemasterImportPhase phase) {
 	return (unsigned)phase < TIE_REMASTER_PHASE_COUNT ? names[phase] : "";
 }
 
+/* The parts that only need the CPU, which are made while the GPU computes the cockpit light. */
+typedef struct BesideParts {
+	const TieRemasterImportOptions* options;
+	const char* target;
+	const char* current; /* the import in use, or NULL */
+	TieRemasterReuse* reuse;
+	TieRemasterImportProgress* progress; /* their own */
+	int jobs;
+	int cubes, listed, skipped, clips, sounds, screens;
+	bool ok;
+} BesideParts;
+
+static int MakeBesideParts(void* user) {
+	BesideParts* parts = user;
+	const TieRemasterImportOptions* options = parts->options;
+	TieRemasterImportProgress* progress = parts->progress;
+	parts->ok = ImportSkyboxes(options->source, parts->target, parts->jobs, parts->reuse, progress, &parts->cubes,
+							   &parts->listed, &parts->skipped);
+	bc7_codec_set_max_threads(1); /* each of the explosions' threads encodes its own pictures */
+	if (parts->ok && !Cancelled(progress))
+		parts->ok = ImportExplosions(options->source, parts->target, parts->jobs, progress, &parts->clips);
+	bc7_codec_set_max_threads(0);
+	if (parts->ok && !Cancelled(progress))
+		parts->ok = ImportSounds(options->source, parts->target, progress, &parts->sounds);
+	if (parts->ok && !Cancelled(progress))
+		parts->screens = ImportScreens(options, parts->target, parts->current, parts->jobs, progress);
+	if (!parts->ok)
+		Aeron_AtomicStore(&progress->cancel, 1); /* stops the light */
+	SetPhase(progress, TIE_REMASTER_PHASE_CHECK, 0);
+	return 0;
+}
+
+/* Makes the cockpit light, and the other parts beside it. Each side gets half of the threads, so that together they
+ * don't take the ones that `jobs` leaves free. */
+static bool ImportLightAndBesideParts(BesideParts* parts, TieRemasterImportProgress* progress) {
+	const int jobs = parts->options->jobs > 0 ? parts->options->jobs : Aeron_CpuThreadCount();
+	parts->jobs = jobs > 1 ? jobs / 2 : 1;
+	SetReportProgram(NULL);
+	ToolLog_SetSink(LogToolLine, NULL);
+	AeronThread* thread = Aeron_ThreadCreate("remastered-import-beside", MakeBesideParts, parts);
+	if (!thread)
+		MakeBesideParts(parts);
+	ImportCockpitLight(parts->target, parts->jobs, parts->reuse, progress);
+	if (thread)
+		Aeron_ThreadJoin(thread);
+	ToolLog_SetSink(NULL, NULL);
+	return parts->ok || Fail(progress, "%s", parts->progress->message);
+}
+
 TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* options,
 											  TieRemasterImportProgress* progress) {
 	TieRemasterImportResult result = TIE_REMASTER_IMPORT_FAILED;
 	char target[TIE_REMASTER_PATH_MAX], note[256];
 	bool staged = false, ok = true;
-	int music = 0, cubes = 0, listed = 0, skipped = 0, clips = 0, cockpits = 0, ships = 0, sounds = 0;
-	int screens = 0;
+	int music = 0, cockpits = 0, ships = 0;
+	BesideParts beside = { .options = options, .progress = progress->beside };
 	TieRemasterReuse* reuse = NULL;
 	progress->message[0] = '\0';
 	SetPhase(progress, TIE_REMASTER_PHASE_CHECK, 0);
@@ -1798,26 +1952,21 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	}
 
 	reuse = TieRemasterReuse_Open(options->source, staged ? options->destination : NULL);
+	beside.target = target;
+	beside.current = staged ? options->destination : NULL;
+	beside.reuse = reuse;
 	ok = ImportMusic(options->source, target, progress, &music);
 	if (ok && !Cancelled(progress))
-		ok = ImportSkyboxes(options->source, target, options->jobs, reuse, progress, &cubes, &listed, &skipped);
-	if (ok && !Cancelled(progress))
-		ok = ImportExplosions(options->source, target, options->jobs, progress, &clips);
-	if (ok && !Cancelled(progress))
-		ok = ImportShips(options->source, target, reuse, progress, &ships);
+		ok = ImportShips(options->source, target, options->jobs, reuse, progress, &ships);
 	if (ok && !Cancelled(progress)) /* after the ships: it also builds their effect pictures */
 		ok = ImportCockpits(options->source, target, progress, &cockpits);
 	if (ok && !Cancelled(progress))
-		ImportCockpitLight(target, options->jobs, reuse, progress);
-	if (ok && !Cancelled(progress))
-		ok = ImportSounds(options->source, target, progress, &sounds);
-	if (ok && !Cancelled(progress))
-		screens = ImportScreens(options, target, staged ? options->destination : NULL, progress);
+		ok = ImportLightAndBesideParts(&beside, progress);
 	if (ok && !Cancelled(progress)) {
 		SetPhase(progress, TIE_REMASTER_PHASE_FINISH, 1);
 		TieRemasterReuse_Save(reuse, target);
-		ok = WriteManifest(target, options->source, music, cubes, listed, clips, cockpits, ships, sounds, screens,
-						   progress);
+		ok = WriteManifest(target, options->source, music, beside.cubes, beside.listed, beside.clips, cockpits, ships,
+						   beside.sounds, beside.screens, progress);
 		Step(progress);
 	}
 	if (!ok) {
@@ -1836,8 +1985,9 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	snprintf(progress->message, sizeof progress->message,
 			 "Imported %d music files, %d skyboxes for %d missions%s, %d explosions, %d cockpits, %d ships, "
 			 "%d sounds and %d dialogue screens%s.",
-			 music, cubes, listed, skipped ? " (the rest keep the original sky)" : "", clips, cockpits, ships, sounds, screens,
-			 screens ? "" : " (they keep the original art, see the log)");
+			 music, beside.cubes, beside.listed, beside.skipped ? " (the rest keep the original sky)" : "", beside.clips,
+			 cockpits, ships, beside.sounds, beside.screens,
+			 beside.screens ? "" : " (they keep the original art, see the log)");
 
 done:
 	TieRemasterReuse_Close(reuse);

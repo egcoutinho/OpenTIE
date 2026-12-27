@@ -12,22 +12,17 @@
 #include "tie_app/settings/launch_options.h"
 #include "tie_remaster/flight/remastered_mode.h"
 
-/* Where the time goes in an import, for the progress bar: the music is a
- * copy, the skyboxes are converted one by one. */
+/* Where the time goes in an import, for the progress bar. The skies, the explosions, the sounds and the screens of the
+ * dialogues aren't here, because they are made beside the cockpit light, which takes longer than all of them. */
 #define IMPORT_MUSIC_SHARE 0.01f
-/* The skyboxes get what is left of the time. */
-#define IMPORT_EXPLOSION_SHARE 0.01f
+/* Converting and cooking the ships, less than half a minute. */
+#define IMPORT_SHIP_SHARE 0.03f
 /* Converting and cooking the seven cockpits. */
 #define IMPORT_COCKPIT_SHARE 0.01f
-/* The light of the cockpits' lamps is nearly all of the import: about two minutes for each of the seven. */
-#define IMPORT_COCKPIT_LIGHT_SHARE 0.86f
-/* Converting and cooking the ships, about a minute. */
-#define IMPORT_SHIP_SHARE 0.06f
-/* Copying the sounds. */
-#define IMPORT_SOUND_SHARE 0.01f
-/* Restoring the screens of the dialogues, a few seconds. */
-#define IMPORT_SCREEN_SHARE 0.01f
 #define IMPORT_FINISH_SHARE 0.01f
+/* The light of the cockpits' lamps is nearly all of the import: about ten minutes. */
+#define IMPORT_COCKPIT_LIGHT_SHARE \
+	(1.0f - IMPORT_MUSIC_SHARE - IMPORT_SHIP_SHARE - IMPORT_COCKPIT_SHARE - IMPORT_FINISH_SHARE)
 
 typedef enum ImportView {
 	VIEW_IDLE,
@@ -52,6 +47,7 @@ static struct {
 	AeronThread* thread;
 	TieRemasterImportOptions options;
 	TieRemasterImportProgress progress;
+	TieRemasterImportProgress beside; /* the parts that are made beside the cockpit light */
 	uint64_t started_us;
 	uint64_t duration_us;
 	TieRemasterImportResult result;
@@ -108,32 +104,17 @@ static void FormatRemaining(double seconds, char* out, size_t capacity) {
 /* How much of the whole import is done, 0 to 1. */
 static float Progress(void) {
 	static const float start[TIE_REMASTER_PHASE_COUNT] = {
-		0.0f,
-		0.0f,
-		IMPORT_MUSIC_SHARE,
-		1.0f - IMPORT_FINISH_SHARE - IMPORT_SCREEN_SHARE - IMPORT_SOUND_SHARE - IMPORT_SHIP_SHARE -
-			IMPORT_COCKPIT_LIGHT_SHARE - IMPORT_COCKPIT_SHARE - IMPORT_EXPLOSION_SHARE,
-		1.0f - IMPORT_FINISH_SHARE - IMPORT_SCREEN_SHARE - IMPORT_SOUND_SHARE - IMPORT_SHIP_SHARE -
-			IMPORT_COCKPIT_LIGHT_SHARE - IMPORT_COCKPIT_SHARE,
-		1.0f - IMPORT_FINISH_SHARE - IMPORT_SCREEN_SHARE - IMPORT_SOUND_SHARE - IMPORT_COCKPIT_LIGHT_SHARE -
-			IMPORT_COCKPIT_SHARE,
-		1.0f - IMPORT_FINISH_SHARE - IMPORT_SCREEN_SHARE - IMPORT_SOUND_SHARE - IMPORT_COCKPIT_LIGHT_SHARE,
-		1.0f - IMPORT_FINISH_SHARE - IMPORT_SCREEN_SHARE - IMPORT_SOUND_SHARE,
-		1.0f - IMPORT_FINISH_SHARE - IMPORT_SCREEN_SHARE,
-		1.0f - IMPORT_FINISH_SHARE
+		[TIE_REMASTER_PHASE_SHIPS] = IMPORT_MUSIC_SHARE,
+		[TIE_REMASTER_PHASE_COCKPITS] = IMPORT_MUSIC_SHARE + IMPORT_SHIP_SHARE,
+		[TIE_REMASTER_PHASE_COCKPIT_LIGHT] = IMPORT_MUSIC_SHARE + IMPORT_SHIP_SHARE + IMPORT_COCKPIT_SHARE,
+		[TIE_REMASTER_PHASE_FINISH] = 1.0f - IMPORT_FINISH_SHARE,
 	};
 	static const float span[TIE_REMASTER_PHASE_COUNT] = {
-		0.0f,
-		IMPORT_MUSIC_SHARE,
-		1.0f - IMPORT_MUSIC_SHARE - IMPORT_EXPLOSION_SHARE - IMPORT_COCKPIT_SHARE - IMPORT_COCKPIT_LIGHT_SHARE -
-			IMPORT_SHIP_SHARE - IMPORT_SOUND_SHARE - IMPORT_SCREEN_SHARE - IMPORT_FINISH_SHARE,
-		IMPORT_EXPLOSION_SHARE,
-		IMPORT_SHIP_SHARE,
-		IMPORT_COCKPIT_SHARE,
-		IMPORT_COCKPIT_LIGHT_SHARE,
-		IMPORT_SOUND_SHARE,
-		IMPORT_SCREEN_SHARE,
-		IMPORT_FINISH_SHARE
+		[TIE_REMASTER_PHASE_MUSIC] = IMPORT_MUSIC_SHARE,
+		[TIE_REMASTER_PHASE_SHIPS] = IMPORT_SHIP_SHARE,
+		[TIE_REMASTER_PHASE_COCKPITS] = IMPORT_COCKPIT_SHARE,
+		[TIE_REMASTER_PHASE_COCKPIT_LIGHT] = IMPORT_COCKPIT_LIGHT_SHARE,
+		[TIE_REMASTER_PHASE_FINISH] = IMPORT_FINISH_SHARE,
 	};
 	const int phase = Aeron_AtomicLoad(&g_import.progress.phase);
 	const int done = Aeron_AtomicLoad(&g_import.progress.done);
@@ -210,7 +191,7 @@ static void Start(TieAppLaunchOptions* launch, const char* destination, TieRemas
 	g_import.options.jobs = ImportJobs();
 	const TieRemasterStatus status = TieRemasterFolder_Status(g_import.options.destination, NULL, 0);
 	g_import.staged = status == TIE_REMASTER_STATUS_READY || status == TIE_REMASTER_STATUS_OLD_FORMAT;
-	TieRemasterImport_ProgressInit(&g_import.progress);
+	TieRemasterImport_ProgressInit(&g_import.progress, &g_import.beside);
 	g_import.thread = Aeron_ThreadCreate("remastered-import", ImportThread, NULL);
 	if (!g_import.thread) {
 		snprintf(g_import.start_error, sizeof g_import.start_error, "Could not start the import.");
@@ -254,23 +235,37 @@ void TieRemasteredImportUi_Draw(AeronUiContext* ui, TieAppLaunchOptions* launch,
 
 /* ---- The window --------------------------------------------------------------- */
 
+/* "Converting ships - 12 of 93" */
+static void FormatPhase(TieRemasterImportProgress* progress, char* out, size_t capacity) {
+	const int done = Aeron_AtomicLoad(&progress->done);
+	const int total = Aeron_AtomicLoad(&progress->total);
+	const char* name = TieRemasterImport_PhaseName((TieRemasterImportPhase)Aeron_AtomicLoad(&progress->phase));
+	if (total > 0)
+		snprintf(out, capacity, "%s - %d of %d", name, done, total);
+	else
+		snprintf(out, capacity, "%s", name);
+}
+
 static void DrawRunning(AeronUiContext* ui) {
 	const int phase = Aeron_AtomicLoad(&g_import.progress.phase);
-	const int done = Aeron_AtomicLoad(&g_import.progress.done);
-	const int total = Aeron_AtomicLoad(&g_import.progress.total);
-	const char* name = TieRemasterImport_PhaseName((TieRemasterImportPhase)phase);
+	const bool beside = Aeron_AtomicLoad(&g_import.beside.phase) != TIE_REMASTER_PHASE_CHECK;
+	/* The light is done first when it was kept from the import in use. */
+	const bool only_beside = beside && phase == TIE_REMASTER_PHASE_COCKPIT_LIGHT &&
+							 Aeron_AtomicLoad(&g_import.progress.done) >= Aeron_AtomicLoad(&g_import.progress.total);
 	char line[200], elapsed[32], remaining[32];
-	if (total > 0)
-		snprintf(line, sizeof line, "%s - %d of %d", name, done, total);
-	else
-		snprintf(line, sizeof line, "%s", name);
+	FormatPhase(only_beside ? &g_import.beside : &g_import.progress, line, sizeof line);
 	AeronUi_Label(ui, line);
+	/* The line stays when nothing is beside, so that the window doesn't jump. */
+	line[0] = '\0';
+	if (beside && !only_beside)
+		FormatPhase(&g_import.beside, line, sizeof line);
+	AeronUi_Help(ui, line[0] ? line : " ");
 
 	const float progress = Progress();
 	AeronUi_PercentageMeter(ui, "Import progress", progress);
 	const double seconds = (double)(Aeron_NowUs() - g_import.started_us) / 1000000.0;
 	FormatDuration(seconds, elapsed, sizeof elapsed);
-	if (progress >= 0.10f)
+	if (progress >= 0.10f && !only_beside)
 		FormatRemaining(seconds * (1.0 - progress) / progress, remaining, sizeof remaining);
 	else
 		snprintf(remaining, sizeof remaining, "estimating...");
@@ -279,8 +274,8 @@ static void DrawRunning(AeronUiContext* ui) {
 	AeronUi_Spacer(ui, 8.0f);
 
 	if (g_import.stopping) {
-		AeronUi_Help(ui, phase == TIE_REMASTER_PHASE_COCKPIT_LIGHT
-							 ? "Stopping... The cockpit light has to finish first; it can take two minutes."
+		AeronUi_Help(ui, phase == TIE_REMASTER_PHASE_COCKPIT_LIGHT && !only_beside
+							 ? "Stopping... The two cockpits being lit have to finish first; it can take four minutes."
 							 : "Stopping...");
 	} else if (g_import.confirm_stop) {
 		AeronUi_Error(ui, g_import.staged ? "Stop the import? The new import is discarded and the current one is kept."

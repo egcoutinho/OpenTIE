@@ -22,6 +22,9 @@
  *
  * A part is only kept when all of this is still the same. Every function
  * accepts a NULL `reuse`, which keeps and records nothing.
+ *
+ * Only one part at a time can be watched. A part that looks nothing up in the
+ * TFTC-C folder can be kept or added on other threads meanwhile.
  */
 
 #include <stdbool.h>
@@ -47,9 +50,13 @@ void TieRemasterReuse_Watch(TieRemasterReuse* reuse);
 /* Something in this part failed, so the next import must try again: TieRemasterReuse_Record won't record it. */
 void TieRemasterReuse_Spoil(TieRemasterReuse* reuse);
 
-/* Records a part that was just made, with what was looked up since TieRemasterReuse_Watch, if that was called. */
+/* Records a part that was just made, with what was looked up since TieRemasterReuse_Watch. */
 void TieRemasterReuse_Record(TieRemasterReuse* reuse, const char* part, uint64_t identity, const char* target,
 							 const char* made, const int* counts, size_t count);
+
+/* Records a part that was just made and that looks nothing up in the TFTC-C folder, so it wasn't watched. */
+void TieRemasterReuse_Add(TieRemasterReuse* reuse, const char* part, uint64_t identity, const char* target,
+						  const char* made);
 
 /* Writes the record into `target`. */
 void TieRemasterReuse_Save(TieRemasterReuse* reuse, const char* target);

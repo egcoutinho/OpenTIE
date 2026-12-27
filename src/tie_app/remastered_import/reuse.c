@@ -31,7 +31,7 @@ struct TieRemasterReuse {
 	const char* current;
 	char* old;       /* the record of the import that is replaced, or NULL */
 	TextBuffer text; /* the record of this import */
-	AeronMutex* lock;
+	AeronMutex* lock; /* guards `text`, `lookups` and `spoiled` */
 	Lookup* lookups;
 	size_t lookup_count;
 	bool watching;
@@ -152,10 +152,11 @@ void TieRemasterReuse_Save(TieRemasterReuse* reuse, const char* target) {
 	}
 }
 
-static void AddPart(TieRemasterReuse* reuse, const char* part, uint64_t identity, const char* made, const int* counts,
+/* Writes the line of a part whose files have the state `state`. The lines of its lookups follow it, so the caller holds
+ * the lock for all of them. */
+static void AddPart(TieRemasterReuse* reuse, const char* part, uint64_t identity, uint64_t state, const int* counts,
 					size_t count) {
-	TextAppend(&reuse->text, "part %s %016llx %016llx", part, (unsigned long long)identity,
-			   (unsigned long long)StateOf(made));
+	TextAppend(&reuse->text, "part %s %016llx %016llx", part, (unsigned long long)identity, (unsigned long long)state);
 	for (size_t i = 0; i < count; ++i)
 		TextAppend(&reuse->text, " %d", counts[i]);
 	TextAppend(&reuse->text, "\n");
@@ -216,7 +217,8 @@ bool TieRemasterReuse_Keep(TieRemasterReuse* reuse, const char* part, uint64_t i
 
 	char from[TIE_REMASTER_PATH_MAX], to[TIE_REMASTER_PATH_MAX], copy[TIE_REMASTER_PATH_MAX];
 	if (!PathFormat(from, sizeof from, "%s/%s", reuse->current, made) ||
-		!PathFormat(to, sizeof to, "%s/%s", target, made) || !PathFormat(copy, sizeof copy, "%s/.reuse.tmp", target))
+		!PathFormat(to, sizeof to, "%s/%s", target, made) ||
+		!PathFormat(copy, sizeof copy, "%s/.reuse.%s.tmp", target, part))
 		return false;
 	if (StateOf(from) != old_state)
 		return KeepNothing(part, "these files changed since the last import: ", from);
@@ -225,14 +227,17 @@ bool TieRemasterReuse_Keep(TieRemasterReuse* reuse, const char* part, uint64_t i
 	bool dir;
 	uint64_t state;
 	const char* rel = "";
-	bool same = true;
-	Xwau_SetFolderCache(true); /* most lookups are in the same few folders */
+	bool same = true, cached = false;
 	for (const char* next = at; same && NextLine(&next, line, sizeof line) && ReadLookup(line, &dir, &state, &rel);) {
+		if (!cached)
+			Xwau_SetFolderCache(true); /* most lookups are in the same few folders */
+		cached = true;
 		same = SourceState(reuse->source, dir, rel) == state;
 		if (same)
 			at = next;
 	}
-	Xwau_SetFolderCache(false);
+	if (cached)
+		Xwau_SetFolderCache(false);
 	if (!same)
 		return KeepNothing(part, "this changed in the TFTC-C folder: ", rel);
 
@@ -249,8 +254,11 @@ bool TieRemasterReuse_Keep(TieRemasterReuse* reuse, const char* part, uint64_t i
 		RemoveTree(copy);
 		return KeepNothing(part, "it couldn't be copied from ", from);
 	}
-	AddPart(reuse, part, identity, to, counts, count);
+	const uint64_t new_state = StateOf(to);
+	Aeron_MutexLock(reuse->lock);
+	AddPart(reuse, part, identity, new_state, counts, count);
 	TextAppendBytes(&reuse->text, lookups, (size_t)(at - lookups));
+	Aeron_MutexUnlock(reuse->lock);
 	Aeron_LogInfo("tie.remastered", "%s: nothing changed, kept from the import in use", part);
 	return true;
 }
@@ -297,8 +305,11 @@ void TieRemasterReuse_Watch(TieRemasterReuse* reuse) {
 }
 
 void TieRemasterReuse_Spoil(TieRemasterReuse* reuse) {
-	if (reuse)
-		reuse->spoiled = true;
+	if (!reuse)
+		return;
+	Aeron_MutexLock(reuse->lock);
+	reuse->spoiled = true;
+	Aeron_MutexUnlock(reuse->lock);
 }
 
 void TieRemasterReuse_Record(TieRemasterReuse* reuse, const char* part, uint64_t identity, const char* target,
@@ -318,11 +329,25 @@ void TieRemasterReuse_Record(TieRemasterReuse* reuse, const char* part, uint64_t
 	}
 	Xwau_SetFolderCache(false);
 	if (!reuse->spoiled && PathFormat(path, sizeof path, "%s/%s", target, made)) {
-		AddPart(reuse, part, identity, path, counts, count);
+		const uint64_t state = StateOf(path);
+		Aeron_MutexLock(reuse->lock);
+		AddPart(reuse, part, identity, state, counts, count);
 		for (size_t i = 0; i < reuse->lookup_count; ++i)
 			TextAppend(&reuse->text, "%s %016llx %s\n", reuse->lookups[i].dir ? "dir" : "file",
 					   (unsigned long long)reuse->lookups[i].state, reuse->lookups[i].rel);
+		Aeron_MutexUnlock(reuse->lock);
 	}
 	FreeLookups(reuse);
 	reuse->spoiled = false;
+}
+
+void TieRemasterReuse_Add(TieRemasterReuse* reuse, const char* part, uint64_t identity, const char* target,
+						  const char* made) {
+	char path[TIE_REMASTER_PATH_MAX];
+	if (!reuse || !PathFormat(path, sizeof path, "%s/%s", target, made))
+		return;
+	const uint64_t state = StateOf(path);
+	Aeron_MutexLock(reuse->lock);
+	AddPart(reuse, part, identity, state, NULL, 0);
+	Aeron_MutexUnlock(reuse->lock);
 }
