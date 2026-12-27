@@ -6,42 +6,35 @@
 
 #include <string.h>
 
-/* One pulse of each event. low / high are the two motors, 0..10000 as XWA's
- * effect gains; ms is the length and fade_ms how long the end ramps down
- * (XWA's shim played every effect flat; the fade is new). */
+/* The pulse of each event, the same on both motors. The gain is of 10000 at strength 8, so 13400
+ * drives the motors fully from strength 6 on. XWA's own numbers are weaker and shorter: 40 ms for a
+ * laser and 150 ms for a hit are too short for a motor to spin up. */
 typedef struct RumblePulse {
-	uint16_t low, high;
-	uint16_t ms, fade_ms;
+	uint16_t gain, ms;
 } RumblePulse;
 
 static const RumblePulse k_pulses[TIE_RUMBLE_EVENT_COUNT] = {
-	[TIE_RUMBLE_LASER] = { 1800, 6000, 40, 0 },
-	[TIE_RUMBLE_WARHEAD] = { 8000, 8000, 150, 90 },
-	[TIE_RUMBLE_SHIELD_HIT] = { 3000, 3000, 150, 200 },
-	[TIE_RUMBLE_HULL_HIT] = { 6000, 6000, 150, 200 },
-	[TIE_RUMBLE_EXPLOSION_NEAR] = { 10000, 10000, 150, 0 },
-	[TIE_RUMBLE_EXPLOSION_MID] = { 6000, 6000, 150, 0 },
-	[TIE_RUMBLE_COLLISION] = { 10000, 10000, 1000, 1000 },
-	[TIE_RUMBLE_SYSTEMS_DOWN] = { 4000, 4000, 600, 400 },
-	[TIE_RUMBLE_DESTROYED] = { 4000, 4000, 2500, 1500 },
-	[TIE_RUMBLE_HYPER_OUT] = { 10000, 10000, 5000, 1000 },
-	[TIE_RUMBLE_HYPER_IN] = { 10000, 10000, 1000, 500 },
+	[TIE_RUMBLE_LASER] = { 6000, 200 },
+	[TIE_RUMBLE_WARHEAD] = { 9000, 300 },
+	[TIE_RUMBLE_SHIELD_HIT] = { 8000, 250 },
+	[TIE_RUMBLE_HULL_HIT] = { 12000, 350 },
+	[TIE_RUMBLE_EXPLOSION_NEAR] = { 12000, 500 },
+	[TIE_RUMBLE_EXPLOSION_MID] = { 8000, 300 },
+	[TIE_RUMBLE_COLLISION] = { 13400, 1000 },
+	[TIE_RUMBLE_SYSTEMS_DOWN] = { 9000, 1000 },
+	[TIE_RUMBLE_DESTROYED] = { 13400, 2500 },
+	[TIE_RUMBLE_HYPER_OUT] = { 10000, 5000 },
+	[TIE_RUMBLE_HYPER_IN] = { 12000, 1000 },
 };
 
-enum { RUMBLE_SLOTS = 8, RUMBLE_REFRESH_US = 60000, RUMBLE_SEND_MS = 150 };
-/* Of 65535. Keeps the motors running between pulses: stopping and restarting them within a few
- * milliseconds loses the later pulses of a burst on macOS. Imperceptible. */
-enum { RUMBLE_IDLE = 1 };
+enum { COLLISION_MAX_MS = 3000, NO_EVENT = -1 };
 
 static struct {
 	TieRumbleOptions options;
-	struct {
-		const RumblePulse* pulse;
-		int32_t elapsed_us;
-	} active[RUMBLE_SLOTS];
-	uint16_t sent_low, sent_high;
-	int32_t since_send_us;
-} g_rumble;
+	int32_t left_us[TIE_RUMBLE_EVENT_COUNT]; /* of each event's pulse; 0 when it is over */
+	bool started[TIE_RUMBLE_EVENT_COUNT];    /* since the last update */
+	int playing;                             /* the event that the motors play */
+} g_rumble = { .playing = NO_EVENT };
 
 bool TieRumble_OptionsValid(const TieRumbleOptions* options) {
 	return options && options->strength >= TIE_RUMBLE_STRENGTH_MIN &&
@@ -58,44 +51,43 @@ void TieRumble_SetOptions(const TieRumbleOptions* options) {
 
 const TieRumbleOptions* TieRumble_Options(void) { return &g_rumble.options; }
 
-void TieRumble_Play(TieRumbleEvent event) {
-	if (replayviewmode || !g_rumble.options.enabled || g_rumble.options.strength == 0 ||
-		(unsigned int)event >= TIE_RUMBLE_EVENT_COUNT)
+static void TieRumble_PlayFor(TieRumbleEvent event, int32_t ms) {
+	if (replayviewmode || !g_rumble.options.enabled || g_rumble.options.strength == 0)
 		return;
-	const RumblePulse* pulse = &k_pulses[event];
-	int slot = -1, oldest = 0;
-	for (int i = 0; i < RUMBLE_SLOTS; ++i) {
-		if (g_rumble.active[i].pulse == pulse) { /* same event: start again */
-			slot = i;
-			break;
-		}
-		if (!g_rumble.active[i].pulse && slot < 0)
-			slot = i;
-		if (g_rumble.active[i].pulse && g_rumble.active[i].elapsed_us > g_rumble.active[oldest].elapsed_us)
-			oldest = i;
-	}
-	if (slot < 0)
-		slot = oldest;
-	g_rumble.active[slot].pulse = pulse;
-	g_rumble.active[slot].elapsed_us = 0;
+	g_rumble.left_us[event] = ms * 1000;
+	g_rumble.started[event] = true;
 }
 
-static void TieRumble_Send(const AeronInputSnapshot* input, uint16_t low, uint16_t high) {
+void TieRumble_Play(TieRumbleEvent event) {
+	if ((unsigned int)event < TIE_RUMBLE_EVENT_COUNT)
+		TieRumble_PlayFor(event, k_pulses[event].ms);
+}
+
+void TieRumble_PlayCollision(int32_t speed) {
+	/* XWA's: 244 us for each unit of the spin that the crash gives, which is 100 times the speed. */
+	int32_t ms = speed < COLLISION_MAX_MS ? speed * 244 / 10 : COLLISION_MAX_MS;
+	if (ms < k_pulses[TIE_RUMBLE_COLLISION].ms)
+		ms = k_pulses[TIE_RUMBLE_COLLISION].ms;
+	if (ms > COLLISION_MAX_MS)
+		ms = COLLISION_MAX_MS;
+	TieRumble_PlayFor(TIE_RUMBLE_COLLISION, ms);
+}
+
+static void TieRumble_Send(const AeronInputSnapshot* input, uint16_t level, uint32_t ms) {
 	for (int i = 0; i < AERON_CONTROLLER_MAX; ++i) {
 		const AeronControllerSnapshot* pad = &input->controllers[i];
 		if (pad->connected && pad->has_rumble && pad->kind != AERON_CONTROLLER_KIND_VR_HAND)
-			Aeron_RumbleController(pad->instance_id, low, high, low || high ? RUMBLE_SEND_MS : 0);
+			Aeron_RumbleController(pad->instance_id, level, level, ms);
 	}
-	g_rumble.sent_low = low;
-	g_rumble.sent_high = high;
-	g_rumble.since_send_us = 0;
 }
 
 void TieRumble_Stop(void) {
 	const AeronInputSnapshot* input = Aeron_InputSnapshot();
-	memset(g_rumble.active, 0, sizeof g_rumble.active);
-	if (input && (g_rumble.sent_low || g_rumble.sent_high))
+	if (input && g_rumble.playing != NO_EVENT)
 		TieRumble_Send(input, 0, 0);
+	memset(g_rumble.left_us, 0, sizeof g_rumble.left_us);
+	memset(g_rumble.started, 0, sizeof g_rumble.started);
+	g_rumble.playing = NO_EVENT;
 }
 
 void TieRumble_Update(const AeronInputSnapshot* input, int32_t delta_us, bool flying) {
@@ -105,36 +97,28 @@ void TieRumble_Update(const AeronInputSnapshot* input, int32_t delta_us, bool fl
 		TieRumble_Stop();
 		return;
 	}
-	uint32_t low = 0, high = 0;
-	for (int i = 0; i < RUMBLE_SLOTS; ++i) {
-		const RumblePulse* p = g_rumble.active[i].pulse;
-		if (!p)
+	/* The strongest pulse plays; of two alike, the one that lasts longer. */
+	int strongest = NO_EVENT;
+	for (int i = 0; i < TIE_RUMBLE_EVENT_COUNT; ++i) {
+		if (!g_rumble.started[i])
+			g_rumble.left_us[i] = g_rumble.left_us[i] > delta_us ? g_rumble.left_us[i] - delta_us : 0;
+		if (g_rumble.left_us[i] == 0)
 			continue;
-		const int32_t length_us = (int32_t)p->ms * 1000;
-		g_rumble.active[i].elapsed_us += delta_us;
-		if (g_rumble.active[i].elapsed_us >= length_us) {
-			g_rumble.active[i].pulse = NULL;
-			continue;
-		}
-		const int32_t left_us = length_us - g_rumble.active[i].elapsed_us;
-		const int32_t fade_us = (int32_t)p->fade_ms * 1000;
-		const uint32_t level =
-			fade_us > 0 && left_us < fade_us ? (uint32_t)((int64_t)left_us * 1000 / fade_us) : 1000;
-		if (p->low * level / 1000 > low)
-			low = p->low * level / 1000;
-		if (p->high * level / 1000 > high)
-			high = p->high * level / 1000;
+		if (strongest == NO_EVENT || k_pulses[i].gain > k_pulses[strongest].gain ||
+			(k_pulses[i].gain == k_pulses[strongest].gain &&
+			 g_rumble.left_us[i] > g_rumble.left_us[strongest]))
+			strongest = i;
 	}
-	/* Strength 1..8 of XWA: 1250 per step of 10000. */
-	const uint32_t scale = (uint32_t)g_rumble.options.strength * 1250u;
-	uint16_t out_low = (uint16_t)(low * scale / 10000u * 65535u / 10000u);
-	uint16_t out_high = (uint16_t)(high * scale / 10000u * 65535u / 10000u);
-	if (out_low < RUMBLE_IDLE)
-		out_low = RUMBLE_IDLE;
-	if (out_high < RUMBLE_IDLE)
-		out_high = RUMBLE_IDLE;
-	g_rumble.since_send_us += delta_us;
-	if (out_low != g_rumble.sent_low || out_high != g_rumble.sent_high ||
-		g_rumble.since_send_us >= RUMBLE_REFRESH_US)
-		TieRumble_Send(input, out_low, out_high);
+	/* One call for each pulse, with its length. The end needs none: a stop sent right after a short
+	 * pulse can reach the driver before the pulse left for the controller, and replace it. */
+	if (strongest != NO_EVENT && (strongest != g_rumble.playing || g_rumble.started[strongest])) {
+		/* Strength 1..8 of XWA: 1250 per step of 10000. */
+		uint32_t gain = k_pulses[strongest].gain * (uint32_t)g_rumble.options.strength * 1250u / 10000u;
+		if (gain > 10000u)
+			gain = 10000u;
+		TieRumble_Send(input, (uint16_t)(gain * 65535u / 10000u),
+					   (uint32_t)(g_rumble.left_us[strongest] + 999) / 1000u);
+	}
+	g_rumble.playing = strongest;
+	memset(g_rumble.started, 0, sizeof g_rumble.started);
 }

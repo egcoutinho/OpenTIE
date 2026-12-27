@@ -256,7 +256,7 @@ void collide_collisions(void) {
 								fsfx_triggersfx(0x1C, pstate.object_idx);
 								fsfx_triggersfx(0x1D, target_idx);
 #ifdef TIE_MODERN
-								TieRumble_Play(TIE_RUMBLE_COLLISION);
+								TieRumble_PlayCollision(speed);
 #endif
 							}
 							if (inflight_collision || objects[target_idx].genus == GENUS_STARSHIP ||
@@ -266,6 +266,10 @@ void collide_collisions(void) {
 								int32_t vel_x;
 								int32_t vel_y;
 								int32_t vel_z;
+#ifdef TIE_MODERN
+								/* Containers and big ships don't bounce the player, so the crash is felt here. */
+								TieRumble_PlayCollision(pstate.player->current_speed);
+#endif
 								TIE_FLIGHT_TRACE_COLLISION(pstate.object_idx, target_idx,
 														   TIE_TRACE_COLLISION_CRAFT, hit_offset);
 								collide_damagecraft(target_idx, hit_offset, pstate.object_idx, 0);
