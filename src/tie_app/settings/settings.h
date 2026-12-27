@@ -48,6 +48,10 @@ void TieSettings_ToggleMusicSource(void);
  * choice. Needs Remastered mode; says so in the flight message bar when it is
  * off. */
 void TieSettings_ToggleSoundEffects(void);
+/* The 3D sound hotkey: off, speakers, headphones and off again, and saves the
+ * choice. Needs TFTC-C's sound effects; says so in the flight message bar when
+ * they don't play. */
+void TieSettings_CycleSound3d(void);
 /* The Remastered hotkey: switches the whole mode (not the music) on or off
  * and saves the choice. Needs the TIE98 flight engine in this run; says so in
  * the flight message bar when it cannot switch. */

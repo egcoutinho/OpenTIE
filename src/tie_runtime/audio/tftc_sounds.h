@@ -29,6 +29,33 @@ void TieTftcSounds_SetChosen(bool on);
  * Does nothing when either is off or they are already read. */
 void TieTftcSounds_Load(void);
 
+/* How the sounds of the other ships play. Off gives each sound a volume and a
+ * side when it starts, as the original does. The other two follow the ship while
+ * the sound plays, with the output that fits what the player listens with. */
+typedef enum TieSound3d {
+	TIE_SOUND_3D_OFF,
+	TIE_SOUND_3D_SPEAKERS,
+	TIE_SOUND_3D_HEADPHONES,
+	TIE_SOUND_3D_COUNT,
+} TieSound3d;
+
+/* Sounds that already play go on, the new way. */
+void TieTftcSounds_Set3d(TieSound3d mode);
+
+/* Where a sound comes from, in world units, for 3D sound. */
+typedef struct TieTftcPlace {
+	float pos[3];
+	/* The sound follows this object until it goes away, and then stays where it
+	 * was. TIE_TFTC_NO_OBJECT for a sound that stays where it starts. */
+	uint16_t object;
+	uint16_t age;	/* of the object, to tell it from a later one in its slot */
+	float level;	/* as TieTftcSounds_Play's, but without the distance */
+	float full_to;	/* the distance up to which it plays at that level */
+	float heard_to; /* the distance from which it isn't heard. 0: the distance
+					 * changes nothing */
+} TieTftcPlace;
+#define TIE_TFTC_NO_OBJECT 0xFFFF
+
 /* Sounds that the original doesn't have, or doesn't tell apart: the ships that
  * blow up, and the other ships' jumps, hums and engine washes. The last two are
  * loops, for TieTftcSounds_SetLoops, and TieTftcSounds_Play takes the others as
@@ -48,9 +75,12 @@ enum {
  * `species` is the ship that makes it, and `source` a number that tells the
  * makers apart. `level` is the original's volume at this distance, divided by
  * its full volume. `pan` is 0 (left) to 127 (right), and `priority` 0 to 127.
+ * With 3D sound, `place` takes over from `level` and `pan`. It is NULL for the
+ * sounds of the player's ship, which always play as without 3D sound.
  * Returns false when the original sound has to play: the mode or the player's
  * choice is off, or TFTC-C has no such sound. */
-bool TieTftcSounds_Play(uint16_t sound_id, uint8_t species, uint16_t source, float level, int pan, int priority);
+bool TieTftcSounds_Play(uint16_t sound_id, uint8_t species, uint16_t source, float level, int pan, int priority,
+						const TieTftcPlace* place);
 
 /* Whether TFTC-C's sounds play and have one for a ship like this flying by.
  * It has them for more ships than TIE, such as shuttles and transports. */
@@ -68,12 +98,24 @@ typedef struct TieTftcLoop {
 	uint16_t sound_id;
 	uint8_t species;
 	float level; /* 0 to 1 */
+	uint16_t object; /* the ship */
+	float pos[3];	 /* where it comes from, for 3D sound */
 } TieTftcLoop;
 
 /* Plays these loops and fades out those of the last call that aren't here. Of
- * the ships that share a file only the loudest is heard. Call it once per game
- * frame. */
+ * the ships that share a file only the loudest is heard, but with 3D sound each
+ * one is. Call it once per game frame. */
 void TieTftcSounds_SetLoops(const TieTftcLoop* loops, size_t count);
+
+/* The player's ears, in world units. Right is front x up. */
+typedef struct TieTftcListener {
+	float pos[3], front[3], up[3];
+} TieTftcListener;
+
+/* Moves the listener and every sound that follows an object. `follow` updates
+ * the place of one, or sets its object to TIE_TFTC_NO_OBJECT when it is gone.
+ * Call it once per game frame. */
+void TieTftcSounds_Move(const TieTftcListener* listener, void (*follow)(TieTftcPlace* place));
 
 /* Once per frame: follows the sound volume, and holds the sounds while the
  * game is paused. */

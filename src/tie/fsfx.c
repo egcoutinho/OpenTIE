@@ -20,6 +20,7 @@
 #include "tie_runtime/display/classic_display.h"
 #include "tie_runtime/display/classic_framebuffer.h"
 #include "tie_runtime/flight_assets/model_types.h"
+#include "tie_runtime/hooks/ship_sounds.h"
 #include "tie_runtime/input/input.h"
 #include "tie_runtime/runtime/exports.h"
 #include "tie_runtime/runtime/inflight_state.h"
@@ -29,6 +30,7 @@
 
 #include <imuse/hilevel.h>
 #include <imuse/lolevel.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -660,6 +662,29 @@ int16_t fsfx_loadvoicelfd(void) {
 #ifdef TIE_MODERN
 /* TFTC-C's sound for the ship that blows up now, or 0. */
 static uint16_t tftc_ship_explosion;
+
+/* Where one of TFTC-C's sounds comes from, for 3D sound, or false when it is
+ * the player's own, which stays in the middle. The volume falls with the
+ * distance as in fsfx_calcvolume, but smoothly: it is the same at 1, 2 and 4
+ * times the sound's distance. A fly-by keeps the volume it starts with while the
+ * ship is within that distance, because the recording already comes and goes.
+ * The shots and the fly-bys follow what makes them, and the rest stays where it
+ * happens. */
+static bool fsfx_place(uint16_t sound_id, uint16_t src_obj, int16_t volume, TieTftcPlace* place) {
+	const bool weapon = sound_id >= 4 && sound_id <= 17;
+	const bool fly_by = sound_id >= 42 && sound_id <= 47;
+	if (sound_id >= FSFX_NUM_DIST_ENTRIES || src_obj >= NUM_OBJECTS || src_obj == pstate.object_idx ||
+		(weapon && objects[src_obj].self_idx == (int16_t)pstate.object_idx))
+		return false;
+	const float distance = (float)sounddist[sound_id];
+	*place = TieShipSounds_Place(src_obj);
+	if (!weapon && !fly_by)
+		place->object = TIE_TFTC_NO_OBJECT;
+	place->level = fly_by ? fmaxf((float)volume / (float)fullvolume[sound_id], 0.25f) : 1.0f;
+	place->full_to = fly_by ? distance : distance / 4.0f;
+	place->heard_to = 4.0f * distance;
+	return true;
+}
 #endif
 
 // FUNCTION: TIE95 0x24F5C
@@ -679,6 +704,11 @@ int8_t fsfx_triggersfx(uint16_t sound_id, uint16_t src_obj) {
 	if (!vol_buf)
 		return 0;
 
+#ifdef TIE_MODERN
+	TieTftcPlace found;
+	const TieTftcPlace* place = fsfx_place(sound_id, src_obj, vol_buf, &found) ? &found : NULL;
+#endif
+
 	/* calcpan may reduce vol_buf further for back-hemisphere sounds. */
 	pan = fsfx_calcpan(src_obj, &vol_buf);
 
@@ -697,14 +727,15 @@ int8_t fsfx_triggersfx(uint16_t sound_id, uint16_t src_obj) {
 	 * fired plays instead, when there is one. */
 	if (sound_id >= 4 && sound_id <= 17 && src_obj < OBJ_REF_STATIC_BASE &&
 		TieTftcSounds_Play(sound_id, objects[src_obj].ship_type_override, (uint16_t)objects[src_obj].self_idx,
-						   (float)vol_buf / (float)fullvolume[sound_id], pan, priority))
+						   (float)vol_buf / (float)fullvolume[sound_id], pan, priority, place))
 		return 1;
 	/* The same for the fly-bys, 42..47, and the player's hyperspace jump, 48..50,
 	 * which has no source object. */
 	if (sound_id >= 42 && sound_id <= 50) {
 		const uint16_t craft = src_obj == 0xFFFF ? pstate.object_idx : src_obj;
 		if (craft < NUM_OBJECTS && TieTftcSounds_Play(sound_id, (uint8_t)objects[craft].ship_idx, src_obj,
-													  (float)vol_buf / (float)fullvolume[sound_id], pan, priority))
+													  (float)vol_buf / (float)fullvolume[sound_id], pan, priority,
+													  place))
 			return 1;
 	}
 	/* And for the explosions, 18..24, and the lasers that hit a hull, 25, which
@@ -714,7 +745,7 @@ int8_t fsfx_triggersfx(uint16_t sound_id, uint16_t src_obj) {
 		const uint16_t source =
 			sound_id == 25 && src_obj < NUM_OBJECTS ? (uint16_t)objects[src_obj].self_idx : src_obj;
 		if (TieTftcSounds_Play(tftc_ship_explosion ? tftc_ship_explosion : sound_id, 0, source,
-							   (float)vol_buf / (float)fullvolume[sound_id], pan, priority))
+							   (float)vol_buf / (float)fullvolume[sound_id], pan, priority, place))
 			return 1;
 	}
 #endif

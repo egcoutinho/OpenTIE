@@ -14,13 +14,14 @@ static struct {
 
 static bool TieAudioOptions_Valid(const TieAppLiveAudioOptions* options) {
 	return options && (unsigned int)options->music_ducking_volume_percent <= 100u &&
-		   options->midi_level_db >= TIE_MIDI_LEVEL_DB_MIN && options->midi_level_db <= TIE_MIDI_LEVEL_DB_MAX;
+		   options->midi_level_db >= TIE_MIDI_LEVEL_DB_MIN && options->midi_level_db <= TIE_MIDI_LEVEL_DB_MAX &&
+		   (unsigned int)options->sound_3d < TIE_SOUND_3D_COUNT;
 }
 
 static bool TieAudioOptions_Equal(const TieAppLiveAudioOptions* left, const TieAppLiveAudioOptions* right) {
 	return left->music_ducking_volume_percent == right->music_ducking_volume_percent &&
 		   left->midi_level_db == right->midi_level_db &&
-		   left->tftc_sound_effects == right->tftc_sound_effects;
+		   left->tftc_sound_effects == right->tftc_sound_effects && left->sound_3d == right->sound_3d;
 }
 
 bool TieAudioOptions_Configure(const TieAppLiveAudioOptions* requested, TieAudioOptionsApplyFn apply,

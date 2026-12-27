@@ -53,7 +53,7 @@
 #define TFTC_ENGINE_VOICE TFTC_VOICES
 /* And so do the loops of the other ships: the hums and the wash of the engines. */
 #define TFTC_FIRST_LOOP (TFTC_ENGINE_VOICE + 1)
-#define TFTC_LOOPS 5
+#define TFTC_LOOPS 8
 #define TFTC_ALL_VOICES (TFTC_FIRST_LOOP + TFTC_LOOPS)
 /* The sample rate at which XWA plays the engine's file, whatever the file's
  * own: from idle to full throttle. */
@@ -71,12 +71,19 @@
 #define TFTC_JUMP_TOGETHER_US 1000000u
 /* How much of the end of a loop is mixed into its start, in seconds. */
 #define TFTC_LOOP_MIX 0.05f
+/* 3D sound: the last part of the distance at which a sound is heard, where it
+ * fades out, as OpenXWA does. */
+#define TFTC_FADE_START 0.75f
+/* Farther than anything in a mission. */
+#define TFTC_ANY_DISTANCE 1.0e9f
 
 /* A WAV file of the folder. */
 typedef struct TieTftcSoundFile {
 	char path[96];
 	AeronClip clip; /* 0 when the file can't be read */
 	int rate;		/* samples per second */
+	uint32_t frames;
+	float mono_level; /* see TieTftcSounds_MonoLevel */
 } TieTftcSoundFile;
 
 /* A line of the table: a sound of a ship, or with species 0, the one for every
@@ -89,6 +96,8 @@ typedef struct TieTftcSound {
 	float level;	/* on top of the volume, 1 for the file as it is */
 	AeronClip clip;
 	int rate;
+	uint32_t frames;
+	float mono_level;
 	bool played; /* a small explosion that waits for the others */
 } TieTftcSound;
 
@@ -98,6 +107,9 @@ typedef struct TieTftcSoundVoice {
 	size_t held_at;	  /* the frame to go on from after a pause */
 	float gain;		  /* without the sound volume of the options */
 	float pan;
+	bool placed; /* has a place, so with 3D sound it plays there */
+	TieTftcPlace place;
+	float gain_3d; /* as gain, without the distance and the side */
 	float pitch;
 	float fade; /* 1, down to 0 while it fades out, and up from 0 for a loop */
 	bool fading;
@@ -112,6 +124,7 @@ typedef struct TieTftcSoundVoice {
 static bool s_enabled;
 static bool s_chosen = true;
 static bool s_loaded;
+static TieSound3d s_3d;
 static TieTftcSoundFile* s_files;
 static size_t s_file_count;
 static TieTftcSound* s_sounds;
@@ -158,8 +171,21 @@ static size_t TieTftcSounds_CloseLoop(uint8_t* pcm, size_t frames, size_t channe
 	return left;
 }
 
+/* Aeron plays a 3D sound from the mean of its two channels, which is up to 4 dB
+ * quieter than both when they differ. This makes up for it. */
+static float TieTftcSounds_MonoLevel(const uint8_t* pcm, size_t frames, int bits) {
+	double both = 0.0, mean = 0.0;
+	for (size_t i = 0; i < frames; ++i) {
+		const double left = bits == 8 ? pcm[2 * i] - 128.0 : (int16_t)Aeron_ReadU16Le(pcm + 4 * i);
+		const double right = bits == 8 ? pcm[2 * i + 1] - 128.0 : (int16_t)Aeron_ReadU16Le(pcm + 4 * i + 2);
+		both += (left * left + right * right) / 2.0;
+		mean += (left + right) * (left + right) / 4.0;
+	}
+	return mean > 0.0 ? fminf((float)sqrt(both / mean), 2.0f) : 1.0f;
+}
+
 /* The importer only leaves PCM files of 8 or 16 bits, with 1 or 2 channels. */
-static AeronClip TieTftcSounds_CreateClip(uint8_t* wav, size_t size, bool loop, int* out_rate) {
+static AeronClip TieTftcSounds_CreateClip(TieTftcSoundFile* file, uint8_t* wav, size_t size, bool loop) {
 	int channels = 0, rate = 0, bits = 0;
 	if (size < 12 || memcmp(wav, "RIFF", 4) != 0 || memcmp(wav + 8, "WAVE", 4) != 0)
 		return 0;
@@ -181,7 +207,9 @@ static AeronClip TieTftcSounds_CreateClip(uint8_t* wav, size_t size, bool loop, 
 				return 0;
 			if (loop && bits == 16)
 				frames = TieTftcSounds_CloseLoop(data, frames, (size_t)channels, (size_t)((float)rate * TFTC_LOOP_MIX));
-			*out_rate = rate;
+			file->rate = rate;
+			file->frames = (uint32_t)frames;
+			file->mono_level = channels == 2 ? TieTftcSounds_MonoLevel(data, frames, bits) : 1.0f;
 			return Aeron_AudioClipCreate(data, frames, rate, channels, bits == 8 ? AERON_PCM_U8 : AERON_PCM_S16);
 		}
 		if (length > left)
@@ -205,8 +233,7 @@ static const TieTftcSoundFile* TieTftcSounds_File(const char* path, bool loop) {
 	snprintf(file->path, sizeof file->path, "%s", path);
 	size_t size = 0;
 	uint8_t* wav = TieTftcSounds_ReadFile(path, &size);
-	file->rate = 0;
-	file->clip = wav ? TieTftcSounds_CreateClip(wav, size, loop, &file->rate) : 0;
+	file->clip = wav ? TieTftcSounds_CreateClip(file, wav, size, loop) : 0;
 	free(wav);
 	if (!file->clip) {
 		Aeron_LogWarn("tie.audio", "TFTC sounds: %s can't be played", path);
@@ -340,7 +367,12 @@ static void TieTftcSounds_AddLine(const char* line) {
 	if (!file)
 		return;
 	TieTftcSound sound = {
-		.species = (uint8_t)species, .volume = (uint8_t)volume, .clip = file->clip, .rate = file->rate
+		.species = (uint8_t)species,
+		.volume = (uint8_t)volume,
+		.clip = file->clip,
+		.rate = file->rate,
+		.frames = file->frames,
+		.mono_level = file->mono_level,
 	};
 	if (sound_id) {
 		sound.sound_id = sound_id;
@@ -482,6 +514,40 @@ static void TieTftcSoundVoice_Stop(TieTftcSoundVoice* v) {
 	memset(v, 0, sizeof *v);
 }
 
+static AeronAudioSource3D TieTftcSoundVoice_Source(const TieTftcSoundVoice* v) {
+	const TieTftcPlace* place = &v->place;
+	const bool any_distance = place->heard_to <= 0.0f;
+	return (AeronAudioSource3D) {
+		.pos = { place->pos[0], place->pos[1], place->pos[2] },
+		.min_dist = any_distance ? TFTC_ANY_DISTANCE : place->full_to,
+		.max_dist = any_distance ? TFTC_ANY_DISTANCE : place->heard_to,
+		.mute_beyond_max = !any_distance,
+		.fade_start = any_distance ? 0.0f : TFTC_FADE_START * place->heard_to,
+	};
+}
+
+/* Starts a voice, or goes on with one that was held. */
+static void TieTftcSoundVoice_Start(TieTftcSoundVoice* v, float volume) {
+	volume *= v->fade;
+	if (v->placed && s_3d != TIE_SOUND_3D_OFF) {
+		const AeronAudioSource3D source = TieTftcSoundVoice_Source(v);
+		v->voice = Aeron_AudioVoicePlay3DSource(v->clip, v->gain_3d * volume, v->pitch, v->loop, &source, v->held_at);
+	} else {
+		v->voice = Aeron_AudioVoicePlayFrom(v->clip, v->gain * volume, v->pan, v->pitch, v->loop, v->held_at);
+	}
+	if (!v->voice)
+		memset(v, 0, sizeof *v);
+}
+
+/* Takes a voice out of the mixer. TieTftcSounds_Update goes on with it. */
+static void TieTftcSoundVoice_Hold(TieTftcSoundVoice* v, uint64_t now) {
+	v->held_at = Aeron_AudioVoiceStopAndGetPosition(v->voice);
+	v->voice = 0;
+	/* 0 is a sound that had just ended, or one that hadn't begun. */
+	if (!v->held_at && now - v->started_us > TFTC_JUST_STARTED_US)
+		TieTftcSoundVoice_Stop(v);
+}
+
 static int TieTftcSoundVoice_Priority(const TieTftcSoundVoice* v, uint64_t now) {
 	if (v->priority >= TFTC_PLAYER_PRIORITY)
 		return v->priority;
@@ -510,7 +576,8 @@ static TieTftcSoundVoice* TieTftcSounds_Slot(int priority, uint64_t now) {
 	return lowest;
 }
 
-bool TieTftcSounds_Play(uint16_t sound_id, uint8_t species, uint16_t source, float level, int pan, int priority) {
+bool TieTftcSounds_Play(uint16_t sound_id, uint8_t species, uint16_t source, float level, int pan, int priority,
+						const TieTftcPlace* place) {
 	if (!TieTftcSounds_Active())
 		return false;
 	TieTftcSounds_Load();
@@ -559,11 +626,9 @@ bool TieTftcSounds_Play(uint16_t sound_id, uint8_t species, uint16_t source, flo
 	 * balance, which is how much of it the other side loses. */
 	const float angle = (float)pan / 127.0f * 1.57079633f;
 	const float left = cosf(angle), right = sinf(angle);
-	float volume = level * (float)sound->volume / 127.0f;
-	if (volume > 1.0f)
-		volume = 1.0f;
+	const float volume = (float)sound->volume / 127.0f;
 	v->clip = sound->clip;
-	v->gain = volume * sound->level * (left > right ? left : right);
+	v->gain = fminf(level * volume, 1.0f) * sound->level * (left > right ? left : right);
 	v->pan = left > right ? right / left - 1.0f : 1.0f - left / right;
 	v->pitch = 1.0f;
 	v->fade = 1.0f;
@@ -572,9 +637,12 @@ bool TieTftcSounds_Play(uint16_t sound_id, uint8_t species, uint16_t source, flo
 	v->source = source;
 	v->frame = s_frame;
 	v->started_us = now;
-	v->voice = Aeron_AudioVoicePlay(v->clip, v->gain * TieTftcSounds_Volume(), v->pan, v->pitch, v->loop);
-	if (!v->voice)
-		memset(v, 0, sizeof *v);
+	if (place) {
+		v->placed = true;
+		v->place = *place;
+		v->gain_3d = fminf(place->level * volume, 1.0f) * sound->level * sound->mono_level;
+	}
+	TieTftcSoundVoice_Start(v, TieTftcSounds_Volume());
 	return true;
 }
 
@@ -610,9 +678,7 @@ bool TieTftcSounds_PlayEngine(uint8_t species, int throttle, float level) {
 	v->fade = 1.0f;
 	v->loop = true;
 	v->started_us = Aeron_NowUs();
-	v->voice = Aeron_AudioVoicePlay(v->clip, v->gain * TieTftcSounds_Volume(), v->pan, v->pitch, v->loop);
-	if (!v->voice)
-		memset(v, 0, sizeof *v);
+	TieTftcSoundVoice_Start(v, TieTftcSounds_Volume());
 	return true;
 }
 
@@ -627,29 +693,74 @@ void TieTftcSounds_SetLoops(const TieTftcLoop* loops, size_t count) {
 		const TieTftcSound* sound = TieTftcSounds_Find(loops[k].sound_id, loops[k].species);
 		if (!sound)
 			continue;
+		const float gain_3d = loops[k].level * (float)sound->volume / 127.0f * sound->level;
 		/* In the middle, as iMUSE plays it: see TieTftcSounds_Play. */
-		const float gain = loops[k].level * (float)sound->volume / 127.0f * sound->level * 0.70710678f;
+		const float gain = gain_3d * 0.70710678f;
 		TieTftcSoundVoice* same = NULL;
 		TieTftcSoundVoice* quietest = &s_voices[TFTC_FIRST_LOOP]; /* a free one has no gain */
 		for (size_t i = TFTC_FIRST_LOOP; i < TFTC_ALL_VOICES; ++i) {
-			if (s_voices[i].clip == sound->clip)
+			if (s_voices[i].clip == sound->clip &&
+				(s_3d == TIE_SOUND_3D_OFF || s_voices[i].source == loops[k].object))
 				same = &s_voices[i];
 			if (s_voices[i].gain < quietest->gain)
 				quietest = &s_voices[i];
 		}
-		if (same) {
-			if (same->fading || gain > same->gain)
-				same->gain = gain;
-			same->fading = false;
-		} else if (gain > quietest->gain) {
+		if (!same && gain > quietest->gain) {
 			TieTftcSoundVoice_Stop(quietest);
-			quietest->clip = sound->clip; /* TieTftcSounds_Update starts it */
-			quietest->gain = gain;
-			quietest->pitch = 1.0f;
-			quietest->loop = true;
-			quietest->started_us = Aeron_NowUs();
+			same = quietest;
+			same->clip = sound->clip; /* TieTftcSounds_Update starts it */
+			same->pitch = 1.0f;
+			same->loop = true;
+			same->started_us = Aeron_NowUs();
+			/* So two ships with the same file don't play it in step. */
+			same->held_at = TieTftcSounds_Random() % sound->frames;
+			same->fading = true;
+		}
+		if (!same || (!same->fading && gain <= same->gain))
+			continue;
+		same->fading = false;
+		same->gain = gain;
+		same->gain_3d = gain_3d * sound->mono_level;
+		same->source = loops[k].object;
+		same->placed = true;
+		same->place = (TieTftcPlace) { .object = TIE_TFTC_NO_OBJECT };
+		memcpy(same->place.pos, loops[k].pos, sizeof same->place.pos);
+	}
+}
+
+void TieTftcSounds_Move(const TieTftcListener* listener, void (*follow)(TieTftcPlace* place)) {
+	AeronAudioListener ears = { 0 };
+	memcpy(ears.pos, listener->pos, sizeof ears.pos);
+	memcpy(ears.front, listener->front, sizeof ears.front);
+	memcpy(ears.top, listener->up, sizeof ears.top);
+	Aeron_Audio3DBeginBatch();
+	Aeron_AudioSetListener(&ears);
+	for (size_t i = 0; i < TFTC_ALL_VOICES; ++i) {
+		TieTftcSoundVoice* v = &s_voices[i];
+		if (!v->placed)
+			continue;
+		if (v->place.object != TIE_TFTC_NO_OBJECT)
+			follow(&v->place);
+		if (v->voice && s_3d != TIE_SOUND_3D_OFF) {
+			const AeronAudioSource3D source = TieTftcSoundVoice_Source(v);
+			Aeron_AudioVoiceSet3DSource(v->voice, &source);
 		}
 	}
+	Aeron_Audio3DEndBatch();
+}
+
+void TieTftcSounds_Set3d(TieSound3d mode) {
+	const bool other_voices = (mode == TIE_SOUND_3D_OFF) != (s_3d == TIE_SOUND_3D_OFF);
+	const uint64_t now = Aeron_NowUs();
+	for (size_t i = 0; other_voices && i < TFTC_ALL_VOICES; ++i)
+		if (s_voices[i].placed && s_voices[i].voice)
+			TieTftcSoundVoice_Hold(&s_voices[i], now);
+	s_3d = mode;
+	/* No doppler, as XWA: most of TFTC-C's fly-bys already have it. */
+	Aeron_AudioSetDistanceModel(1.0f, 1.0f, 0.0f);
+	Aeron_AudioSetSpatialSettings(&(AeronAudioSpatialSettings) {
+		.mode = mode == TIE_SOUND_3D_HEADPHONES ? AERON_AUDIO_OUTPUT_HEADPHONES : AERON_AUDIO_OUTPUT_SPEAKERS,
+	});
 }
 
 void TieTftcSounds_StopEngine(void) { TieTftcSoundVoice_Stop(&s_voices[TFTC_ENGINE_VOICE]); }
@@ -676,18 +787,12 @@ void TieTftcSounds_Update(void) {
 		if ((v->fading && v->fade <= 0.0f) || (v->voice && !Aeron_AudioVoiceIsPlaying(v->voice))) {
 			TieTftcSoundVoice_Stop(v);
 		} else if (paused && v->voice) {
-			v->held_at = Aeron_AudioVoiceStopAndGetPosition(v->voice);
-			v->voice = 0;
-			/* 0 is a sound that had just ended, or one that hadn't begun. */
-			if (!v->held_at && now - v->started_us > TFTC_JUST_STARTED_US)
-				TieTftcSoundVoice_Stop(v);
+			TieTftcSoundVoice_Hold(v, now);
 		} else if (!paused && !v->voice) {
-			v->voice =
-				Aeron_AudioVoicePlayFrom(v->clip, v->gain * v->fade * volume, v->pan, v->pitch, v->loop, v->held_at);
-			if (!v->voice)
-				memset(v, 0, sizeof *v);
+			TieTftcSoundVoice_Start(v, volume);
 		} else if (!paused) {
-			Aeron_AudioVoiceSetGain(v->voice, v->gain * v->fade * volume);
+			const bool in_3d = v->placed && s_3d != TIE_SOUND_3D_OFF;
+			Aeron_AudioVoiceSetGain(v->voice, (in_3d ? v->gain_3d : v->gain) * v->fade * volume);
 		}
 	}
 }

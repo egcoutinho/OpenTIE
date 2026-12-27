@@ -54,6 +54,9 @@ TieKeyboardShortcut TieKeyboardMapping_Shortcut(AeronKeyChord source) {
 	 * original ones and TFTC-C's. */
 	if (key == AERON_KEY_A + ('x' - 'a') && mod == (AERON_KEY_MOD_CTRL | AERON_KEY_MOD_ALT))
 		return TIE_KEYBOARD_SHORTCUT_SOUND_EFFECTS;
+	/* Ctrl+Alt+H: 3D sound off, for speakers or for headphones. */
+	if (key == AERON_KEY_A + ('h' - 'a') && mod == (AERON_KEY_MOD_CTRL | AERON_KEY_MOD_ALT))
+		return TIE_KEYBOARD_SHORTCUT_SOUND_3D;
 	/* Ctrl+Alt+V: switch Remastered mode on and off while playing. Not R or T:
 	 * window managers such as Magnet and Rectangle take Ctrl+Alt+R and T. */
 	if (key == AERON_KEY_A + ('v' - 'a') && mod == (AERON_KEY_MOD_CTRL | AERON_KEY_MOD_ALT))

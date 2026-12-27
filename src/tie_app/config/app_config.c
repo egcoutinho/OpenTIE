@@ -38,6 +38,17 @@ static const AeronConfigNode* TieAppConfig_RequiredNode(const AeronConfigFile* d
 	return NULL;
 }
 
+static const char* TieAppConfig_Sound3dName(TieSound3d mode) {
+	switch (mode) {
+		case TIE_SOUND_3D_SPEAKERS:
+			return "speakers";
+		case TIE_SOUND_3D_HEADPHONES:
+			return "headphones";
+		default:
+			return "off";
+	}
+}
+
 static bool TieAppConfig_ReadBool(const AeronConfigFile* document, const char* path, bool* out, char* error,
 								  size_t capacity) {
 	const AeronConfigNode* node =
@@ -177,7 +188,7 @@ static bool TieAppConfig_ValidateSchemaKeys(const AeronConfigFile* document, boo
 	VALIDATE_KEYS(document, "paths.installations", warn, "tie95", "tie98", "tftc");
 	VALIDATE_KEYS(document, "audio", warn, "midi_backend", "music", "sb16_filter",
 				  "prefer_tie95_frontend_voices", "music_ducking_volume_percent", "midi_level_db",
-				  "tftc_sound_effects", "player_engine_sound_volume_percent", "fluidsynth", "sc55");
+				  "tftc_sound_effects", "sound_3d", "player_engine_sound_volume_percent", "fluidsynth", "sc55");
 	VALIDATE_KEYS(document, "audio.fluidsynth", warn, "soundfont_file");
 	VALIDATE_KEYS(document, "audio.sc55", warn, "rom_directory");
 	VALIDATE_KEYS(document, "ui", warn, "font");
@@ -494,6 +505,16 @@ static bool TieAppConfig_ParseComplete(const AeronConfigFile* document,
 	if (!TieAppConfig_ReadBool(document, "audio.tftc_sound_effects", &out->tftc_sound_effects, error,
 							   capacity))
 		return false;
+	/* Without quotes, off is a boolean. */
+	const bool sound_3d_off = !AeronConfigFile_GetBool(document, "audio.sound_3d", true);
+	const char* sound_3d = sound_3d_off ? "off" : AeronConfigFile_GetString(document, "audio.sound_3d", NULL);
+	int sound_3d_mode = 0;
+	while (sound_3d_mode < TIE_SOUND_3D_COUNT &&
+		   (!sound_3d || strcmp(sound_3d, TieAppConfig_Sound3dName((TieSound3d)sound_3d_mode)) != 0))
+		++sound_3d_mode;
+	if (sound_3d_mode == TIE_SOUND_3D_COUNT)
+		return TieAppConfig_ConfigError(error, capacity, "invalid audio.sound_3d '%s'", sound_3d ? sound_3d : "");
+	out->sound_3d = (TieSound3d)sound_3d_mode;
 	if (!TieAppConfig_ReadInt(document, "audio.player_engine_sound_volume_percent", 0, 100,
 							  &out->player_engine_sound_volume_percent, error, capacity))
 		return false;
@@ -828,6 +849,7 @@ void TieAppConfig_GetLiveAudioOptions(const TieAppConfig* config, TieAppLiveAudi
 		.music_ducking_volume_percent = config->music_ducking_volume_percent,
 		.midi_level_db = config->midi_level_db,
 		.tftc_sound_effects = config->tftc_sound_effects,
+		.sound_3d = config->sound_3d,
 	};
 }
 
@@ -907,7 +929,9 @@ bool TieAppConfig_SetLiveAudioOptions(TieAppConfigState* state, const TieAppLive
 								options->music_ducking_volume_percent, &aeron_error) ||
 		!AeronConfigFile_SetInt(candidate, "audio.midi_level_db", options->midi_level_db, &aeron_error) ||
 		!AeronConfigFile_SetBool(candidate, "audio.tftc_sound_effects", options->tftc_sound_effects,
-								 &aeron_error)) {
+								 &aeron_error) ||
+		!AeronConfigFile_SetString(candidate, "audio.sound_3d", TieAppConfig_Sound3dName(options->sound_3d),
+								   &aeron_error)) {
 		AeronConfigFile_Destroy(candidate);
 		return TieAppConfig_LogAeronError(&aeron_error, error, capacity);
 	}

@@ -224,6 +224,8 @@ static bool TieSettings_ApplyAudioOptions(const TieAppLiveAudioOptions* previous
 		return false;
 	}
 	TieTftcSounds_SetChosen(requested->tftc_sound_effects);
+	if (requested->sound_3d != previous->sound_3d)
+		TieTftcSounds_Set3d(requested->sound_3d);
 	TieTftcSounds_Load();
 	return true;
 }
@@ -385,6 +387,24 @@ void TieSettings_ToggleSoundEffects(void) {
 	if (!TieAudioOptions_Set(&audio, error, sizeof error))
 		return;
 	TieRuntime_FlightNotice(audio.tftc_sound_effects ? "Sound effects: TFTC" : "Sound effects: original");
+}
+
+void TieSettings_CycleSound3d(void) {
+	static const char* const notices[] = { "3D sound: off", "3D sound: speakers", "3D sound: headphones" };
+	if (!g_settings.available)
+		return;
+	TieAppLiveAudioOptions audio;
+	char error[512];
+	TieAudioOptions_Get(&audio);
+	if (!TieRemasteredMode_Active() || !audio.tftc_sound_effects) {
+		TieRuntime_FlightNotice(audio.tftc_sound_effects ? "3D sound needs Remastered mode"
+														 : "3D sound needs TFTC sound effects");
+		return;
+	}
+	audio.sound_3d = (TieSound3d)((audio.sound_3d + 1) % TIE_SOUND_3D_COUNT);
+	if (!TieAudioOptions_Set(&audio, error, sizeof error))
+		return;
+	TieRuntime_FlightNotice(notices[audio.sound_3d]);
 }
 
 /* Live switching needs the TIE98 flight engine in this run (the HD scene
@@ -1094,6 +1114,17 @@ static void TieSettings_AudioPage(AeronUiContext* ui) {
 		}
 		AeronUi_Help(ui, "TFTC plays TFTC-C's sounds in Remastered mode, and the original ones where TFTC-C has "
 						 "none. Ctrl+Alt+X switches while playing.");
+		static const char* const sound_3d_labels[] = { "Off", "Speakers", "Headphones" };
+		int sound_3d = audio.sound_3d;
+		if (AeronUi_Selector(ui, "3D Sound", &sound_3d, sound_3d_labels, TIE_SOUND_3D_COUNT)) {
+			char error[512];
+			audio.sound_3d = (TieSound3d)sound_3d;
+			if (!TieAudioOptions_Set(&audio, error, sizeof error))
+				TieSettings_SettingsReportError(error);
+		}
+		AeronUi_Help(ui, "TFTC's sounds follow the ships while they play. Choose what you listen with. If your "
+						 "system adds spatial audio to your headphones, turn it off. Ctrl+Alt+H switches while "
+						 "playing.");
 	}
 	AeronUi_Spacer(ui, 8.0f);
 	AeronUi_Header(ui, "Music");

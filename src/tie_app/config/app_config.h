@@ -12,6 +12,7 @@
 #include "tie_remaster/flight/render_config.h"
 #include "tie_remaster/remaster.h"
 #include "tie_runtime/audio/config.h"
+#include "tie_runtime/audio/tftc_sounds.h"
 #include "tie_runtime/diagnostics/diagnostics.h"
 #include "tie_runtime/display/classic_display.h"
 #include "tie_runtime/display/classic_framebuffer.h"
@@ -60,6 +61,7 @@ typedef struct TieAppLiveAudioOptions {
 	int music_ducking_volume_percent;
 	int midi_level_db; /* synthesizer level, TIE_MIDI_LEVEL_DB_MIN..MAX */
 	bool tftc_sound_effects; /* in Remastered mode; the original ones otherwise */
+	TieSound3d sound_3d;	 /* for TFTC-C's sound effects */
 } TieAppLiveAudioOptions;
 
 typedef struct TieAppLaunchOptions {
@@ -99,6 +101,7 @@ typedef struct TieAppConfig {
 	int music_ducking_volume_percent;
 	int midi_level_db;
 	bool tftc_sound_effects;
+	TieSound3d sound_3d;
 	int player_engine_sound_volume_percent;
 	TieAppUiConfig ui;
 	Tie98OriginalRenderer requested_tie98_original_renderer;

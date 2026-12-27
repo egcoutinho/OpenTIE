@@ -374,6 +374,7 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 	TieFlightCockpit3d_SetHeadSway(app_config.requested.cockpit_head_sway);
 	TieRemasteredDust_SetParams(&app_config.requested.speed_dust);
 	TieTftcSounds_SetChosen(app_config.requested.tftc_sound_effects);
+	TieTftcSounds_Set3d(app_config.requested.sound_3d);
 
 	/* TFTC music plays from the Remastered folder; without one this run uses
 	 * iMUSE and the saved choice is left as it is. */
