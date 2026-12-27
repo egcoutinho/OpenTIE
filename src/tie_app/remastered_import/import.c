@@ -541,6 +541,7 @@ static bool ImportSkyboxes(const char* source, const char* target, int jobs, Tie
  * 131 and 132 are the sparks of a laser hit and of an ion hit, which OpenXWA plays with the groups 3000 and 3001.
  * 133 and 134 are the embers, which it plays with 3002 and 3003.
  * 135 and 136 are the electric arcs of a dying craft. 3005 is the arcs that it draws on a craft without systems.
+ * 110 to 113 are the loose specks of debris around the player, which it plays with 4000 to 4003.
  * Two flipbooks are for particles: "sparks", which a part that broke off a ship gives off, and "trail", the glow that
  * the fire jets are made of. */
 static const struct {
@@ -563,6 +564,10 @@ static const struct {
 	{ "trail", 1000, "Resdata/LIGHTINGEFFECTS.DAT", 1, 1.0f },
 	{ "135", 3005, "Resdata/ANIMATIONS.DAT", 0, 1.0f },
 	{ "136", 3005, "Resdata/ANIMATIONS.DAT", 0, 1.0f },
+	{ "110", 4000, "Resdata/DEBRIS.DAT", 0, 1.0f },
+	{ "111", 4001, "Resdata/DEBRIS.DAT", 0, 1.0f },
+	{ "112", 4002, "Resdata/DEBRIS.DAT", 0, 1.0f },
+	{ "113", 4003, "Resdata/DEBRIS.DAT", 0, 1.0f },
 };
 #define TIE_REMASTER_EXPLOSION_COUNT ((int)(sizeof kExplosionPicks / sizeof kExplosionPicks[0]))
 

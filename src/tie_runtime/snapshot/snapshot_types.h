@@ -1011,6 +1011,9 @@ typedef struct TieSnapshot {
 	 * suppress markings when `objects[obj].side != 0`. HD applies
 	 * the same override per-craft per-mesh in tie_remaster/flight/passes.c. */
 	uint8_t drawmarkingsflag;
+	/* Whether the engine shows the loose specks of debris around the player: the player's option, but never on a
+	 * training course or in hyperspace. */
+	uint8_t space_debris;
 	/* Actual runtime convention after any renderer fallback. */
 	TieFlightLegacyRenderConvention legacy_render_convention;
 

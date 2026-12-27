@@ -385,6 +385,11 @@ static void TieFlightSnapshot_EmitRequiredAssets(void) {
 	}
 }
 
+/* Whether the engine shows the loose specks of debris around the player (tie.c and tie_render_tie98.c). */
+static bool TieFlightSnapshot_SpaceDebris(void) {
+	return drawdebrisflag && !hyperspaceflag && mission.train_craft_type == 0;
+}
+
 static void TieFlightSnapshot_EmitBillboards(void) {
 	/* Drain the per-flight-slot debris/explosion captures. */
 	for (uint16_t i = 0; i < NUM_OBJECTS; ++i) {
@@ -448,7 +453,7 @@ static void TieFlightSnapshot_EmitBillboards(void) {
 	 * place of a drawn sprite. The objects that the engine leaves out on purpose stay out: the one that the camera is
 	 * in, and the debris when it is off (tie.c and tie_render_tie98.c). So do the explosions made after this tick was
 	 * rendered: their previous position is still the one of whatever was in the slot before. */
-	const bool debris = drawdebrisflag && !hyperspaceflag && mission.train_craft_type == 0;
+	const bool debris = TieFlightSnapshot_SpaceDebris();
 	for (uint16_t i = 0; i < (debris ? NUM_OBJECTS : DEBRIS_FIRST_SLOT); ++i) {
 		const FlightObject* obj = &objects[i];
 		if (i == camera.view_target_obj && !camera.view_zoom_flag && !replayviewmode)
@@ -617,6 +622,7 @@ static void TieFlightSnapshot_CaptureFrameState(void) {
 	 * + detail-level + replay restore. HD applies the per-mesh
 	 * species-17-wing override on top, mirroring DRAW_drawcraft. */
 	TieSnapshotBuilder_SetDrawmarkingsflag(drawmarkingsflag);
+	TieSnapshotBuilder_SetSpaceDebris(TieFlightSnapshot_SpaceDebris());
 
 	/* --- Camera ----------------------------------------------------- */
 	TieCameraState* cam = TieSnapshotBuilder_CameraMut();

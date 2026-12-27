@@ -28,6 +28,7 @@
 #include "tie_remaster/flight/pbr.h"
 #include "tie_remaster/flight/point_lights.h"
 #include "tie_remaster/flight/remastered_bolts.h"
+#include "tie_remaster/flight/remastered_dust.h"
 #include "tie_remaster/flight/remastered_effects.h"
 #include "tie_remaster/flight/remastered_explosions.h"
 #include "tie_remaster/flight/remastered_ships.h"
@@ -405,6 +406,7 @@ void TieFlightRenderer_ReleaseMissionAssets(TieFlightRenderer* g) {
 	TieRemasteredExplosions_Release();
 	TieHullArcs_Release();
 	TieEngineGlows_Release();
+	TieRemasteredDust_Release();
 	TieRemasteredShips_Release();
 	TieRemasteredBolts_Release();
 	TieFlightBillboards_ResetExplosions(g->billboards);

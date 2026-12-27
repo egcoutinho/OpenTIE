@@ -17,6 +17,10 @@ remastered:
   cockpit_3d: false
   # The pilot's head moves a little in the 3D cockpit when the ship turns, speeds up or brakes.
   cockpit_sway: true
+  # Small streaks of dust that show how fast the ship moves. The game's space debris option turns them off too.
+  speed_dust:
+    brightness: 0.2 # at full speed, 0 to 1; at 0.1 or less they don't show
+    particles: 256  # how many streaks there are around the ship, 0 to 1024
 
 audio:
   midi_backend: fm4_opl3

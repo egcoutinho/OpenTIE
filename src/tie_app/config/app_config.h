@@ -8,6 +8,7 @@
 #include "aeron/vfs.h"
 #include "tie_remaster/flight/pbr.h"
 #include "tie_remaster/flight/point_lights.h"
+#include "tie_remaster/flight/remastered_dust.h"
 #include "tie_remaster/flight/render_config.h"
 #include "tie_remaster/remaster.h"
 #include "tie_runtime/audio/config.h"
@@ -94,6 +95,7 @@ typedef struct TieAppConfig {
 	bool remastered;
 	bool remastered_cockpit_3d;
 	bool cockpit_head_sway;
+	TieRemasteredDustParams speed_dust;
 	int music_ducking_volume_percent;
 	int midi_level_db;
 	bool tftc_sound_effects;

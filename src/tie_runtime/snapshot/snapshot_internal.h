@@ -120,6 +120,9 @@ void TieSnapshotBuilder_CaptureHullHits(void);
  * in tie_remaster/flight/passes.c. */
 void TieSnapshotBuilder_SetDrawmarkingsflag(uint8_t flag);
 
+/* Whether the loose specks of debris around the player are shown. */
+void TieSnapshotBuilder_SetSpaceDebris(bool shown);
+
 /* Current snapshot slot's flight_component_count, useful for
  * stamping (component_start, component_count) on a flight record
  * before emitting its component entries. */

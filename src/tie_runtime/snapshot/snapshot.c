@@ -193,6 +193,7 @@ void TieSnapshotBuilder_BeginTick(void) {
 	/* Default markings on; matches the engine's bpflight init
 	 * (drawmarkingsflag = 1). Emitter overrides per tick. */
 	slot->header.drawmarkingsflag = 1;
+	slot->header.space_debris = 0;
 	slot->header.legacy_render_convention = TIE_FLIGHT_LEGACY_RENDER_TIE95;
 	slot->header.scene_clock.engine_frame = 0;
 	slot->header.scene_clock.frame_progress = 0.0f;
@@ -384,6 +385,8 @@ void TieSnapshotBuilder_CaptureHullHits(void) {
 void TieSnapshotBuilder_SetGouraudflag(uint8_t flag) { s_slots[s_cur].header.gouraudflag = flag; }
 
 void TieSnapshotBuilder_SetDrawmarkingsflag(uint8_t flag) { s_slots[s_cur].header.drawmarkingsflag = flag; }
+
+void TieSnapshotBuilder_SetSpaceDebris(bool shown) { s_slots[s_cur].header.space_debris = shown ? 1 : 0; }
 
 TieActor2DState* TieSnapshotBuilder_AllocActor2D(void) {
 	TieSnapshotSlot* slot = &s_slots[s_cur];

@@ -14,6 +14,7 @@
 #include "tie_remaster/flight/pbr.h"
 #include "tie_remaster/flight/point_lights.h"
 #include "tie_remaster/flight/remastered_bolts.h"
+#include "tie_remaster/flight/remastered_dust.h"
 #include "tie_remaster/flight/remastered_effects.h"
 #include "tie_remaster/flight/remastered_explosions.h"
 #include "tie_remaster/flight/remastered_mode.h"
@@ -868,6 +869,7 @@ static void TieFlightRenderer_ApplyRemasteredMode(TieFlightRenderer* g) {
 	TieRemasteredExplosions_Release();
 	TieHullArcs_Release();
 	TieEngineGlows_Release();
+	TieRemasteredDust_Release();
 	TieFlightBillboards_ResetExplosions(g->billboards);
 	TieFlightRenderer_WarmExplosions(g); /* loads the explosions again while the mode is active */
 }
@@ -1154,6 +1156,7 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	if (g->billboards)
 		TieFlightBillboards_Submit(g->billboards, g->scene, cmd, curr, &fcam, mb.enabled ? &mb : NULL,
 								   legacy_render, g->explosion_clock_us);
+	TieRemasteredDust_Submit(g->scene, curr, &fcam);
 
 	TieFlightPbrAoParams frame_ao = {
 		.intensity = ssao_on ? g->ssao.ssao_intensity : 0.0f,

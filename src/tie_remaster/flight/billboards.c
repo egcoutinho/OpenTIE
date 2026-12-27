@@ -636,6 +636,73 @@ static int TieExplosion_AddSprites(AeronScene3D* scene, const AeronFlipbookPool*
 	return added;
 }
 
+/* ---- Remastered specks of debris ------------------------------------------------------------------------------
+ *
+ * The loose specks that the engine keeps around the player (species 110 to 113), with TFTC's pictures, as OpenXWA draws
+ * them. The engine still decides where each one is, its turn, and when it goes. */
+
+#define TIE_SPECK_SIZE_UNITS 16.0f          /* a picture of 16 pixels is as many units wide: 0.39 m */
+#define TIE_SPECK_PICTURES_PER_SECOND 31.25 /* one every 32 ms */
+/* They fade out from 4 to 2 m from the camera, so that none crosses the cabin. */
+#define TIE_SPECK_NEAR_START_M 2.0f
+#define TIE_SPECK_NEAR_END_M 4.0f
+
+/* The flipbook that replaces a speck's sprite, or -1. */
+static int TieSpeck_Flipbook(const TieBillboardState* b) {
+	if (!b->drawn || b->species_idx < TIE_SPECIES_DEBRIS_CHUNK_1 || b->species_idx > TIE_SPECIES_DEBRIS_CHUNK_4)
+		return -1;
+	return TieRemasteredExplosions_Flipbook(b->species_idx, NULL);
+}
+
+/* Adds the specks to the scene. Returns how many were added. */
+static int TieSpeck_SubmitAll(const TieFlightBillboards* fb, const TieSnapshot* snap, AeronScene3D* scene,
+							  const float cam_rows[9], const float* campos, const int32_t origin[3]) {
+	const AeronFlipbookPool* pool = TieRemasteredExplosions_Pool();
+	const uint64_t step = (uint64_t)((double)fb->clock_us * 1e-6 * TIE_SPECK_PICTURES_PER_SECOND);
+	int added = 0;
+	for (uint16_t i = 0; i < snap->billboard_count; ++i) {
+		const TieBillboardState* b = &snap->billboards[i];
+		const int flipbook = TieSpeck_Flipbook(b);
+		/* From its length: the importer may leave out pictures that the flipbook can make from the others. */
+		const int pictures =
+			flipbook >= 0 ? (int)lroundf(AeronFlipbookPool_Duration(pool, flipbook) * TIE_EXPLOSION_FPS) : 0;
+		if (pictures <= 0)
+			continue;
+		float pos[3];
+		AeronWorld_LocalI32(origin, b->world_pos, pos);
+		const float dp[3] = { pos[0] - campos[0], pos[1] - campos[1], pos[2] - campos[2] };
+		if (cam_rows[6] * dp[0] + cam_rows[7] * dp[1] + cam_rows[8] * dp[2] <= 1.0f)
+			continue; /* behind the camera */
+		const float metres = sqrtf(dp[0] * dp[0] + dp[1] * dp[1] + dp[2] * dp[2]) / AERON_OPT_UNITS_PER_METER;
+		const float fade = fminf(
+			(metres - TIE_SPECK_NEAR_START_M) / (TIE_SPECK_NEAR_END_M - TIE_SPECK_NEAR_START_M), 1.0f);
+		if (fade <= 0.0f)
+			continue;
+
+		AeronSceneFlatSpriteDesc d;
+		memset(&d, 0, sizeof d);
+		d.pool = pool;
+		d.flipbook = flipbook;
+		/* The slot is added so that the specks don't all show the same picture. */
+		d.time = (float)((step + b->parent_slot) % (uint64_t)pictures) / TIE_EXPLOSION_FPS;
+		d.color[0] = d.color[1] = d.color[2] = d.color[3] = fade;
+		const float angle = (float)b->rotation_bam * (2.0f * 3.14159265358979f / 65536.0f);
+		const float ca = 0.5f * TIE_SPECK_SIZE_UNITS * cosf(angle), sa = 0.5f * TIE_SPECK_SIZE_UNITS * sinf(angle);
+		static const float cx[4] = { -1.0f, 1.0f, 1.0f, -1.0f }, cy[4] = { 1.0f, 1.0f, -1.0f, -1.0f };
+		for (int c = 0; c < 4; ++c) {
+			const float ex = ca * cx[c] - sa * cy[c];
+			const float ey = -(sa * cx[c] + ca * cy[c]); /* the camera's second row points down */
+			for (int j = 0; j < 3; ++j)
+				d.corners[c][j] = pos[j] + cam_rows[j] * ex + cam_rows[3 + j] * ey;
+		}
+		float still[4][3];
+		memcpy(still, d.corners, sizeof still);
+		d.prev_corners = still; /* a speck doesn't move, only the camera does */
+		added += AeronScene_AddFlatSprite(scene, &d) ? 1 : 0;
+	}
+	return added;
+}
+
 /* The moment of its clip that an explosion shows. Returns false when the clip is over. */
 static bool TieExplosion_ClipTime(const TieFlightBillboards* fb, const TieExplosionState* s,
 								  const AeronFlipbookPool* pool, float* t) {
@@ -1113,6 +1180,8 @@ bool TieFlightBillboards_Submit(TieFlightBillboards* fb, AeronScene3D* scene, Ae
 			}
 			continue;
 		}
+		if (TieSpeck_Flipbook(b) >= 0)
+			continue; /* TieSpeck_SubmitAll draws it */
 
 		const TieFlightSpriteEntry* cache = TieFlightSpriteCache_Resolve(fb->sprites, b->species_idx);
 		if (!cache)
@@ -1252,5 +1321,6 @@ bool TieFlightBillboards_Submit(TieFlightBillboards* fb, AeronScene3D* scene, Ae
 	}
 
 	submitted += TieExplosion_SubmitAll(fb, snap, scene, cam_rows, campos, fcam->origin_world);
+	submitted += TieSpeck_SubmitAll(fb, snap, scene, cam_rows, campos, fcam->origin_world); /* the nearest come last */
 	return submitted > 0;
 }

@@ -172,7 +172,8 @@ static bool TieAppConfig_ValidateSchemaKeys(const AeronConfigFile* document, boo
 	VALIDATE_KEYS(document, "", warn, "version", "paths", "remastered", "audio", "ui", "frontend", "flight",
 				  "input", "video", "render", "pbr", "point_lights");
 	VALIDATE_KEYS(document, "paths", warn, "installations", "remastered");
-	VALIDATE_KEYS(document, "remastered", warn, "enabled", "cockpit_3d", "cockpit_sway");
+	VALIDATE_KEYS(document, "remastered", warn, "enabled", "cockpit_3d", "cockpit_sway", "speed_dust");
+	VALIDATE_KEYS(document, "remastered.speed_dust", warn, "brightness", "particles");
 	VALIDATE_KEYS(document, "paths.installations", warn, "tie95", "tie98", "tftc");
 	VALIDATE_KEYS(document, "audio", warn, "midi_backend", "music", "sb16_filter",
 				  "prefer_tie95_frontend_voices", "music_ducking_volume_percent", "midi_level_db",
@@ -445,6 +446,10 @@ static bool TieAppConfig_ParseComplete(const AeronConfigFile* document,
 		!TieAppConfig_ReadBool(document, "remastered.cockpit_3d", &out->remastered_cockpit_3d, error,
 							   capacity) ||
 		!TieAppConfig_ReadBool(document, "remastered.cockpit_sway", &out->cockpit_head_sway, error, capacity) ||
+		!TieAppConfig_ReadFloat(document, "remastered.speed_dust.brightness", 0, 1, &out->speed_dust.brightness,
+								error, capacity) ||
+		!TieAppConfig_ReadInt(document, "remastered.speed_dust.particles", 0, TIE_DUST_MAX_PARTICLES,
+							  &out->speed_dust.particles, error, capacity) ||
 		!TieAppConfig_ReadString(document, "audio.fluidsynth.soundfont_file", out->fluidsynth_soundfont_file,
 								 sizeof out->fluidsynth_soundfont_file, error, capacity) ||
 		!TieAppConfig_ReadString(document, "audio.sc55.rom_directory", out->sc55_rom_directory,
