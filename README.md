@@ -37,9 +37,13 @@ of the Secret Order missions. Only the presentation changes, using assets
 imported from [Tie Fighter Total Conversion](https://sites.google.com/view/tie-fighter-total-conversion) 
 where they exist and falling back to the TIE98 originals everywhere else.
 
-| Classic | Remastered |
-|---|---|
-| ![Classic mode](assets/opentie-classic-001.jpg) | ![Remastered mode](assets/opentie-remastered-001.jpg) |
+Classic:
+
+![Classic mode](assets/opentie-classic-001.jpg)
+
+Remastered:
+
+![Remastered mode](assets/opentie-remastered-001.jpg)
 
 Remastered adds:
 
