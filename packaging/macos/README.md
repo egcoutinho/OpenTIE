@@ -127,6 +127,8 @@ application is signed, submitted, and stapled.
 
 ## Signing a CI-built package
 
+This applies once the repository publishes releases.
+
 No signing material is stored on GitHub. The release workflow attaches an
 ad-hoc-signed DMG to a draft GitHub release. A maintainer can re-sign and
 notarize that exact artifact locally, then replace the release asset:

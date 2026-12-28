@@ -1,7 +1,14 @@
 # OpenTIE
 
-[![GitHub Release](https://img.shields.io/github/v/release/elyosh/OpenTIE)](https://github.com/elyosh/OpenTIE/releases/latest)
+<!-- Release badge, disabled until this fork publishes releases:
+[![GitHub Release](https://img.shields.io/github/v/release/egcoutinho/OpenTIE)](https://github.com/egcoutinho/OpenTIE/releases/latest)
+-->
 [![Visit our Discord server](https://img.shields.io/discord/1533001488391995442)](https://discord.gg/WBvYzczWfG)
+
+This is a personal fork of [OpenTIE](https://github.com/elyosh/OpenTIE), based on
+the original OpenTIE and [OpenXWA](https://github.com/elyosh/OpenXWA) projects by
+TotallyOpen. It stays compatible with the original game and adds an optional
+[Remastered mode](#remastered-mode).
 
 ![Screenshot of OpenTIE](assets/opentie-001.jpg)
 
@@ -21,6 +28,46 @@ and adaptive iMUSE soundtrack with the 1998 flight simulation and 3D assets.
 > *Star Wars: TIE Fighter Special Edition* is available from
 > [GOG](https://www.gog.com/en/game/star_wars_tie_fighter_special_edition) and
 > [Steam](https://store.steampowered.com/app/355250/STAR_WARS_TIE_Fighter_Special_Edition/).
+
+## Remastered mode
+
+Remastered is a separate game mode that runs on top of the original game.
+Gameplay, missions, and rules are unchanged, including the optional objectives
+of the Secret Order missions. Only the presentation changes, using assets
+imported from TFTC-C where they exist and falling back to the TIE98 originals
+everywhere else.
+
+| Classic | Remastered |
+|---|---|
+| ![Classic mode](assets/opentie-001.jpg) | ![Remastered mode](assets/opentie-remastered-001.jpg) |
+
+Remastered adds:
+
+- TFTC skies and suns, and 3D models for every ship, with moving parts and
+  engine glows
+- 3D cockpits for the seven craft, with working instruments, messages, and
+  warning lights
+- TFTC explosions, ember fire, sparks, laser bolts, blast marks, debris, and
+  speed dust
+- TFTC digital music and sound effects, with optional 3D sound
+- a modern HUD for the view without cockpit
+- restored cutscenes, opening, and dialogue portraits in HD
+- controller rumble
+
+### Setting it up
+
+The TFTC-C assets are not included. Remastered needs a TIE98 installation and
+your own copy of TFTC-C. In **OpenTIE Settings > Game**, select the TFTC-C
+folder and a Remastered folder, then choose **Import for Remastered**. TFTC-C
+is only read during the import. When it finishes, turn on **Remastered**; the
+switch appears only once the import exists.
+
+The first import takes about 10 minutes and a later one about 20 seconds.
+These times were measured on a Mac mini M4 and will vary with the machine, GPU,
+and operating system.
+
+Press `Ctrl+Alt+V` to switch between Remastered and the original game while
+playing.
 
 ## The best of both editions
 
@@ -85,11 +132,15 @@ sensitivity and Y-axis inversion.
 
 ## Getting started
 
+<!-- Download step, disabled until this fork publishes releases:
 1. Download the latest package for your platform from
-   [GitHub Releases](https://github.com/elyosh/OpenTIE/releases/latest).
+   [GitHub Releases](https://github.com/egcoutinho/OpenTIE/releases/latest).
 2. Extract or install the package and launch OpenTIE.
-3. Select the complete TIE95 and/or TIE98 installation folders when prompted.
-4. If both editions are available, select the recommended configuration to
+-->
+1. Build OpenTIE for your platform following
+   [Building from source](#building-from-source), and launch it.
+2. Select the complete TIE95 and/or TIE98 installation folders when prompted.
+3. If both editions are available, select the recommended configuration to
    combine the 1995 presentation and music with the 1998 flight experience.
 
 OpenTIE validates the selected installations, remembers them for future
@@ -98,11 +149,26 @@ launches, and imports compatible existing pilot files during initial setup.
 To access OpenTIE settings from the concourse, press `ESC` and select
 **OpenTIE Settings**. During flight, press `ESC` to open them directly.
 
-Useful shortcuts:
+Shortcuts added by OpenTIE, besides the game's own keys:
 
 | Key | Action |
 |---|---|
 | `TAB` | Switch between classic and modern graphics |
+| `ESC` | Open OpenTIE Settings |
+| `Alt+O` | Copy a screenshot of the window to the clipboard |
+| `Ctrl+Alt+M` | Release the mouse to the operating system; click the window to capture it again |
+| `Ctrl+Alt+B` | Controller rumble: off, or strength 2 to 8 |
+| macOS: `Ctrl+Cmd+F`<br>Windows and Linux: `Alt+Enter` or `F11` | Toggle full screen |
+| `Cmd+P` | Pause |
+
+With Remastered configured:
+
+| Key | Action |
+|---|---|
+| `Ctrl+Alt+V` | Switch Remastered mode on and off |
+| `Ctrl+Alt+S` | Switch the music between iMUSE and TFTC |
+| `Ctrl+Alt+X` | Switch the sound effects between the original and TFTC |
+| `Ctrl+Alt+H` | Turn 3D sound on or off, for speakers or headphones |
 
 ## Supported platforms
 
@@ -120,7 +186,7 @@ original releases are still possible.
 ## OpenXWA
 
 Fans of Totally Games’ space simulators may also be interested in
-[OpenXWA](https://github.com/elyosh/OpenXWA), an open-source reimplementation
+[OpenXWA](https://github.com/egcoutinho/OpenXWA), an open-source reimplementation
 of *Star Wars: X-Wing Alliance* for Windows, macOS, and Linux.
 
 ## Community
