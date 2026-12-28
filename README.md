@@ -32,10 +32,20 @@ and adaptive iMUSE soundtrack with the 1998 flight simulation and 3D assets.
 ## Remastered mode
 
 Remastered is a separate game mode that runs on top of the original game.
-Gameplay, missions, and rules are unchanged, including the optional objectives
-of the Secret Order missions. Only the presentation changes, using assets
-imported from [Tie Fighter Total Conversion](https://sites.google.com/view/tie-fighter-total-conversion) 
+Gameplay, missions, and rules are unchanged. Only the presentation changes,
+using assets imported from [Tie Fighter Total Conversion](https://sites.google.com/view/tie-fighter-total-conversion) 
 where they exist and falling back to the TIE98 originals everywhere else.
+
+**Why not just play TFTC?** You should: it is a remarkable project, and
+Remastered mode would not exist without its art and sound. But TFTC rebuilds the
+campaign as a mod for *X-Wing Alliance*, so its missions follow that game's
+engine and rules, and some things from the original, such as the optional
+objectives of the Secret Order, are missing. Remastered mode goes the other way:
+it keeps the original game and changes how it looks and sounds. You fly the
+original mission files, with the original flight model, AI, scoring, and Secret
+Order objectives. You can also switch back to the original graphics at any
+moment. If you want a new take on the campaign, play TFTC. If you want TIE
+Fighter as you remember it, with modern graphics and sound, use Remastered mode.
 
 Classic:
 
