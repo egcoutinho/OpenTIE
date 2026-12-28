@@ -18,6 +18,7 @@
 
 #include "aeron/aeron.h"
 #include "aeron/scene/font_atlas.h"
+#include "aeron/scene/font_face.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -72,6 +73,22 @@ typedef struct TieScene2dTextTitleCrawlSlot {
  * per engine frame. The application drives this from its own wall clock
  * for smooth motion regardless of host framerate. */
 #define TITLE_FRAME_BUDGET_US 80000ull
+/* The baked lines and smaller copies of them, each half as large as the one
+ * before: a line that goes away shrinks to a small part of its size, and
+ * would shimmer without them. */
+#define TITLE_LEVELS 6
+
+/* The font of the restored opening, close to the one of the Star Wars films.
+ * The game's capitals are 15 rows tall and stand on row 15 of a cell of 20,
+ * at 10.8 atlas pixels each. This font is wider, so its capitals get 82% of
+ * that height, and the longest line still fits in the screen. */
+#define TITLE_FONT_FILE "assets/fonts/LibreFranklin-Bold.ttf"
+#define TITLE_FONT_SLOT 4
+#define TITLE_FONT_EM 179.25f
+#define TITLE_LINE_H 216
+#define TITLE_LINE_BASELINE 162
+#define TITLE_LINE_PAD 16 /* empty pixels at both ends, for smooth edges */
+#define TITLE_PHRASE_LINES 2
 
 struct TieScene2dTextRenderer {
 	AeronTextureFormat target_format;
@@ -81,8 +98,11 @@ struct TieScene2dTextRenderer {
 	/* Offscreen text RT for the title crawl. Lazily created on
 	 * first prep call. Format matches `target_format` so the same
 	 * blit pipeline can sample it. */
-	AeronRenderTarget* title_rt;
-	AeronDrawList2D* title_bake_list;
+	AeronRenderTarget* title_rt[TITLE_LEVELS];
+	AeronDrawList2D* title_bake_list[TITLE_LEVELS];
+	AeronTexture* title_texture; /* the finished targets, as its levels */
+	/* The font of the restored opening, or NULL with the game's own. */
+	AeronFontFace* title_face;
 	int title_rt_w;
 	int title_rt_h;
 
@@ -95,6 +115,8 @@ struct TieScene2dTextRenderer {
 	uint64_t crawl_start_us;
 	TieScene2dTextTitleCrawlSlot slots[TITLE_MAX_SLOTS];
 	int slot_count;
+	/* "A long time ago...", which the game shows as a picture. */
+	TieScene2dTextTitleCrawlSlot phrase[TITLE_PHRASE_LINES];
 
 	/* Reused across submit() calls — the array lets the composition
 	 * layer treat fonts as a flat TieScene2dFontAtlas[]. */
@@ -102,9 +124,7 @@ struct TieScene2dTextRenderer {
 
 	/* Optional override for the title-crawl tint. When active, the
 	 * binary's per-line palette ramp is bypassed and each line is
-	 * tinted with (crawl_tint_r/g/b) scaled by a depth-based
-	 * brightness factor that keeps the near-bright / far-dim
-	 * perspective cue. Channel values are linear-RGB in [0, 1]. */
+	 * tinted with (crawl_tint_r/g/b), which fades out in the distance. Channel values are linear-RGB in [0, 1]. */
 	bool crawl_tint_override;
 	float crawl_tint_r;
 	float crawl_tint_g;
@@ -151,11 +171,14 @@ TieScene2dTextRenderer* TieScene2dTextRenderer_Init(AeronCommandBuffer* cmd, Aer
 		return NULL;
 	}
 
-	g->title_bake_list = AeronDrawList_Create(TIE_MAX_TITLE_CRAWL_LINES * TIE_TITLE_CRAWL_MAX_CHARS);
-	if (!g->title_bake_list) {
-		Aeron_RequestFatalRendererError("text renderer resource creation");
-		TieScene2dTextRenderer_Shutdown(g);
-		return NULL;
+	for (int level = 0; level < TITLE_LEVELS; level++) {
+		g->title_bake_list[level] = AeronDrawList_Create(
+			level ? 1 : (TIE_MAX_TITLE_CRAWL_LINES + TITLE_PHRASE_LINES) * TIE_TITLE_CRAWL_MAX_CHARS);
+		if (!g->title_bake_list[level]) {
+			Aeron_RequestFatalRendererError("text renderer resource creation");
+			TieScene2dTextRenderer_Shutdown(g);
+			return NULL;
+		}
 	}
 	return g;
 }
@@ -205,6 +228,32 @@ bool TieScene2dTextRenderer_LoadMenuFont(TieScene2dTextRenderer* g, AeronCommand
 	return true;
 }
 
+bool TieScene2dTextRenderer_LoadTitleFont(TieScene2dTextRenderer* g, AeronCommandBuffer* cmd) {
+	enum { FIRST = ' ', COUNT = '~' - ' ' + 1 };
+	uint32_t codepoints[COUNT];
+	if (!g || !cmd || g->title_face)
+		return false;
+	for (int i = 0; i < COUNT; i++)
+		codepoints[i] = (uint32_t)(FIRST + i);
+	g->title_face = AeronFontFace_LoadVfs(Aeron_GetVfs(), AERON_VFS_ROOT_RESOURCE, TITLE_FONT_FILE, 1u << 20);
+	if (!g->title_face)
+		return false;
+	const AeronFontFaceAtlasDesc desc = {
+		.em_pixels = TITLE_FONT_EM,
+		.first_char = FIRST,
+		.char_count = COUNT,
+		.codepoints = codepoints,
+		.debug_name = "opening text",
+	};
+	AeronFontAtlas_Release(&g->fonts[TITLE_FONT_SLOT]);
+	if (!AeronFontFace_BuildAtlas(g->title_face, cmd, &desc, &g->fonts[TITLE_FONT_SLOT]))
+		return false;
+	/* The yellow of the films. */
+	TieScene2dTextRenderer_SetCrawlTint(g, true, TieScene2dSrgb_ByteToLinear(255), TieScene2dSrgb_ByteToLinear(232),
+										TieScene2dSrgb_ByteToLinear(31));
+	return true;
+}
+
 void TieScene2dTextRenderer_SetCrawlTint(TieScene2dTextRenderer* g, bool active, float r, float green,
 										 float b) {
 	if (!g)
@@ -241,14 +290,24 @@ float TieScene2dTextRenderer_MeasureFestringClassic(TieScene2dTextRenderer* g, u
 	return TieScene2dText_MeasureFestringClassic(fa, space, text);
 }
 
+static void TieScene2dText_ReleaseTitleTargets(TieScene2dTextRenderer* g) {
+	for (int level = 0; level < TITLE_LEVELS; level++) {
+		if (g->title_rt[level])
+			Aeron_DestroyRenderTarget(g->title_rt[level]);
+		g->title_rt[level] = NULL;
+	}
+}
+
 void TieScene2dTextRenderer_Shutdown(TieScene2dTextRenderer* g) {
 	if (!g)
 		return;
 	for (int i = 0; i < MAX_FONTS; i++)
 		AeronFontAtlas_Release(&g->fonts[i]);
-	if (g->title_rt)
-		Aeron_DestroyRenderTarget(g->title_rt);
-	AeronDrawList_Destroy(g->title_bake_list);
+	TieScene2dText_ReleaseTitleTargets(g);
+	Aeron_DestroyTexture(g->title_texture);
+	for (int level = 0; level < TITLE_LEVELS; level++)
+		AeronDrawList_Destroy(g->title_bake_list[level]);
+	AeronFontFace_Release(g->title_face);
 	free(g);
 }
 
@@ -276,33 +335,146 @@ static void TieScene2dText_PopulateComposeFonts(TieScene2dTextRenderer* g) {
 /* ---------- Title crawl (Option B: flat-text RT + projective blit) ----------
  *
  * Each visible line is rendered FLAT into a slot of the offscreen
- * `title_rt` (one row of glyphs, no perspective, atlas-native size).
+ * `title_rt` (one row of glyphs, no perspective, atlas-native size), and
+ * copied to `title_texture` with smaller levels.
  * The cutscene RT pass then blits each slot as a single trapezoidal
  * quad with projective `position.w`, so the GPU's perspective-correct
  * varying interpolation produces hyperbolic UV sampling — matching
  * exactly what a tilted 3D plane projection would give.
  *
- * Single bilinear sample per fragment of fully-antialiased text =
+ * Single trilinear sample per fragment of fully-antialiased text =
  * cleaner than per-glyph trap from atlas. */
 #define TITLE_CRAWL_STRIP_H_CLASSIC 20.0f
 
-/* Allocate the offscreen text RT on demand. Format matches the host
- * cutscene RT format so the same blit pipeline can sample it. */
-static bool TieScene2dText_EnsureTitleRt(TieScene2dTextRenderer* g) {
-	if (g->title_rt)
-		return true;
-	g->title_rt = Aeron_CreateRenderTarget(&(AeronRenderTargetDesc) {
-		.width = TITLE_RT_W,
-		.height = TITLE_RT_H,
-		.format = g->target_format,
-		.sample_count = AERON_SAMPLE_COUNT_1,
-	});
-	if (!g->title_rt) {
+/* Allocate the offscreen text RTs and their texture on demand. Format matches
+ * the host cutscene RT format so the same blit pipeline can sample it. */
+static bool TieScene2dText_EnsureTitleTargets(TieScene2dTextRenderer* g) {
+	bool ok = true;
+	for (int level = 0; ok && level < TITLE_LEVELS; level++) {
+		if (!g->title_rt[level])
+			g->title_rt[level] = Aeron_CreateRenderTarget(&(AeronRenderTargetDesc) {
+				.width = TITLE_RT_W >> level,
+				.height = TITLE_RT_H >> level,
+				.format = g->target_format,
+				.sample_count = AERON_SAMPLE_COUNT_1,
+			});
+		ok = g->title_rt[level] != NULL;
+	}
+	if (ok && !g->title_texture)
+		g->title_texture = Aeron_CreateTexture(&(AeronTextureDesc) {
+			.width = TITLE_RT_W,
+			.height = TITLE_RT_H,
+			.mip_count = TITLE_LEVELS,
+			.format = g->target_format,
+			.usage = AERON_TEXTURE_USAGE_SAMPLED,
+			.debug_name = "opening text",
+		});
+	if (!ok || !g->title_texture) {
 		Aeron_RequestFatalRendererError("title crawl target creation");
 		return false;
 	}
 	g->title_rt_w = TITLE_RT_W;
 	g->title_rt_h = TITLE_RT_H;
+	return true;
+}
+
+/* Draws the glyphs of a line left to right at atlas-native size, in the slot
+ * whose top is `slot_y`. Returns the width it uses, or 0 without a glyph. */
+static float TieScene2dText_BakeTitleLine(TieScene2dTextRenderer* g, const TieScene2dTextFontAtlas* fa,
+										  const char* text, int slot_y) {
+	/* The glyphs of the game's font fill whole cells. The ones of a font
+	 * face are placed from a baseline, and have kerning. */
+	const AeronFontFace* face = fa == &g->fonts[TITLE_FONT_SLOT] ? g->title_face : NULL;
+	const float space_between_atlas = face ? 0.0f : 9.0f;
+	const float top = (float)(slot_y + (face ? TITLE_LINE_BASELINE : 0));
+
+	/* The binary-equivalent stride is `advance` (= widthArray*9), which is
+	 * what lfont_Get_String_Width uses. Track right_edge_atlas as the
+	 * position AFTER each glyph's advance — matches
+	 * sum(widthArray)+(n-1)*spaceBetween of the FB path. Using cell_right
+	 * (dx + atlas_w) instead would include the last glyph's trailing
+	 * transparent pad and shift the centered trapezoid LEFT by half that
+	 * pad. */
+	float pen_x_atlas = face ? (float)TITLE_LINE_PAD : 0.0f;
+	float right_edge_atlas = 0.0f;
+	unsigned last = 0;
+	for (const char* p = text; *p; p++) {
+		unsigned ch = (unsigned char)*p;
+		if (ch < fa->first_char || ch >= fa->first_char + fa->num_chars)
+			continue;
+		const TieScene2dTextGlyphMetric* gm = &fa->glyphs[ch - fa->first_char];
+		if (gm->advance == 0) {
+			pen_x_atlas += space_between_atlas;
+			continue;
+		}
+		if (face && last)
+			pen_x_atlas += roundf(AeronFontFace_Kerning(face, last, ch) * TITLE_FONT_EM);
+		last = ch;
+		if (gm->atlas_w > 0 && gm->atlas_h > 0) {
+			float dx = pen_x_atlas + (float)gm->offset_x;
+			float dw = (float)gm->atlas_w;
+
+			/* Skip glyphs whose cell would overflow the RT — better to
+			 * truncate the line than spill into the next slot. */
+			if (dx + dw > (float)g->title_rt_w)
+				break;
+
+			AeronDrawList2DSprite sprite = { 0 };
+			sprite.texture = fa->texture;
+			sprite.dst_x = dx;
+			sprite.dst_y = top + (float)gm->offset_y;
+			sprite.dst_w = dw;
+			sprite.dst_h = (float)gm->atlas_h;
+			sprite.src_u0 = (float)gm->atlas_x / (float)fa->atlas_w;
+			sprite.src_v0 = (float)gm->atlas_y / (float)fa->atlas_h;
+			sprite.src_u1 = (float)(gm->atlas_x + gm->atlas_w) / (float)fa->atlas_w;
+			sprite.src_v1 = (float)(gm->atlas_y + gm->atlas_h) / (float)fa->atlas_h;
+			sprite.tint[0] = sprite.tint[1] = sprite.tint[2] = sprite.tint[3] = 1.0f;
+			sprite.blend = AERON_BLIT2D_BLEND_PMA;
+			sprite.filter = AERON_BLIT2D_FILTER_LINEAR;
+			AeronDrawList_AddSprite(g->title_bake_list[0], &sprite);
+		}
+		pen_x_atlas += (float)gm->advance;
+		right_edge_atlas = pen_x_atlas;
+		pen_x_atlas += space_between_atlas;
+	}
+	if (right_edge_atlas > 0.0f && face)
+		right_edge_atlas += (float)TITLE_LINE_PAD;
+	return right_edge_atlas;
+}
+
+/* Renders the baked lines, then each smaller level from the one before it, and
+ * copies them all to `title_texture`. */
+static bool TieScene2dText_FinishTitleBake(TieScene2dTextRenderer* g, AeronCommandBuffer* cmd) {
+	const float clear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	for (int level = 0; level < TITLE_LEVELS; level++) {
+		AeronDrawList2D* list = g->title_bake_list[level];
+		const int width = TITLE_RT_W >> level, height = TITLE_RT_H >> level;
+		if (level) {
+			AeronDrawList_Begin(list, g->title_rt[level], width, height, AERON_DRAWLIST2D_CLEAR, clear);
+			AeronDrawList_AddSprite(list, &(AeronDrawList2DSprite) {
+											  .texture = Aeron_RenderTargetGetTexture(g->title_rt[level - 1]),
+											  .dst_w = (float)width,
+											  .dst_h = (float)height,
+											  .src_u1 = 1.0f,
+											  .src_v1 = 1.0f,
+											  .tint = { 1.0f, 1.0f, 1.0f, 1.0f },
+											  .blend = AERON_BLIT2D_BLEND_PMA,
+											  .filter = AERON_BLIT2D_FILTER_LINEAR,
+										  });
+		}
+		if (!AeronDrawList_Prepare(list, cmd))
+			return false;
+		AeronDrawList_Render(list, cmd);
+		if (!Aeron_CopyTextureCmd(cmd, &(AeronTextureCopyDesc) {
+										   .source = Aeron_RenderTargetGetTexture(g->title_rt[level]),
+										   .destination = g->title_texture,
+										   .destination_mip_level = (uint32_t)level,
+										   .width = (uint32_t)width,
+										   .height = (uint32_t)height,
+									   }))
+			return false;
+	}
 	return true;
 }
 
@@ -315,36 +487,47 @@ bool TieScene2dTextRenderer_PrepTitleCrawl(TieScene2dTextRenderer* g, AeronComma
 	if (!g || !cmd)
 		return false;
 
-	/* No crawl on snapshot → leave the texture untouched but mark
-	 * inactive so draw_title_crawl skips and the next entry into a
-	 * title scene re-renders. */
+	/* No crawl on snapshot → drop the texture and mark inactive so
+	 * draw_title_crawl skips and the next entry into a title scene
+	 * re-renders. */
 	if (!snap || snap->title_crawl_count == 0) {
 		g->slot_count = 0;
 		g->cached_scene_tag[0] = '\0';
+		TieScene2dText_ReleaseTitleTargets(g);
+		Aeron_DestroyTexture(g->title_texture);
+		g->title_texture = NULL;
 		return true;
 	}
 
 	/* Steady state — same scene as last prep. */
 	if (g->cached_scene_tag[0] != '\0' &&
-		strncmp(g->cached_scene_tag, snap->scene_tag, sizeof g->cached_scene_tag) == 0)
+		strncmp(g->cached_scene_tag, snap->scene_tag, sizeof g->cached_scene_tag) == 0) {
+		TieScene2dText_ReleaseTitleTargets(g); /* the texture has all of it */
 		return true;
+	}
 
 	/* Scene transition: re-render. */
 	g->slot_count = 0;
-	if (!TieScene2dText_EnsureTitleRt(g))
+	if (!TieScene2dText_EnsureTitleTargets(g))
 		return false;
 	const TieTitleCrawlLine* lines = snap->title_crawl_lines;
 	int line_count = (int)snap->title_crawl_count;
 
 	const float clear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-	AeronDrawList_Begin(g->title_bake_list, g->title_rt, g->title_rt_w, g->title_rt_h, AERON_DRAWLIST2D_CLEAR,
-						clear);
-
-	const float atlas_scale_x = 9.0f;
-	const float space_between_atlas = atlas_scale_x;
+	AeronDrawList_Begin(g->title_bake_list[0], g->title_rt[0], g->title_rt_w, g->title_rt_h,
+						AERON_DRAWLIST2D_CLEAR, clear);
 
 	int slot = 0;
 	int next_slot_y = 0; /* running cursor — slots vary in height per font */
+	static const char* const phrase[TITLE_PHRASE_LINES] = { "A long time ago in a galaxy far,", "far away...." };
+	memset(g->phrase, 0, sizeof g->phrase);
+	for (int i = 0; i < TITLE_PHRASE_LINES && g->title_face; i++) {
+		TieScene2dTextTitleCrawlSlot* s = &g->phrase[i];
+		s->slot_y_atlas = next_slot_y;
+		s->strip_atlas_h = TITLE_LINE_H;
+		s->pen_atlas_w = (int)TieScene2dText_BakeTitleLine(g, &g->fonts[TITLE_FONT_SLOT], phrase[i], next_slot_y);
+		next_slot_y += TITLE_LINE_H;
+	}
 	for (int li = 0; li < line_count && slot < TITLE_MAX_SLOTS; li++) {
 		const TieTitleCrawlLine* L = &lines[li];
 		if (L->text[0] == '\0')
@@ -359,68 +542,12 @@ bool TieScene2dTextRenderer_PrepTitleCrawl(TieScene2dTextRenderer* g, AeronComma
 		 * cell_h to the strip's classic-coord 20 px height — which
 		 * effectively magnifies font8 to the apparent height of the
 		 * binary's helv-20, matching the original line density. */
-		int strip_atlas_h = (int)fa->cell_h;
+		int strip_atlas_h =
+			g->title_face && fa == &g->fonts[TITLE_FONT_SLOT] ? TITLE_LINE_H : (int)fa->cell_h;
 		if (next_slot_y + strip_atlas_h > g->title_rt_h)
 			break; /* RT vertical exhausted */
 
-		/* Render glyphs left-to-right at atlas-native size.
-		 *
-		 * Atlas glyph cells (atlas_w == cell_w_out from font_extract)
-		 * are uniform full-cell width and trail transparent padding
-		 * past the ink. The binary-equivalent stride is `advance` (=
-		 * widthArray*9), which is what lfont_Get_String_Width uses.
-		 * Track right_edge_atlas as the position AFTER each glyph's
-		 * advance — matches sum(widthArray)+(n-1)*spaceBetween of the
-		 * FB path. Using cell_right (dx + atlas_w) instead would
-		 * include the last glyph's trailing transparent pad and
-		 * shift the centered trapezoid LEFT by half that pad. */
-		float pen_x_atlas = 0.0f;
-		float right_edge_atlas = 0.0f;
-		for (const char* p = L->text; *p; p++) {
-			unsigned ch = (unsigned char)*p;
-			if (ch < fa->first_char || ch >= fa->first_char + fa->num_chars)
-				continue;
-			const TieScene2dTextGlyphMetric* gm = &fa->glyphs[ch - fa->first_char];
-			if (gm->advance == 0) {
-				pen_x_atlas += space_between_atlas;
-				continue;
-			}
-			if (gm->atlas_w == 0 || gm->atlas_h == 0) {
-				pen_x_atlas += (float)gm->advance;
-				right_edge_atlas = pen_x_atlas;
-				pen_x_atlas += space_between_atlas;
-				continue;
-			}
-			float dx = pen_x_atlas;
-			float dy = (float)next_slot_y;
-			float dw = (float)gm->atlas_w;
-			float dh = (float)gm->atlas_h;
-
-			/* Skip glyphs whose cell would overflow the RT — better to
-			 * truncate the line than spill into the next slot. */
-			if (dx + dw > (float)g->title_rt_w)
-				break;
-
-			AeronDrawList2DSprite sprite = { 0 };
-			sprite.texture = fa->texture;
-			sprite.dst_x = dx;
-			sprite.dst_y = dy;
-			sprite.dst_w = dw;
-			sprite.dst_h = dh;
-			sprite.src_u0 = (float)gm->atlas_x / (float)fa->atlas_w;
-			sprite.src_v0 = (float)gm->atlas_y / (float)fa->atlas_h;
-			sprite.src_u1 = (float)(gm->atlas_x + gm->atlas_w) / (float)fa->atlas_w;
-			sprite.src_v1 = (float)(gm->atlas_y + gm->atlas_h) / (float)fa->atlas_h;
-			sprite.tint[0] = sprite.tint[1] = sprite.tint[2] = sprite.tint[3] = 1.0f;
-			sprite.blend = AERON_BLIT2D_BLEND_PMA;
-			sprite.filter = AERON_BLIT2D_FILTER_LINEAR;
-			AeronDrawList_AddSprite(g->title_bake_list, &sprite);
-
-			pen_x_atlas += (float)gm->advance;
-			right_edge_atlas = pen_x_atlas;
-			pen_x_atlas += space_between_atlas;
-		}
-
+		const float right_edge_atlas = TieScene2dText_BakeTitleLine(g, fa, L->text, next_slot_y);
 		if (right_edge_atlas <= 0.0f)
 			continue; /* no glyphs rendered */
 
@@ -438,11 +565,10 @@ bool TieScene2dTextRenderer_PrepTitleCrawl(TieScene2dTextRenderer* g, AeronComma
 	}
 	g->slot_count = slot;
 
-	if (!AeronDrawList_Prepare(g->title_bake_list, cmd)) {
+	if (!TieScene2dText_FinishTitleBake(g, cmd)) {
 		Aeron_RequestFatalRendererError("title crawl draw-list preparation");
 		return false;
 	}
-	AeronDrawList_Render(g->title_bake_list, cmd);
 
 	/* Capture scene identity + start time. From now on the application
 	 * scrolls independently of tie_core. */
@@ -455,6 +581,41 @@ bool TieScene2dTextRenderer_PrepTitleCrawl(TieScene2dTextRenderer* g, AeronComma
 	return true;
 }
 
+/* Draws "A long time ago..." where the game shows its picture of it (DELT
+ * `along`), as wide as that one, and with its lines on the same rows. */
+static void TieScene2dText_RecordTitlePhrase(const TieScene2dTextRenderer* g, AeronDrawList2D* list,
+											 const TieScene2dViewportTransform* vx, const TieSnapshot* snap) {
+	static const float baselines[TITLE_PHRASE_LINES] = { 16.0f, 48.0f };
+	const TieActor2DState* picture = NULL;
+	for (int i = 0; i < (int)snap->actor_2D_count && !picture; i++) {
+		const TieActor2DState* a = &snap->actors_2D[i];
+		if ((a->flags & ACTOR2D_VISIBLE) && strncmp(a->res_name, "along", 8) == 0)
+			picture = a;
+	}
+	if (!picture || g->phrase[0].pen_atlas_w <= 2 * TITLE_LINE_PAD)
+		return;
+	const float scale = (float)picture->w * 9.0f / (float)(g->phrase[0].pen_atlas_w - 2 * TITLE_LINE_PAD);
+	for (int i = 0; i < TITLE_PHRASE_LINES; i++) {
+		const TieScene2dTextTitleCrawlSlot* s = &g->phrase[i];
+		const float x = (float)picture->x - (float)TITLE_LINE_PAD / 9.0f * scale;
+		const float y = (float)picture->y + baselines[i] - (float)TITLE_LINE_BASELINE / 10.8f * scale;
+		AeronDrawList_AddSprite(list, &(AeronDrawList2DSprite) {
+										  .texture = g->title_texture,
+										  .dst_x = (float)vx->region_x + x * vx->scale_x,
+										  .dst_y = (float)vx->region_y + y * vx->scale_y,
+										  .dst_w = (float)s->pen_atlas_w / 9.0f * scale * vx->scale_x,
+										  .dst_h = (float)s->strip_atlas_h / 10.8f * scale * vx->scale_y,
+										  .src_v0 = (float)s->slot_y_atlas / (float)g->title_rt_h,
+										  .src_u1 = (float)s->pen_atlas_w / (float)g->title_rt_w,
+										  .src_v1 = (float)(s->slot_y_atlas + s->strip_atlas_h) / (float)g->title_rt_h,
+										  .tint = { TieScene2dSrgb_ByteToLinear(75), TieScene2dSrgb_ByteToLinear(178),
+													TieScene2dSrgb_ByteToLinear(215), 1.0f },
+										  .blend = AERON_BLIT2D_BLEND_PMA,
+										  .filter = AERON_BLIT2D_FILTER_LINEAR,
+									  });
+	}
+}
+
 void TieScene2dTextRenderer_RecordTitleCrawl(TieScene2dTextRenderer* g, AeronDrawList2D* list, int viewport_w,
 											 int viewport_h, const TieSnapshot* snap,
 											 const uint32_t* palette) {
@@ -463,7 +624,7 @@ void TieScene2dTextRenderer_RecordTitleCrawl(TieScene2dTextRenderer* g, AeronDra
 	 * y from elapsed wall time (independent of tie_core's per-frame
 	 * state) and blits each visible slot as a single trapezoidal
 	 * quad with projective `position.w`. */
-	if (!g || !list || !palette || !snap || !g->title_rt || g->slot_count <= 0)
+	if (!g || !list || !palette || !snap || !g->title_texture || g->slot_count <= 0)
 		return;
 	if (viewport_w <= 0 || viewport_h <= 0)
 		return;
@@ -484,6 +645,7 @@ void TieScene2dTextRenderer_RecordTitleCrawl(TieScene2dTextRenderer* g, AeronDra
 
 	TieScene2dViewportTransform vx;
 	TieScene2dViewport_ComputeXform(viewport_w, viewport_h, &vx);
+	TieScene2dText_RecordTitlePhrase(g, list, &vx, snap);
 
 	const float atlas_scale_x = 9.0f;
 	const float inv_rt_w = 1.0f / (float)g->title_rt_w;
@@ -604,7 +766,7 @@ void TieScene2dTextRenderer_RecordTitleCrawl(TieScene2dTextRenderer* g, AeronDra
 		 * rectangle (full bottom width × strip height); top corners
 		 * shift inward via trap. */
 		AeronDrawList2DSprite sprite = { 0 };
-		sprite.texture = Aeron_RenderTargetGetTexture(g->title_rt);
+		sprite.texture = g->title_texture;
 		sprite.dst_x = bot_left_vp;
 		sprite.dst_y = top_y_vp;
 		sprite.dst_w = bot_right_vp - bot_left_vp;
@@ -616,29 +778,29 @@ void TieScene2dTextRenderer_RecordTitleCrawl(TieScene2dTextRenderer* g, AeronDra
 
 		/* Per-line tint. Default path replicates the binary's palette
 		 * ramp at the strip mid-row: color_index = ((mid_y-40)>>1)+96,
-		 * clamped to >= 96. base_color (the engine's end-of-scene
-		 * fade) isn't tracked here. Override path uses the
-		 * application-supplied (r,g,b) scaled by the same depth ramp so
-		 * lines closer to the camera stay brighter. */
+		 * clamped to >= 96, minus the engine's end-of-scene fade.
+		 * Override path uses the application-supplied (r,g,b). */
 		float mid_y_c = top_y_c + 0.5f * strip_h_c;
 		float tr, tg, tb;
 		float ta = 1.0f;
 		if (g->crawl_tint_override) {
-			/* Linear depth fade: fully invisible at the y=40
-			 * vanishing point, full override color at y=200. Matches
-			 * the binary's palette ramp behaviour, where index 96
-			 * (the floor of ((mid_y-40)>>1)+96) is near-black in the
-			 * title palette. */
-			float k = (mid_y_c - 40.0f) / 160.0f;
+			/* As in the films, a line keeps its full color on most of
+			 * its way and fades out near the y=40 vanishing point. At
+			 * the end of the scene the engine darkens the lines by 34
+			 * steps before it clears them. */
+			const float left = 1.0f - (float)snap->title_crawl_fade / 34.0f;
+			float k = (mid_y_c - 40.0f) / 70.0f;
 			if (k < 0.0f)
 				k = 0.0f;
 			if (k > 1.0f)
 				k = 1.0f;
-			tr = g->crawl_tint_r * k;
-			tg = g->crawl_tint_g * k;
-			tb = g->crawl_tint_b * k;
+			/* The line turns transparent, so the stars behind it show. */
+			ta = k * TieScene2dSrgb_ToLinear(left > 0.0f ? left : 0.0f);
+			tr = g->crawl_tint_r;
+			tg = g->crawl_tint_g;
+			tb = g->crawl_tint_b;
 		} else {
-			int color = ((int)(mid_y_c - 40.0f) >> 1) + 96;
+			int color = ((int)(mid_y_c - 40.0f) >> 1) + 96 - (int)snap->title_crawl_fade;
 			if (color < 96)
 				color = 96;
 			if (color > 255)

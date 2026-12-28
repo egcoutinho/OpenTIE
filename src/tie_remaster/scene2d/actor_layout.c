@@ -2,6 +2,7 @@
 
 #include "tie_remaster/scene2d/actor_layout.h"
 #include "tie_remaster/scene2d/manifest_expr.h"
+#include "tie_remaster/scene2d/srgb_math.h"
 
 #include <math.h>
 #include <string.h>
@@ -61,7 +62,9 @@ static void TieScene2dActors_ApplyAnchor(TieScene2dAnchor anchor, float ref_x, f
  *   out.a   = sample.a   * tint.a
  * For a fade by progress `t in [0,1]`:
  *   tint.rgb = 1 - t,   tint.a = 1
- *   bias.rgb = target * t   (PMA for the alpha-weighted bias). */
+ *   bias.rgb = target * t   (PMA for the alpha-weighted bias).
+ * The game fades the numbers of its colors, which are sRGB, and the shader
+ * works with linear light, so both are converted. */
 static void TieScene2dActors_ComputeFade(const TieScene2dActorEntry* e, int cur_cel, TieScene2dRgba* out_tint,
 										 TieScene2dRgba* out_bias) {
 	*out_tint = (TieScene2dRgba) { 1.0f, 1.0f, 1.0f, 1.0f };
@@ -78,10 +81,10 @@ static void TieScene2dActors_ComputeFade(const TieScene2dActorEntry* e, int cur_
 		t = 1.0f;
 	else
 		t = (float)(cur_cel - e->fade_from_cel) / (float)span;
-	out_tint->r = out_tint->g = out_tint->b = 1.0f - t;
-	out_bias->r = ((float)e->fade_to_r / 255.0f) * t;
-	out_bias->g = ((float)e->fade_to_g / 255.0f) * t;
-	out_bias->b = ((float)e->fade_to_b / 255.0f) * t;
+	out_tint->r = out_tint->g = out_tint->b = TieScene2dSrgb_ToLinear(1.0f - t);
+	out_bias->r = TieScene2dSrgb_ByteToLinear(e->fade_to_r) * (1.0f - out_tint->r);
+	out_bias->g = TieScene2dSrgb_ByteToLinear(e->fade_to_g) * (1.0f - out_tint->g);
+	out_bias->b = TieScene2dSrgb_ByteToLinear(e->fade_to_b) * (1.0f - out_tint->b);
 }
 
 static inline TieScene2dUvRect TieScene2dActors_RectToUv(float x, float y, float w, float h, float tex_w,

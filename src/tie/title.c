@@ -329,6 +329,9 @@ static void title_end_View(int32_t time) {
 	/* Fade out: increment base_color every other frame after time 620 */
 	if (film_time >= TIE_FRONTEND_EDITION(620, 624) && (film_time & 1))
 		base_color++;
+#ifdef TIE_MODERN
+	TieTitleSnapshot_SetFade(base_color);
+#endif
 
 	/* Time 689: clear all lines before loop */
 	if (film_time == TIE_FRONTEND_EDITION(689, 693)) {

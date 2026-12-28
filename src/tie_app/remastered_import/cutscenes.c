@@ -36,7 +36,8 @@ enum {
  * film's file. A film can take pieces from a second file. `glow` is how far the glows of the film move the colors
  * below them. The video scenes have their frames in ASTREAM. The scenes with `lights` make some colors blink. In the ones
  * with `choices`, the game leaves out the tattoos that the player doesn't have yet. The LucasArts logo, "logo_f", isn't
- * here on purpose: it stays original. */
+ * here on purpose: it stays original. `title` is the scene with the opening's text, which has no film: the game moves its
+ * pieces itself (tie/title.c). */
 static const struct CutsceneFilm {
 	const char* file;
 	const char* name;
@@ -47,7 +48,9 @@ static const struct CutsceneFilm {
 	bool lights;
 	bool choices;
 	bool opening; /* it plays before the registration screen */
+	bool title;
 } kFilms[] = {
+	{ .file = "TITLE", .name = "title", .opening = true, .title = true },
 	{ .file = "STARDEST", .name = "stard_f", .video = "OS1-V3", .opening = true },
 	{ .file = "CITY", .name = "city1_f", .lights = true, .opening = true },
 	{ .file = "EMPEROR", .name = "emp1_f", .opening = true },
@@ -804,8 +807,7 @@ static void WriteActor(const Import* import, TextBuffer* text, const FilmActor* 
 	}
 }
 
-static void WriteManifest(const Import* import, TextBuffer* text, const struct CutsceneFilm* film,
-						  const FilmActor* actors, const ActorPlan* plans, int count) {
+static void StartManifest(TextBuffer* text, const struct CutsceneFilm* film) {
 	TextAppend(text,
 			   "# Written by the OpenTIE Remastered importer. Do not edit.\n"
 			   "complete: true\n"
@@ -813,6 +815,11 @@ static void WriteManifest(const Import* import, TextBuffer* text, const struct C
 			   SCREEN_WIDTH, SCREEN_HEIGHT);
 	if (film->opening)
 		TextAppend(text, "opening: true\n");
+}
+
+static void WriteManifest(const Import* import, TextBuffer* text, const struct CutsceneFilm* film,
+						  const FilmActor* actors, const ActorPlan* plans, int count) {
+	StartManifest(text, film);
 	if (film->video)
 		TextAppend(text, "video: \"%s/cutscenes/%s\"\n", film->file, film->video);
 	bool any = false;
@@ -925,6 +932,47 @@ static bool PlayFilm(Import* import, FilmPlan* plan, const struct CutsceneFilm* 
 	return !film->video || video->shown > 0;
 }
 
+/* Plans the scene with the opening's text: its stars and the logo, which fades to black in the cels before the text
+ * comes. The game draws the letters in HD itself (tie_remaster/scene2d/text.c), and with them "A long time ago...", in
+ * place of the picture `along`. Returns false when that picture isn't the English one, or the art isn't all there. */
+static bool PlanTitle(Import* import, FilmPlan* plan, const struct CutsceneFilm* film, const LfdArchive* const* files,
+					  const int* archives, int archive_count) {
+	const uint32_t picture = TIE_FOURCC('D', 'E', 'L', 'T');
+	const int stars = FindPiece(import, archives, archive_count, picture, "stars");
+	const int logo = FindPiece(import, archives, archive_count, picture, "starwars");
+	const int along = FindPiece(import, archives, archive_count, picture, "along");
+	Palette palette;
+	palette_black(&palette);
+	bool title = false, standard = false;
+	for (int i = 0; i < archive_count; ++i) {
+		title |= LfdArt_OverlayPalette(&palette, files[i], "title");
+		standard |= LfdArt_OverlayPalette(&palette, files[i], "standard");
+	}
+	if (!title || !standard || stars < 0 || logo < 0 || along < 0 || !import->pieces[stars].states ||
+		!import->pieces[logo].states || !import->pieces[along].states)
+		return false;
+	const LfdPicture* phrase = &import->pieces[along].pictures[0];
+	if (phrase->width != 180 || phrase->height != 52 || import->pieces[along].uses[66] != 546)
+		return false;
+	FilmPalette colors;
+	for (int i = 0; i < 256 * 3; ++i)
+		colors.rgb[i / 3][i % 3] = palette.rgba[i / 3][i % 3] >> 2;
+	const int stars_look = FindLook(import, stars, &colors);
+	const int logo_look = FindLook(import, logo, &colors);
+	NeedState(import, plan, stars_look, 0);
+	NeedState(import, plan, logo_look, 0);
+	if (import->out_of_memory)
+		return false;
+	StartManifest(&plan->manifest, film);
+	TextAppend(&plan->manifest,
+			   "actors:\n"
+			   "  stars:\n    filter: linear\n    sprite: \"%s.ktx2\"\n"
+			   "  starwars:\n    filter: linear\n    sprite: \"%s.ktx2\"\n    fade: { from_cel: 85, to_cel: 101 }\n"
+			   "  along:\n    hide: true\n",
+			   import->looks[stars_look].name, import->looks[logo_look].name);
+	return true;
+}
+
 static void PlanFilm(Import* import, int index) {
 	const struct CutsceneFilm* film = &kFilms[index];
 	FilmPlan* plan = &import->films[index];
@@ -937,6 +985,12 @@ static void PlanFilm(Import* import, int index) {
 			files[archive_count] = &import->archives[archive].file;
 			archives[archive_count++] = archive;
 		}
+	}
+	if (film->title) {
+		plan->ready = PlanTitle(import, plan, film, files, archives, archive_count);
+		if (!plan->ready && !import->out_of_memory)
+			Aeron_LogWarn("tie.remastered", "The opening's text keeps the original art: the installation has another one");
+		return;
 	}
 	FilmScript* script = FilmScript_Open(files, archive_count, film->name);
 	Video video = { 0 };

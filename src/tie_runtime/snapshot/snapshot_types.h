@@ -1027,6 +1027,7 @@ typedef struct TieSnapshot {
 	uint16_t ui_text_count;
 	uint16_t paint_cmd_count;
 	uint16_t title_crawl_count;
+	uint16_t title_crawl_fade; /* palette steps that the end of the scene darkens the lines by */
 	/* Total per-craft component records in this snapshot.
 	 * Indexed by TieFlightObjectState.component_start/count. */
 	uint16_t flight_component_count;

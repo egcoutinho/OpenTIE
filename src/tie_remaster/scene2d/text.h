@@ -43,6 +43,10 @@ bool TieScene2dTextRenderer_LoadFontVfs(TieScene2dTextRenderer* g, AeronCommandB
 /* Loads the font of the options window in place of the game's main font. */
 bool TieScene2dTextRenderer_LoadMenuFont(TieScene2dTextRenderer* g, AeronCommandBuffer* cmd);
 
+/* Loads the font of the restored opening: the rising text, in the yellow of
+ * the films, and "A long time ago...". */
+bool TieScene2dTextRenderer_LoadTitleFont(TieScene2dTextRenderer* g, AeronCommandBuffer* cmd);
+
 /* Records Landru text in the canonical VGA coordinate space. */
 void TieScene2dTextRenderer_Record(TieScene2dTextRenderer* g, AeronDrawList2D* list, int viewport_w,
 								   int viewport_h, const TieUIText* texts, int text_count,
@@ -76,8 +80,7 @@ void TieScene2dTextRenderer_RecordTitleCrawl(TieScene2dTextRenderer* g, AeronDra
 
 /* Override the title-crawl tint. When `active` is true the binary's
  * per-line palette ramp is bypassed and each line is tinted with
- * (r, g, b), scaled by a depth-based brightness factor that keeps the
- * binary's near-bright / far-dim perspective cue. Channel values are
+ * (r, g, b), which fades out in the distance. Channel values are
  * linear-RGB in [0, 1]. Pass `active=false` to fall back to the
  * palette ramp; the (r, g, b) values are ignored in that case. */
 void TieScene2dTextRenderer_SetCrawlTint(TieScene2dTextRenderer* g, bool active, float r, float green,

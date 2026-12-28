@@ -6,8 +6,16 @@
 #include <string.h>
 
 static int16_t initial_y[TITLE_MAX_LINES];
+static int16_t fade_steps;
 
-void TieTitleSnapshot_Reset(void) { memset(initial_y, 0, sizeof initial_y); }
+void TieTitleSnapshot_Reset(void) {
+	memset(initial_y, 0, sizeof initial_y);
+	fade_steps = 0;
+}
+
+void TieTitleSnapshot_SetFade(int16_t steps) { fade_steps = steps; }
+
+int16_t TieTitleSnapshot_Fade(void) { return fade_steps; }
 
 void TieTitleSnapshot_SetOrigin(int index, int16_t y) {
 	if ((unsigned)index < TITLE_MAX_LINES)

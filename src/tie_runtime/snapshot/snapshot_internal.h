@@ -32,6 +32,7 @@ TieDraw2D* TieSnapshotBuilder_AllocDraw2D(void);
 TieUIText* TieSnapshotBuilder_AllocUIText(void);
 TiePaintCmd* TieSnapshotBuilder_AllocPaintCmd(void);
 TieTitleCrawlLine* TieSnapshotBuilder_AllocTitleCrawlLine(void);
+void TieSnapshotBuilder_SetTitleCrawlFade(uint16_t steps);
 
 /* Header mutator — emitter writes scalar fields directly. */
 TieMapHeader* TieSnapshotBuilder_MapMut(void);

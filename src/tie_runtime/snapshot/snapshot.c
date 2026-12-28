@@ -172,6 +172,7 @@ void TieSnapshotBuilder_BeginTick(void) {
 	slot->header.ui_text_count = 0;
 	slot->header.paint_cmd_count = 0;
 	slot->header.title_crawl_count = 0;
+	slot->header.title_crawl_fade = 0;
 	slot->header.flight_component_count = 0;
 	slot->header.billboard_count = 0;
 	slot->header.hyperstar_count = 0;
@@ -444,6 +445,8 @@ TiePaintCmd* TieSnapshotBuilder_AllocPaintCmd(void) {
 	slot->header.paint_cmd_count++;
 	return out;
 }
+
+void TieSnapshotBuilder_SetTitleCrawlFade(uint16_t steps) { s_slots[s_cur].header.title_crawl_fade = steps; }
 
 TieTitleCrawlLine* TieSnapshotBuilder_AllocTitleCrawlLine(void) {
 	TieSnapshotSlot* slot = &s_slots[s_cur];

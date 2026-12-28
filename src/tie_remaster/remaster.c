@@ -797,6 +797,10 @@ static bool TieRemaster_PrepareScreens(void) {
 		scene->draw_list = TieRemaster_CreateScene2dDrawList();
 	if (ready)
 		scene->screens_text = TieScene2dTextRenderer_Init(cmd, TIE_REMASTER_2D_RT_FORMAT, NULL);
+	if (scene->screens_text && !TieScene2dTextRenderer_LoadTitleFont(scene->screens_text, cmd)) {
+		Aeron_LogWarn("tie.remastered", "cannot load the font of the opening's text; the original scene shows");
+		TieScene2dCutscene_RejectBundle(scene->cutscene, "TITLE", "title");
+	}
 	if (scene->screens_text && !TieScene2dTextRenderer_LoadMenuFont(scene->screens_text, cmd)) {
 		Aeron_LogWarn("tie.remastered", "cannot load the font of the restored screens; the original ones show");
 		ready = false;
@@ -860,7 +864,9 @@ static bool TieRemaster_FrameFilm(const TieSnapshot* snapshot) {
 	int cel = 0;
 	const char *lfd = NULL, *film = NULL;
 	(void)TieRemasterSnapshot_BuildActorViews(views, 256, &cel, &lfd, &film);
-	if (snapshot->fade.freeze_overlay || cel == 0) {
+	/* The scene with the opening's text has no film, and its first cel is 0. */
+	const bool started = cel != 0 || snapshot->title_crawl_count > 0;
+	if (snapshot->fade.freeze_overlay || !started) {
 		scene->picture_fading = scene->picture_shown;
 		return scene->picture_shown && TieRemaster_ReconcileScene2dSizeOnly();
 	}

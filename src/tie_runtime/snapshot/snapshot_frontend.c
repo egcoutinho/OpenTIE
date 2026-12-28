@@ -42,6 +42,7 @@ void TieFrontendSnapshot_CaptureTitle(void) {
 		return;
 	TieSnapshotBuilder_SetSceneClock(xview_Get_View_Time(), xtimer_Frame_Progress(),
 									 xtimer_Frame_Period_Us());
+	TieSnapshotBuilder_SetTitleCrawlFade((uint16_t)TieTitleSnapshot_Fade());
 	for (int index = 0; index < count; ++index) {
 		TieTitleCrawlLine* output = TieSnapshotBuilder_AllocTitleCrawlLine();
 		if (!output)

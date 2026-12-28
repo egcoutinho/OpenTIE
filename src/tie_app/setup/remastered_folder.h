@@ -37,7 +37,7 @@
 #define TIE_REMASTER_BOLTS_VERSION 1
 #define TIE_REMASTER_SOUNDS_VERSION 1
 #define TIE_REMASTER_SCREENS_VERSION 2
-#define TIE_REMASTER_CUTSCENES_VERSION 3
+#define TIE_REMASTER_CUTSCENES_VERSION 4
 
 /* What a folder holds. */
 typedef enum TieRemasterStatus {
