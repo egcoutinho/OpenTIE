@@ -34,8 +34,8 @@ and adaptive iMUSE soundtrack with the 1998 flight simulation and 3D assets.
 Remastered is a separate game mode that runs on top of the original game.
 Gameplay, missions, and rules are unchanged, including the optional objectives
 of the Secret Order missions. Only the presentation changes, using assets
-imported from TFTC-C where they exist and falling back to the TIE98 originals
-everywhere else.
+imported from [TFTC-C](https://sites.google.com/view/tie-fighter-total-conversion) 
+where they exist and falling back to the TIE98 originals everywhere else.
 
 | Classic | Remastered |
 |---|---|
