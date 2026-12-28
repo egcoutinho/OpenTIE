@@ -40,6 +40,9 @@ bool TieScene2dTextRenderer_LoadFontVfs(TieScene2dTextRenderer* g, AeronCommandB
 										AeronVfs* vfs, AeronVfsRoot root, const char* atlas_basename,
 										size_t maximum_file_size);
 
+/* Loads the font of the options window in place of the game's main font. */
+bool TieScene2dTextRenderer_LoadMenuFont(TieScene2dTextRenderer* g, AeronCommandBuffer* cmd);
+
 /* Records Landru text in the canonical VGA coordinate space. */
 void TieScene2dTextRenderer_Record(TieScene2dTextRenderer* g, AeronDrawList2D* list, int viewport_w,
 								   int viewport_h, const TieUIText* texts, int text_count,

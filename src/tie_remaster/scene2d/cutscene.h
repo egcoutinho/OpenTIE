@@ -33,6 +33,21 @@ TieScene2dCutscene* TieScene2dCutscene_InitVfs(AeronVfs* vfs, AeronVfsRoot root,
 
 void TieScene2dCutscene_Shutdown(TieScene2dCutscene* g);
 
+/* Chooses the frame of the film's video to draw under the actors, counted from
+ * 0; -1 draws none. Only a film whose manifest names a video uses it. */
+void TieScene2dCutscene_SetVideoFrame(TieScene2dCutscene* g, int frame);
+
+/* Lets go of the textures of the film that ended. The caller must not have a
+ * recorded list that still uses them. */
+void TieScene2dCutscene_DropTextures(TieScene2dCutscene* g);
+
+/* The film can't be drawn whole: the original one shows from now on. */
+void TieScene2dCutscene_RejectBundle(TieScene2dCutscene* g, const char* lfd_basename, const char* film_name);
+
+/* Whether the film is one of those before the registration screen. */
+bool TieScene2dCutscene_BundleIsOpening(const TieScene2dCutscene* g, const char* lfd_basename,
+										const char* film_name);
+
 /* Borrowed accessors for sibling modules that need to share the
  * texture cache, asset root, and manifest data (e.g. map walks
  * the active bundle for the brief-map's manifest-driven asset
@@ -96,7 +111,8 @@ bool TieScene2dCutscene_ActorHasManifest(const TieScene2dCutscene* g, const char
  * texture is loaded + uploaded. Issues copy passes on `cmd`. The
  * caller MUST NOT have an active render or copy pass at call time.
  * No-op when the (lfd, film) tuple has no complete bundle. Returns
- * whether every visible actor that isn't hidden has its texture. */
+ * whether every visible actor that isn't hidden has its texture, and
+ * the video its frame. */
 bool TieScene2dCutscene_PrepUploads(TieScene2dCutscene* g, AeronCommandBuffer* cmd, const char* lfd_basename,
 									const char* film_name, int cur_cel, const TieScene2dActorView* actors,
 									int actor_count);

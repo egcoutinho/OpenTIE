@@ -7,7 +7,6 @@
  * (RESOURCE/TALK.LFD, which is the same in TIE95 and TIE98):
  *
  *   screens/
- *     fonts/font8.png, .fnt              the game's own letters, enlarged
  *     TALK/sprites/<film>.ktx2           a whole screen at 1280x800
  *     TALK/atlas/<film>_<part>/frame_NN.ktx2   what moves on it
  *     TALK/films/<film>/manifest.yaml    what tie_remaster/scene2d reads

@@ -4,5 +4,6 @@
 void TieFrontendSnapshot_CaptureText(void);
 void TieFrontendSnapshot_CaptureTitle(void);
 void TieFrontendSnapshot_CaptureLogo(void);
+void TieFrontendSnapshot_CaptureFilmState(void);
 
 #endif

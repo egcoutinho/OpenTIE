@@ -25,6 +25,7 @@
 #include "xwau_sound_banks.h"
 
 #include "tie_app/remastered_import/cockpit_names.h"
+#include "tie_app/remastered_import/cutscenes.h"
 #include "tie_app/remastered_import/reuse.h"
 #include "tie_app/remastered_import/screens.h"
 #include "tie_remaster/flight/remastered_bolt_table.h"
@@ -34,6 +35,7 @@
 #include <aeron/log.h>
 #include <aeron/paths.h>
 #include <aeron/sync.h>
+#include <aeron/time.h>
 
 #include <SDL3/SDL_filesystem.h>
 
@@ -1793,9 +1795,9 @@ static bool ScreensCancelled(void* context) { return Cancelled(context); }
 
 /* Restores the screens of the dialogues from the art of an original installation, or keeps the ones that `current`, the
  * import in use, already has. Returns how many there are; without them the original screens stay, so this never stops
- * the import. */
+ * the import. The cutscenes share the folder, so they are kept with the screens, and `cutscenes` gets how many. */
 static int ImportScreens(const TieRemasterImportOptions* options, const char* target, const char* current, int jobs,
-						 TieRemasterImportProgress* progress) {
+						 TieRemasterImportProgress* progress, int* cutscenes) {
 	const char* const games[] = { options->tie95, options->tie98 };
 	const ScreensProgress follow = { progress, StartScreens, StepScreens, ScreensCancelled };
 	char dir[TIE_REMASTER_PATH_MAX], path[TIE_REMASTER_PATH_MAX], problem[TIE_REMASTER_PATH_MAX + 128];
@@ -1804,9 +1806,12 @@ static int ImportScreens(const TieRemasterImportOptions* options, const char* ta
 		return 0;
 	RemoveTree(dir); /* what an import that stopped here left */
 	const int kept = current ? TieRemasterFolder_Screens(current) : 0;
-	if (kept && PathFormat(path, sizeof path, "%s/screens", current)) {
-		if (TieRemasterReuse_Copy(path, dir))
+	const int kept_cutscenes = current ? TieRemasterFolder_Cutscenes(current) : 0;
+	if (kept && kept_cutscenes && PathFormat(path, sizeof path, "%s/screens", current)) {
+		if (TieRemasterReuse_Copy(path, dir)) {
+			*cutscenes = kept_cutscenes;
 			return kept;
+		}
 		RemoveTree(dir);
 	}
 	snprintf(problem, sizeof problem, "the folder of the original game isn't set");
@@ -1824,8 +1829,41 @@ static int ImportScreens(const TieRemasterImportOptions* options, const char* ta
 	return 0;
 }
 
+static void StartCutscenes(void* context, int images) { SetPhase(context, TIE_REMASTER_PHASE_CUTSCENES, images); }
+
+/* Restores the cutscenes. Returns how many there are; without them the original ones play, so this never stops the
+ * import either. `failed` gets how many could not be made. */
+static int ImportCutscenes(const TieRemasterImportOptions* options, const char* target,
+						   TieRemasterImportProgress* progress, int* failed) {
+	const char* const games[] = { options->tie95, options->tie98 };
+	const ScreensProgress follow = { progress, StartCutscenes, StepScreens, ScreensCancelled };
+	const uint64_t started = Aeron_NowUs();
+	char dir[TIE_REMASTER_PATH_MAX], path[TIE_REMASTER_PATH_MAX];
+	char problem[TIE_REMASTER_PATH_MAX + 128] = "the folder of the original game isn't set";
+	SetPhase(progress, TIE_REMASTER_PHASE_CUTSCENES, 0);
+	if (!PathFormat(dir, sizeof dir, "%s/screens", target))
+		return 0;
+	if (!cnn_network_path(TIE_REMASTER_SCREEN_WEIGHTS, path, sizeof path)) {
+		Aeron_LogWarn("tie.remastered", "The cutscenes keep their original art: " TIE_REMASTER_SCREEN_WEIGHTS " is missing");
+		return 0;
+	}
+	const int jobs = options->jobs > 0 ? options->jobs : Aeron_CpuThreadCount();
+	for (size_t i = 0; i < sizeof games / sizeof games[0] && !Cancelled(progress); ++i) {
+		const int made = games[i][0] ? Cutscenes_Import(games[i], path, dir, jobs, &follow, failed, problem, sizeof problem) : 0;
+		if (made) {
+			Aeron_LogInfo("tie.remastered", "%d cutscenes restored in %.0f s", made,
+						  (double)(Aeron_NowUs() - started) / 1000000.0);
+			return made;
+		}
+	}
+	if (!Cancelled(progress))
+		Aeron_LogWarn("tie.remastered", "The cutscenes keep their original art: %s", problem);
+	return 0;
+}
+
 static bool WriteManifest(const char* target, const char* source, int music, int cubes, int missions, int clips,
-						  int cockpits, int ships, int sounds, int screens, TieRemasterImportProgress* progress) {
+						  int cockpits, int ships, int sounds, int screens, int cutscenes, int failed_cutscenes,
+						  TieRemasterImportProgress* progress) {
 	char path[TIE_REMASTER_PATH_MAX], text[2 * TIE_REMASTER_PATH_MAX + 512], quoted[2 * TIE_REMASTER_PATH_MAX];
 	char date[32];
 	const time_t now = time(NULL);
@@ -1847,11 +1885,14 @@ static bool WriteManifest(const char* target, const char* source, int music, int
 								"cockpit_version: %d\ncockpits: %d\n"
 								"ships_version: %d\nships: %d\nbolts_version: %d\n"
 								"sounds_version: %d\nsound_files: %d\n"
-								"screens_version: %d\nscreens: %d\n",
+								"screens_version: %d\nscreens: %d\n"
+								"cutscenes_version: %d\ncutscenes: %d\n",
 								TIE_REMASTER_FORMAT, date, quoted, TIE_REMASTER_SKY_VERSION, music, cubes, missions,
 								TIE_REMASTER_EXPLOSIONS_VERSION, clips, TIE_REMASTER_COCKPIT_VERSION, cockpits,
 								TIE_REMASTER_SHIPS_VERSION, ships, TIE_REMASTER_BOLTS_VERSION,
-								TIE_REMASTER_SOUNDS_VERSION, sounds, TIE_REMASTER_SCREENS_VERSION, screens);
+								TIE_REMASTER_SOUNDS_VERSION, sounds, TIE_REMASTER_SCREENS_VERSION, screens,
+								failed_cutscenes ? 0 : TIE_REMASTER_CUTSCENES_VERSION, /* 0: the next import tries again */
+								cutscenes);
 	if (!PathFormat(path, sizeof path, "%s/%s", target, TIE_REMASTER_MANIFEST) || length <= 0 ||
 		(size_t)length >= sizeof text || !WriteWholeFile(path, text, (size_t)length))
 		return Fail(progress, "Could not write %s.", path);
@@ -1870,7 +1911,8 @@ const char* TieRemasterImport_PhaseName(TieRemasterImportPhase phase) {
 																  "Converting skyboxes", "Converting explosions",
 																  "Converting ships", "Converting cockpits",
 																  "Computing the cockpit light", "Importing sounds",
-																  "Restoring the dialogue screens", "Finishing" };
+																  "Restoring the dialogue screens", "Restoring the cutscenes",
+																  "Finishing" };
 	return (unsigned)phase < TIE_REMASTER_PHASE_COUNT ? names[phase] : "";
 }
 
@@ -1883,6 +1925,7 @@ typedef struct BesideParts {
 	TieRemasterImportProgress* progress; /* their own */
 	int jobs;
 	int cubes, listed, skipped, clips, sounds, screens;
+	int cutscenes; /* how many were kept from the import in use */
 	bool ok;
 } BesideParts;
 
@@ -1899,7 +1942,8 @@ static int MakeBesideParts(void* user) {
 	if (parts->ok && !Cancelled(progress))
 		parts->ok = ImportSounds(options->source, parts->target, progress, &parts->sounds);
 	if (parts->ok && !Cancelled(progress))
-		parts->screens = ImportScreens(options, parts->target, parts->current, parts->jobs, progress);
+		parts->screens =
+			ImportScreens(options, parts->target, parts->current, parts->jobs, progress, &parts->cutscenes);
 	if (!parts->ok)
 		Aeron_AtomicStore(&progress->cancel, 1); /* stops the light */
 	SetPhase(progress, TIE_REMASTER_PHASE_CHECK, 0);
@@ -1962,11 +2006,14 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 		ok = ImportCockpits(options->source, target, progress, &cockpits);
 	if (ok && !Cancelled(progress))
 		ok = ImportLightAndBesideParts(&beside, progress);
+	int cutscenes = beside.cutscenes, failed_cutscenes = 0;
+	if (ok && !cutscenes && !Cancelled(progress)) /* after the light: both need the GPU */
+		cutscenes = ImportCutscenes(options, target, progress, &failed_cutscenes);
 	if (ok && !Cancelled(progress)) {
 		SetPhase(progress, TIE_REMASTER_PHASE_FINISH, 1);
 		TieRemasterReuse_Save(reuse, target);
 		ok = WriteManifest(target, options->source, music, beside.cubes, beside.listed, beside.clips, cockpits, ships,
-						   beside.sounds, beside.screens, progress);
+						   beside.sounds, beside.screens, cutscenes, failed_cutscenes, progress);
 		Step(progress);
 	}
 	if (!ok) {
@@ -1984,10 +2031,10 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	result = TIE_REMASTER_IMPORT_OK;
 	snprintf(progress->message, sizeof progress->message,
 			 "Imported %d music files, %d skyboxes for %d missions%s, %d explosions, %d cockpits, %d ships, "
-			 "%d sounds and %d dialogue screens%s.",
+			 "%d sounds, %d dialogue screens and %d cutscenes%s.",
 			 music, beside.cubes, beside.listed, beside.skipped ? " (the rest keep the original sky)" : "", beside.clips,
-			 cockpits, ships, beside.sounds, beside.screens,
-			 beside.screens ? "" : " (they keep the original art, see the log)");
+			 cockpits, ships, beside.sounds, beside.screens, cutscenes,
+			 beside.screens && cutscenes && !failed_cutscenes ? "" : " (the rest keep the original art, see the log)");
 
 done:
 	TieRemasterReuse_Close(reuse);

@@ -183,7 +183,8 @@ static bool TieAppConfig_ValidateSchemaKeys(const AeronConfigFile* document, boo
 	VALIDATE_KEYS(document, "", warn, "version", "paths", "remastered", "audio", "ui", "frontend", "flight",
 				  "input", "video", "render", "pbr", "point_lights");
 	VALIDATE_KEYS(document, "paths", warn, "installations", "remastered");
-	VALIDATE_KEYS(document, "remastered", warn, "enabled", "cockpit_3d", "cockpit_sway", "speed_dust");
+	VALIDATE_KEYS(document, "remastered", warn, "enabled", "cockpit_3d", "cockpit_sway", "hd_opening",
+				  "speed_dust");
 	VALIDATE_KEYS(document, "remastered.speed_dust", warn, "brightness", "particles");
 	VALIDATE_KEYS(document, "paths.installations", warn, "tie95", "tie98", "tftc");
 	VALIDATE_KEYS(document, "audio", warn, "midi_backend", "music", "sb16_filter",
@@ -458,6 +459,7 @@ static bool TieAppConfig_ParseComplete(const AeronConfigFile* document,
 		!TieAppConfig_ReadBool(document, "remastered.cockpit_3d", &out->remastered_cockpit_3d, error,
 							   capacity) ||
 		!TieAppConfig_ReadBool(document, "remastered.cockpit_sway", &out->cockpit_head_sway, error, capacity) ||
+		!TieAppConfig_ReadBool(document, "remastered.hd_opening", &out->hd_opening, error, capacity) ||
 		!TieAppConfig_ReadFloat(document, "remastered.speed_dust.brightness", 0, 1, &out->speed_dust.brightness,
 								error, capacity) ||
 		!TieAppConfig_ReadInt(document, "remastered.speed_dust.particles", 0, TIE_DUST_MAX_PARTICLES,
@@ -843,6 +845,7 @@ void TieAppConfig_GetLiveFlightOptions(const TieAppConfig* config, TieAppLiveFli
 		.player_engine_sound_enabled = config->player_engine_sound_enabled,
 		.player_engine_sound_volume_percent = config->player_engine_sound_volume_percent,
 		.cockpit_head_sway = config->cockpit_head_sway,
+		.hd_opening = config->hd_opening,
 	};
 }
 
@@ -910,7 +913,8 @@ bool TieAppConfig_SetLiveFlightOptions(TieAppConfigState* state, const TieAppLiv
 		!AeronConfigFile_SetInt(candidate, "audio.player_engine_sound_volume_percent",
 								options->player_engine_sound_volume_percent, &aeron_error) ||
 		!AeronConfigFile_SetBool(candidate, "remastered.cockpit_sway", options->cockpit_head_sway,
-								 &aeron_error)) {
+								 &aeron_error) ||
+		!AeronConfigFile_SetBool(candidate, "remastered.hd_opening", options->hd_opening, &aeron_error)) {
 		AeronConfigFile_Destroy(candidate);
 		return TieAppConfig_LogAeronError(&aeron_error, error, capacity);
 	}

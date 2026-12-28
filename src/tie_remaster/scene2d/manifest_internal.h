@@ -54,6 +54,13 @@ typedef struct TieScene2dAssetVariant {
 	char yaml_path[1024]; /* atlas only */
 	AeronSpriteAtlas atlas;
 	bool atlas_loaded;
+	/* The game may draw an actor the original doesn't show at these cels. */
+	bool hidden;
+	/* While one palette becomes another, the picture of the next one is drawn
+	 * over this one with the opacity `mix`. Both are NULL and 0 otherwise. */
+	char next_name[64];
+	char* next_path;
+	float mix;
 } TieScene2dAssetVariant;
 
 typedef struct TieScene2dActorEntry {
@@ -171,6 +178,12 @@ typedef struct TieScene2dFilmBundle {
 	int extras_count;
 
 	char classic_region[64];
+
+	/* Folder of the frames (frame_%04d.jpg) of a film with a video in it,
+	 * drawn under the actors; empty without one. */
+	char video[64];
+	/* One of the films played before the registration screen. */
+	bool opening;
 
 	TieScene2dActorEntry* actors;
 	int actor_count;

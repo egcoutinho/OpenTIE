@@ -53,6 +53,7 @@ typedef struct TieAppLiveFlightOptions {
 	bool player_engine_sound_enabled;
 	int player_engine_sound_volume_percent;
 	bool cockpit_head_sway; /* the 3D cockpit's, in Remastered mode */
+	bool hd_opening;        /* the restored opening instead of the original, in Remastered mode */
 } TieAppLiveFlightOptions;
 
 #define TIE_MIDI_LEVEL_DB_MIN (-12)
@@ -98,6 +99,7 @@ typedef struct TieAppConfig {
 	bool remastered;
 	bool remastered_cockpit_3d;
 	bool cockpit_head_sway;
+	bool hd_opening;
 	TieRemasteredDustParams speed_dust;
 	int music_ducking_volume_percent;
 	int midi_level_db;

@@ -16,6 +16,7 @@
 #include "tie_remaster/scene2d/srgb_math.h"
 #include "tie_remaster/scene2d/text_layout.h"
 
+#include "aeron/aeron.h"
 #include "aeron/scene/font_atlas.h"
 
 #include <math.h>
@@ -75,6 +76,7 @@ typedef struct TieScene2dTextTitleCrawlSlot {
 struct TieScene2dTextRenderer {
 	AeronTextureFormat target_format;
 	TieScene2dTextFontAtlas fonts[MAX_FONTS];
+	TieScene2dFontFit fits[MAX_FONTS];
 
 	/* Offscreen text RT for the title crawl. Lazily created on
 	 * first prep call. Format matches `target_format` so the same
@@ -191,6 +193,18 @@ bool TieScene2dTextRenderer_LoadFontVfs(TieScene2dTextRenderer* g, AeronCommandB
 	return AeronFontAtlas_LoadVfs(slot, cmd, vfs, root, atlas_basename, maximum_file_size) != 0;
 }
 
+bool TieScene2dTextRenderer_LoadMenuFont(TieScene2dTextRenderer* g, AeronCommandBuffer* cmd) {
+	/* This font's capitals are 55 pixels tall and stand on row 56 of the cell. The game's are 7 rows tall, of 10.8
+	 * pixels each in an extracted atlas. At 6 rows this font is as wide as the game's, so the lines still fit where the
+	 * game breaks them. Both stand on the same row. */
+	const float row = 10.8f, scale = 6.0f * row / 55.0f;
+	if (!TieScene2dTextRenderer_LoadFontVfs(g, cmd, 0, Aeron_GetVfs(), AERON_VFS_ROOT_RESOURCE, "assets/fonts/menu",
+											1u << 20))
+		return false;
+	g->fits[0] = (TieScene2dFontFit) { .scale = scale, .down = 7.0f * row - 56.0f * scale };
+	return true;
+}
+
 void TieScene2dTextRenderer_SetCrawlTint(TieScene2dTextRenderer* g, bool active, float r, float green,
 										 float b) {
 	if (!g)
@@ -254,6 +268,7 @@ static void TieScene2dText_PopulateComposeFonts(TieScene2dTextRenderer* g) {
 		dst->first_char = src->first_char;
 		dst->num_chars = src->num_chars;
 		dst->glyphs = (const TieScene2dGlyphMetric*)src->glyphs;
+		dst->fit = g->fits[i];
 		dst->loaded = src->loaded;
 	}
 }

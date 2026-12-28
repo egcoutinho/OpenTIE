@@ -21,6 +21,7 @@
 #include "tie_runtime/display/classic_framebuffer.h"
 #include "tie_runtime/flight_assets/model_types.h"
 #include "tie_runtime/input/input.h"
+#include "tie_runtime/integration/landru_adapter.h"
 #include "tie_runtime/runtime/exports.h"
 #include "tie_runtime/runtime/profile.h"
 #ifdef TIE_MODERN
@@ -653,7 +654,13 @@ static void talk_idraw_Answer(Input* input, Rect* r, Rect* clip_r, int16_t refre
 			if (center_line) {
 				Rect line_rect;
 				xrect_Set_Rect(&line_rect, dst.left, line_y, dst.right, line_y + 10);
+#ifdef TIE_MODERN
+				TieLandruAdapter_SetTextCentered(true);
+#endif
 				xfont_Print_Centered_Text(line_buf, &line_rect, 0, text_color);
+#ifdef TIE_MODERN
+				TieLandruAdapter_SetTextCentered(false);
+#endif
 			} else {
 				xfont_Print_Clipped_Text(line_buf, dst.left, line_y, 0, text_color);
 			}

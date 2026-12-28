@@ -204,6 +204,7 @@ static bool TieSettings_ApplyFlightOptions(const TieAppLiveFlightOptions* previo
 		return false;
 	}
 	TieFlightCockpit3d_SetHeadSway(requested->cockpit_head_sway);
+	TieRemaster_SetHdOpening(requested->hd_opening);
 	return true;
 }
 
@@ -962,6 +963,13 @@ static void TieSettings_GamePage(AeronUiContext* ui) {
 			AeronUi_Help(ui, "Moves the pilot's head a little in the 3D cockpit when the ship turns, speeds up "
 							 "or brakes. No restart needed.");
 		}
+		int hd_opening = flight.hd_opening;
+		if (AeronUi_Toggle(ui, "HD Opening", &hd_opening)) {
+			flight.hd_opening = hd_opening != 0;
+			flight_changed = true;
+		}
+		AeronUi_Help(ui, "Shows the restored opening in Remastered mode. Off, the opening is the original one and "
+						 "the other cutscenes stay in HD. No restart needed.");
 	}
 	AeronUi_Spacer(ui, 8.0f);
 	AeronUi_Header(ui, "Version Selection");

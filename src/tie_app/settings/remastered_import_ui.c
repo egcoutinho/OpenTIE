@@ -19,10 +19,12 @@
 #define IMPORT_SHIP_SHARE 0.03f
 /* Converting and cooking the seven cockpits. */
 #define IMPORT_COCKPIT_SHARE 0.01f
+/* Restoring the cutscenes, about four minutes. */
+#define IMPORT_CUTSCENE_SHARE 0.27f
 #define IMPORT_FINISH_SHARE 0.01f
-/* The light of the cockpits' lamps is nearly all of the import: about ten minutes. */
+/* The light of the cockpits' lamps is most of the import: about ten minutes. */
 #define IMPORT_COCKPIT_LIGHT_SHARE \
-	(1.0f - IMPORT_MUSIC_SHARE - IMPORT_SHIP_SHARE - IMPORT_COCKPIT_SHARE - IMPORT_FINISH_SHARE)
+	(1.0f - IMPORT_MUSIC_SHARE - IMPORT_SHIP_SHARE - IMPORT_COCKPIT_SHARE - IMPORT_CUTSCENE_SHARE - IMPORT_FINISH_SHARE)
 
 typedef enum ImportView {
 	VIEW_IDLE,
@@ -107,6 +109,7 @@ static float Progress(void) {
 		[TIE_REMASTER_PHASE_SHIPS] = IMPORT_MUSIC_SHARE,
 		[TIE_REMASTER_PHASE_COCKPITS] = IMPORT_MUSIC_SHARE + IMPORT_SHIP_SHARE,
 		[TIE_REMASTER_PHASE_COCKPIT_LIGHT] = IMPORT_MUSIC_SHARE + IMPORT_SHIP_SHARE + IMPORT_COCKPIT_SHARE,
+		[TIE_REMASTER_PHASE_CUTSCENES] = 1.0f - IMPORT_FINISH_SHARE - IMPORT_CUTSCENE_SHARE,
 		[TIE_REMASTER_PHASE_FINISH] = 1.0f - IMPORT_FINISH_SHARE,
 	};
 	static const float span[TIE_REMASTER_PHASE_COUNT] = {
@@ -114,6 +117,7 @@ static float Progress(void) {
 		[TIE_REMASTER_PHASE_SHIPS] = IMPORT_SHIP_SHARE,
 		[TIE_REMASTER_PHASE_COCKPITS] = IMPORT_COCKPIT_SHARE,
 		[TIE_REMASTER_PHASE_COCKPIT_LIGHT] = IMPORT_COCKPIT_LIGHT_SHARE,
+		[TIE_REMASTER_PHASE_CUTSCENES] = IMPORT_CUTSCENE_SHARE,
 		[TIE_REMASTER_PHASE_FINISH] = IMPORT_FINISH_SHARE,
 	};
 	const int phase = Aeron_AtomicLoad(&g_import.progress.phase);

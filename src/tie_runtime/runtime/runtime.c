@@ -392,6 +392,7 @@ void TieRuntime_Tick(int32_t delta_us) {
 	TieFrontendSnapshot_CaptureText();
 	TieFrontendSnapshot_CaptureTitle();
 	TieFrontendSnapshot_CaptureLogo();
+	TieFrontendSnapshot_CaptureFilmState();
 	TiePaletteSnapshot_Capture();
 	TieSnapshotBuilder_FinalizeTick();
 }

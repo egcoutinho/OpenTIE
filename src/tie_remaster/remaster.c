@@ -140,6 +140,9 @@ typedef struct TieRemasterState {
 	TieRemasterViewMode pending_view_mode;
 	uint64_t pending_classic_frame_serial;
 	bool pending_view_mode_valid;
+	unsigned view_generation; /* TieRemasteredMode_Generation when the view was last checked */
+	bool had_focus;
+	uint64_t focus_us; /* when the window last got the focus */
 	AeronBlendRamp blend;
 	bool overlay_was_frozen;
 	char last_scene_tag[64];
@@ -156,6 +159,8 @@ typedef struct TieRemasterState {
 } TieRemasterState;
 
 static TieRemasterState g_remaster;
+/* Kept apart from g_remaster, which starting the renderer clears. */
+static bool g_hd_opening = true;
 
 static void TieRemaster_SnapshotLandruSource(const TieSnapshot* snapshot, int* source_w, int* source_h,
 											 uint8_t* source_pixel_aspect) {
@@ -775,11 +780,10 @@ static void TieRemaster_CloseScreens(void) {
 }
 
 /* Makes what drawing the restored screens needs, before the first one. */
-static bool TieRemaster_PrepareScreens(const char* folder) {
+static bool TieRemaster_PrepareScreens(void) {
 	TieRemaster2D* scene = &g_remaster.scene2d;
 	const TiePresentationLayout* presentation = TiePresentation_Layout();
-	char font[1024];
-	if (!presentation || snprintf(font, sizeof font, "%s/screens/fonts/font8", folder) >= (int)sizeof font)
+	if (!presentation)
 		return false;
 	AeronCommandBuffer* cmd = Aeron_AcquireCommandBuffer();
 	if (!cmd) {
@@ -792,7 +796,11 @@ static bool TieRemaster_PrepareScreens(const char* folder) {
 	if (ready && !scene->draw_list)
 		scene->draw_list = TieRemaster_CreateScene2dDrawList();
 	if (ready)
-		scene->screens_text = TieScene2dTextRenderer_Init(cmd, TIE_REMASTER_2D_RT_FORMAT, font);
+		scene->screens_text = TieScene2dTextRenderer_Init(cmd, TIE_REMASTER_2D_RT_FORMAT, NULL);
+	if (scene->screens_text && !TieScene2dTextRenderer_LoadMenuFont(scene->screens_text, cmd)) {
+		Aeron_LogWarn("tie.remastered", "cannot load the font of the restored screens; the original ones show");
+		ready = false;
+	}
 	if (!Aeron_SubmitCommandBuffer(cmd)) {
 		Aeron_RequestFatalRendererError("restored screens command-buffer submission");
 		return false;
@@ -820,14 +828,59 @@ static void TieRemaster_UpdateScreens(const TieSnapshot* snapshot) {
 		if (snprintf(root, sizeof root, "%s/screens", folder) >= (int)sizeof root)
 			return;
 		scene->screens_vfs = AeronVfs_Create(&(AeronVfsConfig) { .asset_root = root });
-		if (scene->screens_vfs && AeronVfs_Exists(scene->screens_vfs, AERON_VFS_ROOT_ASSET, "fonts/font8.png"))
+		if (scene->screens_vfs &&
+			AeronVfs_Exists(scene->screens_vfs, AERON_VFS_ROOT_ASSET, "TALK/films/brf_off/manifest.yaml"))
 			scene->cutscene = TieScene2dCutscene_InitVfs(scene->screens_vfs, AERON_VFS_ROOT_ASSET, root, NULL);
 		if (!scene->cutscene)
 			TieRemaster_CloseScreens();
 	}
 	if (scene->screens_vfs && !scene->screens_text && TieRemasterSnapshot_HasScene2dBundle(scene->cutscene) &&
-		!TieRemaster_PrepareScreens(folder))
+		!TieRemaster_PrepareScreens())
 		TieRemaster_CloseScreens();
+}
+
+/* A scene without a restored screen, or whose screen the original replaces. */
+static void TieRemaster_ForgetPicture(void) {
+	TieRemaster2D* scene = &g_remaster.scene2d;
+	if (scene->picture_tag[0])
+		TieScene2dCutscene_DropTextures(scene->cutscene);
+	scene->picture_tag[0] = '\0';
+	scene->picture_shown = scene->picture_fading = false;
+}
+
+/* Draws the restored film, and returns whether to show it. While the game fades the old picture out, that picture
+ * stays; it also stays until the new film starts. */
+static bool TieRemaster_FrameFilm(const TieSnapshot* snapshot) {
+	TieRemaster2D* scene = &g_remaster.scene2d;
+	if (snapshot->dialog_open) {
+		scene->picture_shown = false; /* the pilot's computer covers the film; the film comes back after it */
+		return false;
+	}
+	TieScene2dActorView views[256];
+	int cel = 0;
+	const char *lfd = NULL, *film = NULL;
+	(void)TieRemasterSnapshot_BuildActorViews(views, 256, &cel, &lfd, &film);
+	if (snapshot->fade.freeze_overlay || cel == 0) {
+		scene->picture_fading = scene->picture_shown;
+		return scene->picture_shown && TieRemaster_ReconcileScene2dSizeOnly();
+	}
+	if (strcmp(scene->picture_tag, snapshot->scene_tag) != 0)
+		TieRemaster_ForgetPicture();
+	TieScene2dCutscene_SetVideoFrame(scene->cutscene, snapshot->video_frame);
+	if (!TieRemaster_RenderScene2dTarget(snapshot, true, true)) {
+		if (!Aeron_FatalErrorRequested()) {
+			Aeron_LogWarn("tie.remastered", "%s is incomplete in the Remastered folder; the original film shows",
+						  snapshot->scene_tag);
+			TieScene2dCutscene_DropTextures(scene->cutscene); /* their upload was cancelled */
+			TieScene2dCutscene_RejectBundle(scene->cutscene, lfd, film);
+		}
+		TieRemaster_ForgetPicture();
+		return false;
+	}
+	snprintf(scene->picture_tag, sizeof scene->picture_tag, "%s", snapshot->scene_tag);
+	scene->picture_shown = true;
+	scene->picture_fading = false;
+	return true;
 }
 
 /* Whether what the game draws now is all in the restored screen: the pilot's computer opens over a dialogue. */
@@ -844,11 +897,14 @@ static bool TieRemaster_ScreenHasDraws(void) {
  * second half of the fade, and the old one stays until the end of the first half. */
 static bool TieRemaster_FrameScreens(const TieSnapshot* snapshot) {
 	TieRemaster2D* scene = &g_remaster.scene2d;
-	const bool has_screen = snapshot && TieRemasterSnapshot_HasScene2dBundle(scene->cutscene);
+	const bool has_screen = snapshot && TieRemasterSnapshot_HasScene2dBundle(scene->cutscene) &&
+							(g_hd_opening || !TieScene2dCutscene_BundleIsOpening(scene->cutscene, snapshot->current_lfd_basename,
+																				 snapshot->current_film_name));
+	if (has_screen && snapshot->redraw_model == TIE_REDRAW_FULL_FRAME)
+		return TieRemaster_FrameFilm(snapshot);
 	if (has_screen && snapshot->draw_2D_count > 0) {
 		if (!TieRemaster_ScreenHasDraws()) {
-			scene->picture_tag[0] = '\0'; /* the original screen shows until the dialogue draws again */
-			scene->picture_shown = scene->picture_fading = false;
+			TieRemaster_ForgetPicture(); /* the original screen shows until the dialogue draws again */
 			return false;
 		}
 		if (!TieRemaster_RenderScene2dTarget(snapshot, false, true)) {
@@ -866,8 +922,7 @@ static bool TieRemaster_FrameScreens(const TieSnapshot* snapshot) {
 	if (snapshot && snapshot->fade.freeze_overlay) {
 		scene->picture_fading = scene->picture_shown;
 	} else if (!has_screen || scene->picture_fading || strcmp(scene->picture_tag, snapshot->scene_tag) != 0) {
-		scene->picture_tag[0] = '\0';
-		scene->picture_shown = scene->picture_fading = false;
+		TieRemaster_ForgetPicture();
 	} else {
 		scene->picture_shown = true;
 	}
@@ -1285,16 +1340,34 @@ bool TieRemaster_Init(AeronCommandBuffer* startup_cmd, const TieRemasterConfig* 
 	return !Aeron_FatalErrorRequested();
 }
 
+static void TieRemaster_ShowView(TieRemasterViewMode mode) {
+	g_remaster.pending_view_mode_valid = false;
+	g_remaster.view_mode = mode;
+	g_remaster.flight.force_render = true;
+	g_remaster.blend.target = mode == TIE_REMASTER_VIEW_CLASSIC ? 0.0f : 1.0f;
+}
+
+/* The window that gets the focus also gets the repeats of a key still held. After Command+Tab that is a Tab without its
+ * Command, which must not change the view. */
+static bool TieRemaster_FocusIsNew(const AeronInputSnapshot* input) {
+	const uint64_t now = Aeron_NowUs();
+	if (input->has_focus && !g_remaster.had_focus)
+		g_remaster.focus_us = now;
+	g_remaster.had_focus = input->has_focus;
+	return now - g_remaster.focus_us < 1000000;
+}
+
 void TieRemaster_BeginFrame(const AeronInputSnapshot* input) {
 	if (!g_remaster.initialized)
 		return;
+	const bool focus_is_new = input && TieRemaster_FocusIsNew(input);
 	if (!TieRemaster_ApplyPendingVideoOptions())
 		return;
 
 	const TieSnapshot* snapshot = TieSnapshot_Current();
 	bool has_modern_target = TieRemaster_Scene2dActive() || TieRemaster_FlightActive(snapshot);
 	if (input && input->key_pressed[AERON_KEY_TAB] && has_modern_target) {
-		if (input->has_focus && !TieRemaster_ModifierActiveThisFrame(input)) {
+		if (input->has_focus && !focus_is_new && !TieRemaster_ModifierActiveThisFrame(input)) {
 			const TieRemasterViewMode selected =
 				g_remaster.pending_view_mode_valid ? g_remaster.pending_view_mode : g_remaster.view_mode;
 			const TieRemasterViewMode requested = TieRemaster_NextViewMode(selected);
@@ -1309,10 +1382,7 @@ void TieRemaster_BeginFrame(const AeronInputSnapshot* input) {
 				/* Re-enable the recovered pass before this host frame advances. */
 				AeronDx5_SetClassicFlightRenderingSuppressed(0);
 			} else {
-				g_remaster.pending_view_mode_valid = false;
-				g_remaster.view_mode = requested;
-				g_remaster.flight.force_render = true;
-				g_remaster.blend.target = requested == TIE_REMASTER_VIEW_CLASSIC ? 0.0f : 1.0f;
+				TieRemaster_ShowView(requested);
 			}
 		}
 		TieInput_SuppressKey(AERON_KEY_TAB);
@@ -1334,6 +1404,14 @@ bool TieRemaster_Frame(const TieSnapshot* snapshot, int32_t delta_us, bool pause
 		g_remaster.pending_view_mode_valid = false;
 		g_remaster.flight.force_render = true;
 		g_remaster.blend.target = g_remaster.view_mode == TIE_REMASTER_VIEW_CLASSIC ? 0.0f : 1.0f;
+	}
+
+	/* Turning the Remastered mode on shows it, even if the Tab key had left the original view. */
+	if (g_remaster.view_generation != TieRemasteredMode_Generation()) {
+		g_remaster.view_generation = TieRemasteredMode_Generation();
+		if (TieRemasteredMode_Active() &&
+			(g_remaster.view_mode == TIE_REMASTER_VIEW_CLASSIC || g_remaster.pending_view_mode_valid))
+			TieRemaster_ShowView(TIE_REMASTER_VIEW_HD);
 	}
 
 	TieRemaster_UpdateScreens(snapshot);
@@ -1438,6 +1516,8 @@ bool TieRemaster_SetAspectCorrectLegacyScenes(bool enabled) {
 	g_remaster.aspect_correct_legacy_scenes = enabled;
 	return true;
 }
+
+void TieRemaster_SetHdOpening(bool on) { g_hd_opening = on; }
 
 bool TieRemaster_SetFlightSource(const TieFlightAssetSource* source) {
 	if (!g_remaster.initialized)

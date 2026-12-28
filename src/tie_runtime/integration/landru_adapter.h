@@ -10,4 +10,7 @@ void TieLandruAdapter_Shutdown(void);
 void TieLandruAdapter_EmitRenderState(void);
 bool TieLandruAdapter_EmitActorState(const LandruActorRenderState* state);
 
+/* Whether the lines drawn from now on are centered. */
+void TieLandruAdapter_SetTextCentered(bool centered);
+
 #endif

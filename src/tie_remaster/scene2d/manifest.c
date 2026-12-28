@@ -5,7 +5,7 @@
  *
  * Schema is documented in docs/cutscene-asset-format.md. Briefly:
  *   - top-level keys: complete, opaque_background, extras, viewport,
- *     actors.
+ *     video, opening, actors.
  *   - viewport's classic_region: opaque expression captured raw
  *     (reserved; not currently consumed).
  *   - actors map → per-actor entries with sprite/frames/atlas/layout
@@ -77,8 +77,10 @@ static TieScene2dActorEntry* TieScene2dManifest_AllocBundleActor(TieScene2dFilmB
 static void TieScene2dManifest_BundleFree(TieScene2dFilmBundle* b) {
 	for (int i = 0; i < b->actor_count; i++) {
 		TieScene2dActorEntry* e = &b->actors[i];
-		for (int v = 0; v < e->variant_count; v++)
+		for (int v = 0; v < e->variant_count; v++) {
 			Aeron_SpriteAtlasFree(&e->variants[v].atlas);
+			free(e->variants[v].next_path);
+		}
 		free(e->variants);
 	}
 	free(b->actors);
@@ -356,7 +358,9 @@ static bool TieScene2dManifest_ParseAnchor(const char* s, TieScene2dAnchor* out)
 /* Parse one of (sprite, frames, atlas). Three forms accepted:
  *   - scalar:         single variant, from_cel=0
  *   - empty value:    not allowed (caller must pass a real node)
- *   - sequence of {from_cel, name}: palette-timeline variants
+ *   - sequence of {from_cel, name}: palette-timeline variants. An item may
+ *     also have {next, mix_percent}, the picture that is taking over, or
+ *     {hide: true} instead of a name.
  */
 static void TieScene2dManifest_ParseVariantField(const AeronConfigNode* v, TieScene2dActorEntry* e,
 												 TieScene2dAssetKind kind, const char* path) {
@@ -382,7 +386,8 @@ static void TieScene2dManifest_ParseVariantField(const AeronConfigNode* v, TieSc
 				continue;
 			}
 			const char* name = TieScene2dManifest_MappingLookupScalar(item, "name");
-			if (!name) {
+			const bool hidden = TieScene2dManifest_NodeTruthy(TieScene2dManifest_MappingLookup(item, "hide"));
+			if (!name && !hidden) {
 				Aeron_LogWarn("tie.cutscene", "[cutscene] %s: actor '%s' variant missing name", path,
 							  e->res_name);
 				continue;
@@ -392,6 +397,10 @@ static void TieScene2dManifest_ParseVariantField(const AeronConfigNode* v, TieSc
 				continue;
 			av->from_cel = TieScene2dManifest_MappingLookupInt(item, "from_cel", 0);
 			TieScene2dManifest_StoreShort(av->name, sizeof av->name, name, 0);
+			av->hidden = hidden;
+			TieScene2dManifest_StoreShort(av->next_name, sizeof av->next_name,
+										  TieScene2dManifest_MappingLookupScalar(item, "next"), 0);
+			av->mix = (float)TieScene2dManifest_MappingLookupInt(item, "mix_percent", 0) / 100.0f;
 		}
 		return;
 	}
@@ -579,7 +588,7 @@ static bool TieScene2dManifest_ParseManifest(TieScene2dManifest* cs, const char*
 	}
 
 	/* Top-level keys: complete, opaque_background, extras, viewport,
-	 * actors. Walk once; missing keys leave defaults in place. */
+	 * video, opening, actors. Walk once; missing keys leave defaults in place. */
 	for (size_t field = 0; field < AeronConfigNode_MapCount(root); ++field) {
 		const char* k = AeronConfigNode_MapKeyAt(root, field);
 		const AeronConfigNode* v = AeronConfigNode_MapValueAt(root, field);
@@ -596,6 +605,10 @@ static bool TieScene2dManifest_ParseManifest(TieScene2dManifest* cs, const char*
 			TieScene2dManifest_ParseViewportNode(v, b);
 		} else if (strcmp(k, "source_space") == 0) {
 			TieScene2dManifest_ParseSourceSpaceNode(v, b, path);
+		} else if (strcmp(k, "video") == 0) {
+			TieScene2dManifest_StoreShort(b->video, sizeof b->video, TieScene2dManifest_NodeScalar(v), 0);
+		} else if (strcmp(k, "opening") == 0) {
+			b->opening = TieScene2dManifest_NodeTruthy(v);
 		} else if (strcmp(k, "actors") == 0) {
 			TieScene2dManifest_ParseActorsNode(v, b, path);
 		} else if (strcmp(k, "interpolate") == 0) {
@@ -801,6 +814,14 @@ TieScene2dManifest* TieScene2dManifest_Open(AeronVfs* vfs, AeronVfsRoot root, co
 				continue;
 			for (int v = 0; v < e->variant_count; v++) {
 				TieScene2dAssetVariant* av = &e->variants[v];
+				if (av->next_name[0]) {
+					char path[sizeof av->asset_path];
+					const bool sprite = e->kind == ASSET_KIND_SPRITE;
+					if (TieScene2dManifest_ResolveAsset(cs, b, sprite ? "sprites" : "atlas",
+														sprite ? "ktx2" : "", av->next_name, path, sizeof path) &&
+						(av->next_path = (char*)malloc(strlen(path) + 1)) != NULL)
+						strcpy(av->next_path, path);
+				}
 				if (e->kind == ASSET_KIND_SPRITE) {
 					TieScene2dManifest_ResolveAsset(cs, b, "sprites", "ktx2", av->name, av->asset_path,
 													sizeof av->asset_path);

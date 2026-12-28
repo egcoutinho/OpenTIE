@@ -29,6 +29,12 @@ struct TieScene2dCutscene {
 	TieScene2dManifest* cs;  /* manifest data — owned */
 	AeronImageCache* assets; /* GPU-side texture cache */
 	char remaster_dir[512];  /* asset-root copy for sibling modules */
+	/* The film's video, one JPEG file for each frame that differs from the one before it. */
+	int video_frame; /* the frame to draw; -1 = none */
+	const TieScene2dFilmBundle* video_bundle; /* what video_texture shows */
+	int video_file;
+	AeronTexture* video_texture;
+	int video_width, video_height;
 };
 
 TieScene2dCutscene* TieScene2dCutscene_Init(const char* remaster_dir, const char* frontend_profile_id) {
@@ -48,6 +54,7 @@ TieScene2dCutscene* TieScene2dCutscene_InitVfs(AeronVfs* vfs, AeronVfsRoot root,
 		return NULL;
 	}
 	g->cs = cs;
+	g->video_frame = -1;
 	g->assets = Aeron_ImageCacheCreate();
 	if (!g->assets) {
 		TieScene2dManifest_Close(cs);
@@ -103,9 +110,46 @@ void TieScene2dCutscene_TextureUnoverrideAll(TieScene2dCutscene* g) {
 	Aeron_ImageCacheClearOverrides(g->assets);
 }
 
+static void TieScene2dCutscene_DropVideo(TieScene2dCutscene* g) {
+	if (g->video_texture)
+		Aeron_DestroyTexture(g->video_texture);
+	g->video_texture = NULL;
+	g->video_bundle = NULL;
+}
+
+void TieScene2dCutscene_SetVideoFrame(TieScene2dCutscene* g, int frame) {
+	if (g)
+		g->video_frame = frame;
+}
+
+void TieScene2dCutscene_DropTextures(TieScene2dCutscene* g) {
+	if (!g)
+		return;
+	TieScene2dCutscene_DropVideo(g);
+	AeronImageCache* empty = Aeron_ImageCacheCreate();
+	if (!empty)
+		return; /* the old pictures stay */
+	Aeron_ImageCacheDestroy(g->assets);
+	g->assets = empty;
+}
+
+void TieScene2dCutscene_RejectBundle(TieScene2dCutscene* g, const char* lfd_basename, const char* film_name) {
+	TieScene2dFilmBundle* b =
+		g ? (TieScene2dFilmBundle*)TieScene2dManifest_FindBundle(g->cs, lfd_basename, film_name) : NULL;
+	if (b)
+		b->complete = false;
+}
+
+bool TieScene2dCutscene_BundleIsOpening(const TieScene2dCutscene* g, const char* lfd_basename,
+										const char* film_name) {
+	const TieScene2dFilmBundle* b = g ? TieScene2dManifest_FindBundle(g->cs, lfd_basename, film_name) : NULL;
+	return b && b->opening;
+}
+
 void TieScene2dCutscene_Shutdown(TieScene2dCutscene* g) {
 	if (!g)
 		return;
+	TieScene2dCutscene_DropVideo(g);
 	if (g->assets)
 		Aeron_ImageCacheDestroy(g->assets);
 	if (g->cs)
@@ -159,6 +203,8 @@ typedef struct TieScene2dCutsceneResolvedActor {
 	const TieScene2dActorEntry* entry;
 	const TieScene2dAssetVariant* variant;
 	char full_path[1024];
+	char next_path[1024]; /* the picture that is taking over; empty without one */
+	bool hidden;
 	bool use_atlas;
 	TieScene2dRect atlas_frame; /* atlas only */
 } TieScene2dCutsceneResolvedActor;
@@ -221,11 +267,18 @@ static bool TieScene2dCutscene_ResolveActor(const TieScene2dFilmBundle* b, const
 		return false;
 	out->entry = e;
 	out->variant = av;
+	out->hidden = av->hidden;
+	if (av->hidden)
+		return true;
+	if (av->next_name[0] && !av->next_path)
+		return false;
 
 	if (e->kind == ASSET_KIND_SPRITE) {
 		if (!av->asset_path[0])
 			return false;
 		snprintf(out->full_path, sizeof out->full_path, "%s", av->asset_path);
+		if (av->next_path)
+			snprintf(out->next_path, sizeof out->next_path, "%s", av->next_path);
 	} else if (e->kind == ASSET_KIND_FRAMES) {
 		if (!av->asset_path[0])
 			return false;
@@ -233,6 +286,8 @@ static bool TieScene2dCutscene_ResolveActor(const TieScene2dFilmBundle* b, const
 		if (state < 0)
 			state = 0;
 		snprintf(out->full_path, sizeof out->full_path, "%s/frame_%02d.ktx2", av->asset_path, state);
+		if (av->next_path)
+			snprintf(out->next_path, sizeof out->next_path, "%s/frame_%02d.ktx2", av->next_path, state);
 	} else if (e->kind == ASSET_KIND_ATLAS && av->atlas_loaded) {
 		if (!av->asset_path[0])
 			return false;
@@ -263,6 +318,68 @@ bool TieScene2dCutscene_NamesActors(const TieScene2dCutscene* g, const char* lfd
 	return b != NULL;
 }
 
+/* Puts the video's frame in video_texture. A frame equal to the one before it
+ * has no file: the last file at or before it counts. */
+static bool TieScene2dCutscene_PrepVideo(TieScene2dCutscene* g, AeronCommandBuffer* cmd,
+										 const TieScene2dFilmBundle* b) {
+	const TieScene2dManifest* cs = g->cs;
+	char path[1024];
+	int file = g->video_frame;
+	for (; file >= 0; --file) {
+		if (g->video_bundle == b && g->video_file == file)
+			return true;
+		snprintf(path, sizeof path, "%s%s%s/frame_%04d.jpg", cs->vfs_prefix, cs->vfs_prefix[0] ? "/" : "",
+				 b->video, file);
+		if (AeronVfs_Exists(cs->vfs, cs->vfs_root, path))
+			break;
+	}
+	uint8_t* bytes = NULL;
+	size_t size = 0;
+	if (file < 0 || !AeronVfs_ReadAll(cs->vfs, cs->vfs_root, path, 0, &bytes, &size))
+		return false;
+	int width = 0, height = 0;
+	uint8_t* rgba = Aeron_ImageDecodeRgba8(bytes, size, &width, &height);
+	free(bytes);
+	if (!rgba)
+		return false;
+	AeronTexture* texture =
+		Aeron_ImageUploadRgba8(cmd, rgba, width, height, (size_t)width * 4, AERON_TEXTURE_FORMAT_RGBA8_SRGB,
+							   AERON_COLOR_SPACE_SRGB, AERON_IMAGE_ALPHA_STRAIGHT, false, path);
+	free(rgba);
+	if (!texture)
+		return false;
+	TieScene2dCutscene_DropVideo(g);
+	g->video_texture = texture;
+	g->video_bundle = b;
+	g->video_file = file;
+	g->video_width = width;
+	g->video_height = height;
+	return true;
+}
+
+/* The video fills the original screen. */
+static void TieScene2dCutscene_RecordVideo(TieScene2dCutscene* g, TieScene2dCanvas* canvas,
+										   const TieScene2dFilmBundle* b, int source_w, int source_h) {
+	if (!b->video[0] || g->video_frame < 0 || g->video_bundle != b || !g->video_texture)
+		return;
+	const TieScene2dActorView screen = {
+		.w = (int16_t)source_w,
+		.h = (int16_t)source_h,
+		.xscale = 256,
+		.yscale = 256,
+		.clip_right = (int16_t)source_w,
+		.clip_bottom = (int16_t)source_h,
+		.flags = ACTOR2D_VISIBLE,
+	};
+	const TieScene2dActorEntry entry = { .filter_linear = true };
+	const TieScene2dActorTexture texture = {
+		.texture = g->video_texture,
+		.tex_w = g->video_width,
+		.tex_h = g->video_height,
+	};
+	TieScene2dActors_Record(canvas, &screen, &entry, &texture, 0);
+}
+
 bool TieScene2dCutscene_PrepUploads(TieScene2dCutscene* g, AeronCommandBuffer* cmd, const char* lfd_basename,
 									const char* film_name, int cur_cel, const TieScene2dActorView* actors,
 									int actor_count) {
@@ -273,6 +390,10 @@ bool TieScene2dCutscene_PrepUploads(TieScene2dCutscene* g, AeronCommandBuffer* c
 		return false;
 
 	bool complete = true;
+	if (b->video[0] && g->video_frame >= 0 && !TieScene2dCutscene_PrepVideo(g, cmd, b)) {
+		Aeron_LogWarn("tie.cutscene", "no picture for frame %d of the video %s", g->video_frame, b->video);
+		complete = false;
+	}
 	for (int i = 0; i < actor_count; i++) {
 		const TieScene2dActorView* a = &actors[i];
 		if (!(a->flags & ACTOR2D_VISIBLE))
@@ -292,11 +413,17 @@ bool TieScene2dCutscene_PrepUploads(TieScene2dCutscene* g, AeronCommandBuffer* c
 			TieScene2dCutscene_WarnUnresolvedActor(b, a->res_name, a->film_entry_index);
 			continue;
 		}
+		if (r.hidden)
+			continue;
 		/* Side effect: upload the texture if it's not in the cache.
 		 * The draw phase looks it up again, by which point the cache
 		 * hit guarantees no upload. */
 		const AeronImageCacheEntry* image = Aeron_ImageCacheLoad(g->assets, cmd, r.full_path);
 		complete = complete && image && image->tex;
+		if (r.next_path[0]) {
+			image = Aeron_ImageCacheLoad(g->assets, cmd, r.next_path);
+			complete = complete && image && image->tex;
+		}
 	}
 	return complete;
 }
@@ -318,6 +445,7 @@ void TieScene2dCutscene_RecordActorsInSource(TieScene2dCutscene* g, AeronDrawLis
 	TieScene2dCanvas canvas;
 	TieScene2dCanvas_Begin(&canvas, list, viewport_w, viewport_h);
 	TieScene2dCanvas_SetSourceAspect(&canvas, source_w, source_h, source_pixel_aspect);
+	TieScene2dCutscene_RecordVideo(g, &canvas, b, source_w, source_h);
 
 	for (int i = 0; i < actor_count; i++) {
 		const TieScene2dActorView* a = &actors[i];
@@ -326,7 +454,7 @@ void TieScene2dCutscene_RecordActorsInSource(TieScene2dCutscene* g, AeronDrawLis
 		if (a->w <= 0 || a->h <= 0)
 			continue;
 		TieScene2dCutsceneResolvedActor r;
-		if (!TieScene2dCutscene_ResolveActor(b, a, cur_cel, &r))
+		if (!TieScene2dCutscene_ResolveActor(b, a, cur_cel, &r) || r.hidden)
 			continue;
 
 		/* Late-binding edge case: prep_uploads is expected to have
@@ -350,6 +478,18 @@ void TieScene2dCutscene_RecordActorsInSource(TieScene2dCutscene* g, AeronDrawLis
 			.atlas_frame_h = r.atlas_frame.h,
 		};
 		TieScene2dActors_Record(&canvas, a, r.entry, &tex, cur_cel);
+
+		const AeronImageCacheEntry* next =
+			r.next_path[0] ? Aeron_ImageCacheLoad(g->assets, NULL, r.next_path) : NULL;
+		if (next && next->tex) {
+			const TieScene2dActorTexture over = {
+				.texture = next->tex,
+				.tex_w = next->w,
+				.tex_h = next->h,
+				.transparency = 1.0f - r.variant->mix,
+			};
+			TieScene2dActors_Record(&canvas, a, r.entry, &over, cur_cel);
+		}
 	}
 }
 

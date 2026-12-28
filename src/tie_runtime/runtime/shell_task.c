@@ -47,6 +47,7 @@ void TieShell_PushSuddenSceneFadeTask(void) {
 bool TieShell_PrepareScene(int16_t scene) {
 	TieSnapshotBuilder_SetSceneKind(TIE_SCENE_FRONTEND);
 	TieSnapshotBuilder_SetActiveFilm(NULL, NULL);
+	TieSnapshotBuilder_DropDraws();
 	TieSnapshotBuilder_SetRedrawModel(TIE_REDRAW_INCREMENTAL);
 	if (TieProfile_UsesTie98Frontend() && !xsurface_Select_Surface_Set(LANDRU_SURFACE_VGA)) {
 		TieDiagnostics_Log(TIE_LOG_ERROR, "[SHELL] could not select VGA Landru surface for scene %d\n",

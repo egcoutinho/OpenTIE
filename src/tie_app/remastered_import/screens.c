@@ -2,16 +2,11 @@
 
 #include "imgbake/ktx2_writer.h"
 #include "imgbake/palette.h"
-#include "imgbake/png_write.h"
-#include "imgbake/upscale.h"
 #include "tool_threads.h"
 #include "util.h"
-#include "xwau_config.h"
 
+#include "tie_app/remastered_import/lfd_art.h"
 #include "tie_app/remastered_import/screen_upscale.h"
-#include "tie_formats/lfd.h"
-
-#include <aeron/byte_order.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,28 +42,10 @@ static const struct {
 };
 enum { SCREENS = sizeof kScreens / sizeof kScreens[0] };
 
-/* A LucasArts resource file, in memory. */
-typedef struct Archive {
-	uint8_t* data;
-	TieLfdIndex index;
-} Archive;
-
-/* One of its resources; `data` is NULL when the file doesn't have it. */
-typedef struct Resource {
-	const uint8_t* data;
-	size_t size;
-} Resource;
-
-/* A picture: palette colors, or -1 where it has no pixel. An empty one has no `colors`. */
-typedef struct Picture {
-	int left, top, width, height;
-	int16_t* colors;
-} Picture;
-
 typedef struct Screen {
 	uint8_t rgb[SCREEN_WIDTH * SCREEN_HEIGHT * 3]; /* the whole screen, with the face at rest */
 	Palette palette;
-	Picture parts[MAX_PARTS][MAX_FRAMES];
+	LfdPicture parts[MAX_PARTS][MAX_FRAMES];
 	int frames[MAX_PARTS]; /* how many pictures each part has */
 } Screen;
 
@@ -91,108 +68,7 @@ typedef struct Import {
 
 /* ---- The original art ----------------------------------------------------- */
 
-static bool OpenArchive(Archive* archive, const char* game, const char* rel, char* error, size_t cap) {
-	char path[PATH_CAP];
-	size_t size = 0;
-	TieFormatError problem;
-	if (!Xwau_FindFile(game, rel, path, sizeof path)) {
-		snprintf(error, cap, "%s has no %s", game, rel);
-		return false;
-	}
-	archive->data = (uint8_t*)ReadWholeFile(path, &size);
-	if (archive->data && TieLfdIndex_Parse(archive->data, size, size, &archive->index, &problem))
-		return true;
-	snprintf(error, cap, "%s can't be read", path);
-	return false;
-}
-
-static void CloseArchive(Archive* archive) {
-	TieLfdIndex_Free(&archive->index);
-	free(archive->data);
-}
-
-static Resource Find(const Archive* archive, uint32_t type, const char* name) {
-	for (uint32_t i = 0; i < archive->index.count; ++i) {
-		const TieLfdEntry* entry = &archive->index.entries[i];
-		if (entry->type == type && strcmp(entry->name, name) == 0)
-			return (Resource) { archive->data + entry->payload_offset, entry->size };
-	}
-	return (Resource) { NULL, 0 };
-}
-
-static bool OverlayPalette(Palette* palette, const Archive* archive, const char* name) {
-	const Resource colors = Find(archive, TIE_FOURCC('P', 'L', 'T', 'T'), name);
-	return colors.data && palette_overlay(palette, colors.data, (uint32_t)colors.size);
-}
-
-/* Decodes a picture (DELT): its rectangle, then runs of pixels, each with its length, its place and its colors. The
- * lowest bit of the length says that the colors are packed: a repeated color, or some colors as they are. */
-static bool DecodePicture(Picture* picture, Resource from) {
-	const uint8_t* at = from.data;
-	const uint8_t* end = at + from.size;
-	*picture = (Picture) { 0 };
-	if (from.size < 10)
-		return false;
-	picture->left = Aeron_ReadI16Le(at);
-	picture->top = Aeron_ReadI16Le(at + 2);
-	picture->width = Aeron_ReadI16Le(at + 4) - picture->left + 1;
-	picture->height = Aeron_ReadI16Le(at + 6) - picture->top + 1;
-	at += 8;
-	if (Aeron_ReadU16Le(at) == 0)
-		return true; /* empty; its rectangle can be inverted */
-	const int width = picture->width, height = picture->height;
-	if (width < 1 || height < 1 || width > SCREEN_WIDTH || height > SCREEN_HEIGHT)
-		return false;
-	picture->colors = malloc((size_t)(width * height) * sizeof *picture->colors);
-	if (!picture->colors)
-		return false;
-	for (int i = 0; i < width * height; ++i)
-		picture->colors[i] = -1;
-	while (end - at >= 6 && Aeron_ReadU16Le(at)) {
-		const int control = Aeron_ReadU16Le(at), count = control >> 1;
-		const int x = Aeron_ReadI16Le(at + 2) - picture->left, y = Aeron_ReadI16Le(at + 4) - picture->top;
-		at += 6;
-		if (x < 0 || y < 0 || y >= height || count > width - x)
-			return false;
-		int16_t* row = picture->colors + y * width + x;
-		for (int done = 0; done < count;) {
-			int run = count, repeated = 0;
-			if (control & 1) {
-				if (at == end)
-					return false;
-				run = *at >> 1;
-				repeated = *at++ & 1;
-			}
-			if (run < 1 || run > count - done || end - at < (repeated ? 1 : run))
-				return false;
-			for (int i = 0; i < run; ++i)
-				row[done + i] = at[repeated ? 0 : i];
-			at += repeated ? 1 : run;
-			done += run;
-		}
-	}
-	return true;
-}
-
-/* Decodes the pictures of a moving part (ANIM): their count, then each one with its size. */
-static bool DecodePart(Picture* pictures, int* count, Resource from) {
-	if (from.size < 2 || Aeron_ReadU16Le(from.data) < 1 || Aeron_ReadU16Le(from.data) > MAX_FRAMES)
-		return false;
-	size_t at = 2;
-	for (int i = 0, total = Aeron_ReadU16Le(from.data); i < total; ++i) {
-		if (from.size - at < 4)
-			return false;
-		const size_t size = Aeron_ReadU32Le(from.data + at);
-		at += 4;
-		if (size > from.size - at || (size && !DecodePicture(&pictures[i], (Resource) { from.data + at, size })))
-			return false;
-		at += size;
-		*count = i + 1;
-	}
-	return true;
-}
-
-static void Draw(uint8_t* rgb, const Picture* picture, const Palette* palette, int offset_x, int offset_y) {
+static void Draw(uint8_t* rgb, const LfdPicture* picture, const Palette* palette, int offset_x, int offset_y) {
 	for (int y = 0; picture->colors && y < picture->height; ++y) {
 		for (int x = 0; x < picture->width; ++x) {
 			const int color = picture->colors[y * picture->width + x];
@@ -203,10 +79,10 @@ static void Draw(uint8_t* rgb, const Picture* picture, const Palette* palette, i
 	}
 }
 
-static bool DrawNamed(uint8_t* rgb, const Archive* archive, const char* name, const Palette* palette, int x, int y) {
-	const Resource from = Find(archive, TIE_FOURCC('D', 'E', 'L', 'T'), name);
-	Picture picture = { 0 };
-	const bool ok = from.data && DecodePicture(&picture, from);
+static bool DrawNamed(uint8_t* rgb, const LfdArchive* archive, const char* name, const Palette* palette, int x, int y) {
+	const LfdResource from = LfdArt_Find(archive, TIE_FOURCC('D', 'E', 'L', 'T'), name);
+	LfdPicture picture = { 0 };
+	const bool ok = from.data && LfdArt_DecodePicture(&picture, from);
 	if (ok)
 		Draw(rgb, &picture, palette, x, y);
 	free(picture.colors);
@@ -214,19 +90,19 @@ static bool DrawNamed(uint8_t* rgb, const Archive* archive, const char* name, co
 }
 
 /* Reads the pieces of a screen and draws it as the game does. */
-static bool LoadScreen(Screen* screen, int index, const Archive* empire, const Archive* talk) {
+static bool LoadScreen(Screen* screen, int index, const LfdArchive* empire, const LfdArchive* talk) {
 	Palette* palette = &screen->palette;
 	const int x = kScreens[index].x, y = kScreens[index].y;
 	palette_black(palette);
-	if (!OverlayPalette(palette, empire, "standard") || !OverlayPalette(palette, talk, kScreens[index].body) ||
-		!OverlayPalette(palette, talk, kScreens[index].background) ||
+	if (!LfdArt_OverlayPalette(palette, empire, "standard") || !LfdArt_OverlayPalette(palette, talk, kScreens[index].body) ||
+		!LfdArt_OverlayPalette(palette, talk, kScreens[index].background) ||
 		!DrawNamed(screen->rgb, talk, kScreens[index].background, palette, 0, 0) ||
 		!DrawNamed(screen->rgb, talk, kScreens[index].text, palette, 0, 0) ||
 		!DrawNamed(screen->rgb, talk, kScreens[index].body, palette, x, y))
 		return false;
 	for (int i = 0; i < MAX_PARTS && kScreens[index].parts[i].name; ++i) {
-		const Resource from = Find(talk, TIE_FOURCC('A', 'N', 'I', 'M'), kScreens[index].parts[i].name);
-		if (!from.data || !DecodePart(screen->parts[i], &screen->frames[i], from))
+		const LfdResource from = LfdArt_Find(talk, TIE_FOURCC('A', 'N', 'I', 'M'), kScreens[index].parts[i].name);
+		if (!from.data || !LfdArt_DecodePart(screen->parts[i], MAX_FRAMES, &screen->frames[i], from))
 			return false;
 		Draw(screen->rgb, &screen->parts[i][0], palette, kScreens[index].parts[i].x, kScreens[index].parts[i].y);
 	}
@@ -275,7 +151,7 @@ static bool RestoreJob(const Import* import, const Job* job) {
 		return PathFormat(path, sizeof path, "%s/TALK/sprites/%s.ktx2", import->dir, film) &&
 			   RestoreArea(import->upscaler, screen->rgb, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0, path);
 
-	const Picture* picture = &screen->parts[job->part][job->frame];
+	const LfdPicture* picture = &screen->parts[job->part][job->frame];
 	const char* part = kScreens[job->screen].parts[job->part].name;
 	const int x = kScreens[job->screen].parts[job->part].x, y = kScreens[job->screen].parts[job->part].y;
 	uint8_t* rgb = malloc(sizeof screen->rgb);
@@ -319,7 +195,7 @@ static bool ListJobs(Import* import) {
 							kScreens[s].parts[p].name) &&
 				 MakeDirs(path);
 			for (int f = 0; ok && f < import->screens[s].frames[p]; ++f) {
-				const Picture* picture = &import->screens[s].parts[p][f];
+				const LfdPicture* picture = &import->screens[s].parts[p][f];
 				const int left = picture->left + kScreens[s].parts[p].x, top = picture->top + kScreens[s].parts[p].y;
 				if (!picture->colors)
 					continue; /* the game draws nothing for it */
@@ -332,69 +208,7 @@ static bool ListJobs(Import* import) {
 	return ok;
 }
 
-/* ---- Letters and manifests ------------------------------------------------ */
-
-/* Writes a font of the game, one bit for each pixel, as the atlas that scene2d reads (tools/font/font_extract.c writes
- * the same one with smoothed edges). Each pixel becomes 9 x 10.8, the size it has on a 4:3 screen of 2880x2160. */
-static bool WriteFont(const Archive* empire, const char* name, const char* dir) {
-	enum { COLUMNS = 16, HEADER = 24, RECORD = 10 };
-	const Resource font = Find(empire, TIE_FOURCC('F', 'O', 'N', 'T'), name);
-	const uint8_t* data = font.data;
-	if (font.size < 12)
-		return false;
-	const uint32_t first = Aeron_ReadU16Le(data), count = Aeron_ReadU16Le(data + 2), width = Aeron_ReadU16Le(data + 4);
-	const uint32_t height = Aeron_ReadU16Le(data + 6), baseline = Aeron_ReadU16Le(data + 8);
-	const uint32_t colored = Aeron_ReadU16Le(data + 10);
-	const uint32_t row_bytes = width / 8;
-	if (colored || !count || count > 256 || !width || width % 8 || width > 64 || !height || height > 64 ||
-		font.size < 12 + count + count * row_bytes * height)
-		return false;
-	const uint8_t* advances = data + 12;
-	const uint8_t* bits = advances + count;
-
-	/* A free row below each line of letters keeps them apart when the atlas is drawn smaller. */
-	const uint32_t lines = (count + COLUMNS - 1) / COLUMNS, stride = height + 1;
-	const uint32_t atlas_width = COLUMNS * width * SCALE_X_4K, atlas_height = (uint32_t)scale_y_4k((int)(lines * stride));
-	uint8_t* rgba = calloc((size_t)atlas_width * atlas_height, 4);
-	const size_t metrics_size = HEADER + (size_t)count * RECORD;
-	uint8_t* metrics = calloc(metrics_size, 1);
-	bool ok = rgba && metrics;
-	if (ok) {
-		memcpy(metrics, "TFNT", 4);
-		const uint32_t header[] = { 2,           first,
-									count,       atlas_width,
-									atlas_height, width * SCALE_X_4K,
-									(uint32_t)scale_y_4k((int)height), (uint32_t)scale_y_4k((int)baseline + 1) };
-		for (size_t i = 0; i < sizeof header / sizeof header[0]; ++i)
-			Aeron_WriteU16Le(metrics + 4 + 2 * i, header[i]);
-	}
-	for (uint32_t c = 0; ok && c < count; ++c) {
-		const uint32_t left = c % COLUMNS * width, top = c / COLUMNS * stride;
-		const uint32_t y0 = (uint32_t)scale_y_4k((int)top), y1 = (uint32_t)scale_y_4k((int)(top + height));
-		uint8_t* record = metrics + HEADER + (size_t)c * RECORD;
-		Aeron_WriteU16Le(record, left * SCALE_X_4K);
-		Aeron_WriteU16Le(record + 2, y0);
-		Aeron_WriteU16Le(record + 4, width * SCALE_X_4K);
-		Aeron_WriteU16Le(record + 6, y1 - y0);
-		Aeron_WriteU16Le(record + 8, advances[c] * SCALE_X_4K);
-		for (uint32_t row = 0; row < height; ++row) {
-			const uint8_t* source = bits + ((size_t)c * height + row) * row_bytes;
-			const uint32_t from = (uint32_t)scale_y_4k((int)(top + row)), to = (uint32_t)scale_y_4k((int)(top + row + 1));
-			for (uint32_t x = 0; x < width; ++x)
-				if (source[x / 8] >> (7 - x % 8) & 1)
-					for (uint32_t y = from; y < to; ++y)
-						memset(rgba + ((size_t)y * atlas_width + (left + x) * SCALE_X_4K) * 4, 255, SCALE_X_4K * 4);
-		}
-	}
-	char path[PATH_CAP];
-	ok = ok && PathFormat(path, sizeof path, "%s/fonts", dir) && MakeDirs(path) &&
-		 PathFormat(path, sizeof path, "%s/fonts/%s.png", dir, name) &&
-		 write_png_rgba(path, (int)atlas_width, (int)atlas_height, rgba) &&
-		 PathFormat(path, sizeof path, "%s/fonts/%s.fnt", dir, name) && WriteWholeFile(path, metrics, metrics_size);
-	free(rgba);
-	free(metrics);
-	return ok;
-}
+/* ---- Manifests ----------------------------------------------------------- */
 
 static bool WriteScreenManifest(const char* dir, int index) {
 	const char* film = kScreens[index].film;
@@ -423,7 +237,7 @@ static bool WriteScreenManifest(const char* dir, int index) {
 
 int Screens_Import(const char* game, const char* weights, const char* dir, int jobs, const ScreensProgress* progress,
 				   char* error, size_t cap) {
-	Archive empire = { 0 }, talk = { 0 };
+	LfdArchive empire = { 0 }, talk = { 0 };
 	ScreenUpscaler* upscaler = NULL;
 	Import import = { .dir = dir, .progress = progress, .screens = calloc(SCREENS, sizeof(Screen)) };
 	int made = 0;
@@ -432,8 +246,8 @@ int Screens_Import(const char* game, const char* weights, const char* dir, int j
 		snprintf(error, cap, "out of memory");
 		goto done;
 	}
-	if (!OpenArchive(&empire, game, "RESOURCE/EMPIRE.LFD", error, cap) ||
-		!OpenArchive(&talk, game, "RESOURCE/TALK.LFD", error, cap))
+	if (!LfdArt_Open(&empire, game, "RESOURCE/EMPIRE.LFD", error, cap) ||
+		!LfdArt_Open(&talk, game, "RESOURCE/TALK.LFD", error, cap))
 		goto done;
 	for (int i = 0; i < SCREENS; ++i) {
 		if (!LoadScreen(&import.screens[i], i, &empire, &talk)) {
@@ -447,7 +261,7 @@ int Screens_Import(const char* game, const char* weights, const char* dir, int j
 		goto done;
 	}
 	import.upscaler = upscaler;
-	if (!ListJobs(&import) || !WriteFont(&empire, "font8", dir)) {
+	if (!ListJobs(&import)) {
 		snprintf(error, cap, "%s can't be written, or the art isn't the expected one", dir);
 		goto done;
 	}
@@ -476,7 +290,7 @@ done:
 	free(import.jobs);
 	free(import.failed);
 	ScreenUpscaler_Free(upscaler);
-	CloseArchive(&empire);
-	CloseArchive(&talk);
+	LfdArt_Close(&empire);
+	LfdArt_Close(&talk);
 	return made;
 }

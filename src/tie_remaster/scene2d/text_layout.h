@@ -26,6 +26,13 @@ typedef struct TieScene2dGlyphMetric {
 	int16_t offset_x, offset_y;
 } TieScene2dGlyphMetric;
 
+/* Sizes a font that wasn't extracted from the game, so that it stands in for one that was. Both numbers are in the
+ * pixels of an extracted atlas; a `scale` of 0 is an extracted font. */
+typedef struct TieScene2dFontFit {
+	float scale; /* for each pixel of this atlas */
+	float down;  /* from the top of the line to the top of the cells */
+} TieScene2dFontFit;
+
 /* `cell_h` is the uniform font-cell height used for background fills;
  * individual glyph rectangles may differ because of atlas scaling. */
 typedef struct TieScene2dFontAtlas {
@@ -35,6 +42,7 @@ typedef struct TieScene2dFontAtlas {
 	uint16_t first_char;
 	uint16_t num_chars;
 	const TieScene2dGlyphMetric* glyphs;
+	TieScene2dFontFit fit;
 	bool loaded;
 } TieScene2dFontAtlas;
 

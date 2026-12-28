@@ -27,10 +27,13 @@ typedef struct TieRecoveredTextSnapshotLine {
 	uint8_t color;
 	uint8_t bold_color;
 	uint8_t shadow_color;
+	int16_t centered_width; /* 0 for a line that isn't centered */
 } TieRecoveredTextSnapshotLine;
 
 bool TieRecoveredMap_ReadSnapshotView(TieRecoveredMapSnapshotView* out);
 int TieRecoveredText_SnapshotLineCount(void);
 bool TieRecoveredText_ReadSnapshotLine(int index, TieRecoveredTextSnapshotLine* out);
+/* Frame of the film's video on the screen, counted from 0; -1 without one. */
+int16_t TieRecoveredFilm_VideoFrame(void);
 
 #endif

@@ -171,6 +171,7 @@ bool TieRemasterFolder_Outdated(const char* folder) {
 		{ "bolts_version:", TIE_REMASTER_BOLTS_VERSION },
 		{ "sounds_version:", TIE_REMASTER_SOUNDS_VERSION },
 		{ "screens_version:", TIE_REMASTER_SCREENS_VERSION },
+		{ "cutscenes_version:", TIE_REMASTER_CUTSCENES_VERSION },
 	};
 	char* text = folder && folder[0] ? ReadManifest(folder) : NULL;
 	bool outdated = false;
@@ -183,13 +184,22 @@ bool TieRemasterFolder_Outdated(const char* folder) {
 	return outdated;
 }
 
-int TieRemasterFolder_Screens(const char* folder) {
+/* The number of the line `key`, when the part that it counts is of the version `wanted`. */
+static int ReadCount(const char* folder, const char* version_key, int wanted, const char* key) {
 	char* text = folder && folder[0] ? ReadManifest(folder) : NULL;
-	int version = 0, screens = 0;
-	if (text && ReadNumber(text, "screens_version:", &version) && version == TIE_REMASTER_SCREENS_VERSION)
-		ReadNumber(text, "screens:", &screens);
+	int version = 0, count = 0;
+	if (text && ReadNumber(text, version_key, &version) && version == wanted)
+		ReadNumber(text, key, &count);
 	SDL_free(text);
-	return screens;
+	return count;
+}
+
+int TieRemasterFolder_Screens(const char* folder) {
+	return ReadCount(folder, "screens_version:", TIE_REMASTER_SCREENS_VERSION, "screens:");
+}
+
+int TieRemasterFolder_Cutscenes(const char* folder) {
+	return ReadCount(folder, "cutscenes_version:", TIE_REMASTER_CUTSCENES_VERSION, "cutscenes:");
 }
 
 /* ---- Applying a staged import at start ------------------------------------------- */

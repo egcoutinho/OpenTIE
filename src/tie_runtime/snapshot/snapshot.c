@@ -198,6 +198,8 @@ void TieSnapshotBuilder_BeginTick(void) {
 	slot->header.scene_clock.engine_frame = 0;
 	slot->header.scene_clock.frame_progress = 0.0f;
 	slot->header.scene_clock.cel_period_us = 0;
+	slot->header.video_frame = -1;
+	slot->header.dialog_open = false;
 	s_emit_z = 0;
 	memset(&slot->header.camera, 0, sizeof slot->header.camera);
 	/* HUD carries over from the previous tick — engine paints (and
@@ -472,6 +474,11 @@ void TieSnapshotBuilder_SetSceneClock(int32_t engine_frame, float frame_progress
 	slot->header.scene_clock.cel_period_us = cel_period_us;
 }
 
+void TieSnapshotBuilder_SetFilmState(int16_t video_frame, bool dialog_open) {
+	s_slots[s_cur].header.video_frame = video_frame;
+	s_slots[s_cur].header.dialog_open = dialog_open;
+}
+
 TieCameraState* TieSnapshotBuilder_CameraMut(void) { return &s_slots[s_cur].header.camera; }
 
 TieHudState* TieSnapshotBuilder_HudMut(void) { return &s_slots[s_cur].header.hud; }
@@ -563,6 +570,13 @@ static void TieSnapshot_CopyShortStr(char* dst, size_t cap, const char* src, int
 	size_t i = 0;
 	for (; i + 1 < cap && src[i]; ++i)
 		dst[i] = upper ? (char)toupper((unsigned char)src[i]) : src[i];
+}
+
+void TieSnapshotBuilder_DropDraws(void) {
+	TieSnapshotSlot* slot = &s_slots[s_cur];
+	slot->header.draw_2D_count = 0;
+	slot->header.ui_text_count = 0;
+	slot->header.paint_cmd_count = 0;
 }
 
 void TieSnapshotBuilder_SetActiveFilm(const char* lfd_basename, const char* film_name) {

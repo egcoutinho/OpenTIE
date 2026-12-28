@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include <landru/dialog.h>
 #include <landru/timer.h>
 #include <landru/view.h>
 #include <landru/viewadd.h>
@@ -28,6 +29,7 @@ void TieFrontendSnapshot_CaptureText(void) {
 		output->bold_color_index = source.bold_color;
 		output->shadow_color_index = source.shadow_color;
 		output->shadow = 1;
+		output->centered_width = source.centered_width;
 		output->font_id = 0;
 		output->font_domain = TIE_FONT_DOMAIN_LANDRU;
 		output->target = TIE_EMIT_TARGET_CUTSCENE;
@@ -58,4 +60,8 @@ void TieFrontendSnapshot_CaptureLogo(void) {
 		if (!TieLandruAdapter_EmitActorState(&actors[index]))
 			break;
 	}
+}
+
+void TieFrontendSnapshot_CaptureFilmState(void) {
+	TieSnapshotBuilder_SetFilmState(TieRecoveredFilm_VideoFrame(), xdialog_Is_Active_Dialog() != 0);
 }

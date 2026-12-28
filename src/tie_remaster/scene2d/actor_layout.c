@@ -350,6 +350,13 @@ bool TieScene2dActors_ResolveInSourceAspect(const TieScene2dActorView* a, const 
 		out->bias.a = 0.0f; /* shader uses bias.rgb only */
 	}
 
+	/* The colors are premultiplied: all four scale together. */
+	const float opacity = 1.0f - tex->transparency;
+	out->tint.r *= opacity;
+	out->tint.g *= opacity;
+	out->tint.b *= opacity;
+	out->tint.a *= opacity;
+
 	out->flip_flags = 0;
 	if (a->flags & ACTOR2D_HFLIP)
 		out->flip_flags |= TIE_SCENE2D_FLIP_H;

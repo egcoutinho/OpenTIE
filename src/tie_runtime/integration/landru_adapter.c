@@ -25,6 +25,7 @@
 #include <landru/cursor.h>
 #include <landru/fade.h>
 #include <landru/film.h>
+#include <landru/font.h>
 #include <landru/host.h>
 #include <landru/surface.h>
 #include <landru/vesa.h>
@@ -375,6 +376,10 @@ static void TieLandruAdapter_RenderFilm(void* userdata, const LandruFilmRenderSt
 	out->flags = state->flags;
 }
 
+static bool s_text_centered;
+
+void TieLandruAdapter_SetTextCentered(bool centered) { s_text_centered = centered; }
+
 static void TieLandruAdapter_RenderText(void* userdata, const LandruTextCommand* command) {
 	(void)userdata;
 	TieUIText* out = TieSnapshotBuilder_AllocUIText();
@@ -387,6 +392,7 @@ static void TieLandruAdapter_RenderText(void* userdata, const LandruTextCommand*
 	out->bold_color_index = command->bold_color_index;
 	out->shadow_color_index = command->shadow_color_index;
 	out->shadow = command->shadow;
+	out->centered_width = s_text_centered ? xfont_Get_String_Width(command->text) : 0;
 	out->font_id = command->font_id;
 	out->font_domain = TIE_FONT_DOMAIN_LANDRU;
 	out->target = TieLandruAdapter_TieRenderTarget(command->target);

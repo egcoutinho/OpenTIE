@@ -46,6 +46,7 @@
 #include "tie_runtime/runtime/exports.h"
 #include "tie_runtime/runtime/profile.h"
 #ifdef TIE_MODERN
+#include "tie_runtime/snapshot/capture_views.h"
 #include "tie_runtime/snapshot/snapshot_internal.h"
 #endif
 #include "tie_runtime/storage/storage.h"
@@ -286,6 +287,10 @@ BitmapStruct play1_last_frame;
 // GLOBAL: TIE95 0xF6148
 // GLOBAL: TIE98 0x584D70
 BitmapStruct play1_current_frame;
+#ifdef TIE_MODERN
+/* The frame in play1_current_frame, counted from 0; -1 before the first. */
+static int16_t play1_video_frame = -1;
+#endif
 
 /* Forward declarations */
 static int16_t play1_user_Play_Arm(Actor* the_actor, int32_t time);
@@ -852,6 +857,9 @@ static int16_t play1_film_Callback(Film* the_film, FilmObject* film_object) {
 #endif
 		play1_is_streaming = 1;
 		read_state = 0;
+#ifdef TIE_MODERN
+		play1_video_frame = -1;
+#endif
 	}
 
 	return retval;
@@ -1081,6 +1089,9 @@ static void play1_Update_Stream_Actor(Actor* the_actor) {
 	xbm_Unlock_Bitmap(&play1_last_frame);
 	xbm_Unlock_Bitmap(&play1_current_frame);
 	stream_actor_frames_to_go--;
+#ifdef TIE_MODERN
+	play1_video_frame++;
+#endif
 }
 
 /* ------------------------------------------------------------------ */
@@ -1100,6 +1111,17 @@ static int16_t play1_Draw_Stream_Actor(Actor* the_actor, Rect* r, Rect* clip_r, 
 	xdirty_Max_Dirty_List();
 	return 1;
 }
+
+#ifdef TIE_MODERN
+int16_t TieRecoveredFilm_VideoFrame(void) {
+	if (!play1_is_streaming)
+		return -1;
+	for (Actor* actor = xactor_Ask_Actor_List(); actor; actor = actor->next)
+		if (actor->draw == play1_Draw_Stream_Actor && xactor_Is_Actor_Visible(actor))
+			return play1_video_frame;
+	return -1;
+}
+#endif
 
 /* ------------------------------------------------------------------ */
 

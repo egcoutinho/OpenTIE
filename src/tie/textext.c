@@ -169,6 +169,9 @@ static int16_t text_h[3];
 // GLOBAL: TIE95 0xF5D42
 // GLOBAL: TIE98 0x58A128
 static int16_t text_w[3];
+#ifdef TIE_MODERN
+static bool text_centered[3];
+#endif
 // GLOBAL: TIE95 0xF5D48
 // GLOBAL: TIE98 0x58A138
 static int16_t text_y[3];
@@ -336,6 +339,9 @@ static int16_t textext_user_Text_Actor(Actor* the_actor, int32_t time) {
 		text_res[num_text_lines] = resource;
 		text_string[num_text_lines] = i - base_id;
 		text_w[num_text_lines] = width;
+#ifdef TIE_MODERN
+		text_centered[num_text_lines] = type <= fadeTitle2;
+#endif
 		text_h[num_text_lines] = xfont_Get_FontID_Height(0);
 
 		if (type < fadeTitle1) {
@@ -480,6 +486,7 @@ bool TieRecoveredText_ReadSnapshotLine(int index, TieRecoveredTextSnapshotLine* 
 	out->color = (uint8_t)text_color[index];
 	out->bold_color = (uint8_t)xfont_Get_FontID_Bold_Color(0);
 	out->shadow_color = (uint8_t)xfont_Get_FontID_Shadow_Color(0);
+	out->centered_width = text_centered[index] ? text_w[index] : 0;
 	return true;
 }
 

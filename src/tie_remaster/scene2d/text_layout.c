@@ -240,8 +240,8 @@ void TieScene2dText_RecordUiText(TieScene2dCanvas* canvas, const TieScene2dFontA
 	if (!space)
 		space = &TIE_SCENE2D_TEXT_SPACE_CLASSIC_VGA;
 
-	TieScene2dTextLayout layout;
-	TieScene2dText_LayoutInit(&layout, canvas->viewport_w, canvas->viewport_h, space);
+	TieScene2dTextLayout frame;
+	TieScene2dText_LayoutInit(&frame, canvas->viewport_w, canvas->viewport_h, space);
 
 	/* One batch per text record — each carries its captured canvas-
 	 * clip as a scissor so glyphs that classic dropped via
@@ -257,6 +257,13 @@ void TieScene2dText_RecordUiText(TieScene2dCanvas* canvas, const TieScene2dFontA
 		if (!fa)
 			continue;
 
+		TieScene2dTextLayout layout = frame;
+		if (fa->fit.scale > 0.0f) {
+			layout.ratio_x *= fa->fit.scale;
+			layout.ratio_y *= fa->fit.scale;
+			layout.space_between = 0.0f; /* its advances already keep the letters apart */
+		}
+
 		AeronRectI sc;
 		if (t->clip_right > t->clip_left && t->clip_bottom > t->clip_top) {
 			if (!TieScene2dText_ScissorFromClip(&layout, t->clip_left, t->clip_top, t->clip_right,
@@ -271,7 +278,12 @@ void TieScene2dText_RecordUiText(TieScene2dCanvas* canvas, const TieScene2dFontA
 		 * integer so fractional scale_y doesn't cause UV bleed at the
 		 * cell edge under linear filtering. */
 		float pen_x = layout.region_x + (float)t->x * layout.scale_x;
-		float pen_y = floorf(layout.region_y + (float)t->y * layout.scale_y + 0.5f);
+		float pen_y = floorf(layout.region_y + (float)t->y * layout.scale_y + fa->fit.down * frame.ratio_y + 0.5f);
+		if (fa->fit.scale > 0.0f && t->centered_width > 0) {
+			/* The game centered the line by the width of its own letters. */
+			const float width = TieScene2dText_RunWidthAtlas(fa, 0.0f, t->text) * layout.ratio_x;
+			pen_x += ((float)t->centered_width * layout.scale_x - width) * 0.5f;
+		}
 
 		/* `background` mirrors festring_setbackcolor's effect on the
 		 * engine outchar loop — every non-ink pixel of each glyph cell

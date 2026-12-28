@@ -36,6 +36,10 @@ TieTitleCrawlLine* TieSnapshotBuilder_AllocTitleCrawlLine(void);
 /* Header mutator — emitter writes scalar fields directly. */
 TieMapHeader* TieSnapshotBuilder_MapMut(void);
 
+/* Forgets what was drawn so far in this tick. One tick can hold the end of a
+ * scene and the start of the next, whose picture must not mix the two. */
+void TieSnapshotBuilder_DropDraws(void);
+
 /* Allocate the next per-tick emit-counter slot. Use for single-record
  * snapshot fields (e.g. map.z_order) that need to interleave with
  * draws_2D / ui_texts / paint_cmds in the application's INCREMENTAL merge-
@@ -49,6 +53,9 @@ int16_t TieSnapshotBuilder_NextEmitZ(void);
  * such a scene the field stays at 0 / 0.0 — consumers treat that as
  * "no scene-clock signal." */
 void TieSnapshotBuilder_SetSceneClock(int32_t engine_frame, float frame_progress, uint32_t cel_period_us);
+
+/* Set the frame that the film's video shows, and whether a dialog is open. */
+void TieSnapshotBuilder_SetFilmState(int16_t video_frame, bool dialog_open);
 
 /* Set the scene-tag string used by the compositor for bundle lookup.
  * Pass NULL or "" to clear. Persistent across ticks until reset.

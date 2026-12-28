@@ -183,13 +183,15 @@ endif()
 # TFRemastered folder. It is built from the Aeron tool libraries.
 if(TIE_BUILD_IMPORTER)
     add_library(tie_remastered_import STATIC remastered_import/import.c remastered_import/cockpit_names.c
-        remastered_import/reuse.c remastered_import/screens.c remastered_import/screen_upscale.c)
+        remastered_import/reuse.c remastered_import/screens.c remastered_import/screen_upscale.c
+        remastered_import/lfd_art.c remastered_import/gpu_upscale.c remastered_import/picture_restore.c
+        remastered_import/film_script.c remastered_import/cutscenes.c)
     target_include_directories(tie_remastered_import PUBLIC ${CMAKE_SOURCE_DIR}/src)
     target_link_libraries(tie_remastered_import
         PUBLIC aeron tie_remastered_folder
         PRIVATE xwau_files xwau_import_lib aeron_environment_bake_lib aeron_flipbook_bake
                 opt2gltf_tool aeron_gltf_cook_tool aeron_effect_library aeron_tool_log
-                aeron_tza tie_formats)
+                aeron_cnn aeron_tza tie_formats tie_core)
     set_target_properties(tie_remastered_import PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
     tie_enable_warnings(tie_remastered_import)
     target_sources(tie PRIVATE settings/remastered_import_ui.c)

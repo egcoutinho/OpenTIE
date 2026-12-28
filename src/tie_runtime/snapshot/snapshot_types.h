@@ -585,6 +585,7 @@ typedef struct TieUIText {
 	/* Classic-pixel clip rectangle. An empty or inverted rectangle disables
 	 * clipping; bounds must remain within the source canvas. */
 	int16_t clip_left, clip_top, clip_right, clip_bottom;
+	int16_t centered_width; /* a centered line's width in the game's letters; 0 for a line that starts at x */
 } TieUIText;
 
 /* Cursor coordinates locate its hotspot; hot_x/hot_y locate that point within
@@ -1039,6 +1040,10 @@ typedef struct TieSnapshot {
 	uint32_t mission_load_generation;
 
 	TieSceneClock scene_clock;
+	/* Frame of the film's video on the screen, counted from 0; -1 without one. */
+	int16_t video_frame;
+	/* A dialog, such as the pilot's computer, is open over the scene. */
+	uint8_t dialog_open;
 
 	const TieFlightObjectState* flights;
 	const TieStaticObjectState* statics;

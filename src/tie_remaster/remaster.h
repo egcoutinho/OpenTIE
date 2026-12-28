@@ -64,6 +64,8 @@ void TieRemaster_Shutdown(void);
 bool TieRemaster_ApplyVideoOptions(const TieVideoOptions* options);
 bool TieRemaster_GetVideoOptions(TieVideoOptions* out_options);
 bool TieRemaster_SetAspectCorrectLegacyScenes(bool enabled);
+/* Whether the restored films before the registration screen show, or the original ones. */
+void TieRemaster_SetHdOpening(bool on);
 bool TieRemaster_SuppressesClassicFlight(const TieSnapshot* snapshot);
 /* Switches the renderer to a runtime-selected source and schedules the
  * flight-only GPU resources for rebuilding during the loading sequence. */

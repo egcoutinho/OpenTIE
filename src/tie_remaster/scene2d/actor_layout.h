@@ -30,6 +30,8 @@ typedef struct TieScene2dActorTexture {
 	int atlas_h_authored;
 	float atlas_frame_x, atlas_frame_y;
 	float atlas_frame_w, atlas_frame_h;
+	/* 0 = drawn as it is, 1 = not at all: a picture taking over from another. */
+	float transparency;
 } TieScene2dActorTexture;
 
 /* Flat-quad consumers expand tiling when recording. Retained consumers use
