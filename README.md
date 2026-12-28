@@ -57,7 +57,7 @@ Remastered adds:
 ### Setting it up
 
 The TFTC-C assets are not included. Remastered needs a TIE98 installation and
-your own copy of TFTC-C. In **OpenTIE Settings > Game**, select the TFTC-C
+your own copy of TFTC-C. In **OpenTIE Settings > Remaster**, select the TFTC-C
 folder and a Remastered folder, then choose **Import for Remastered**. TFTC-C
 is only read during the import. When it finishes, turn on **Remastered**; the
 switch appears only once the import exists.

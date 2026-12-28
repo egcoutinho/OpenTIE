@@ -48,6 +48,7 @@ typedef struct TieMidiBackendChoice {
 
 enum {
 	SETTINGS_PAGE_GAME,
+	SETTINGS_PAGE_REMASTER,
 	SETTINGS_PAGE_VIDEO,
 	SETTINGS_PAGE_AUDIO,
 	SETTINGS_PAGE_CONTROLLER,
@@ -891,59 +892,104 @@ static TieRemasterStatus TieSettings_RemasteredFolderStatus(AeronUiContext* ui, 
 	return g_settings.folder_status;
 }
 
-static void TieSettings_GamePage(AeronUiContext* ui) {
-	static const char* const versions[] = { "TIE95", "TIE98" };
-	static const char* const renderers[] = { "Software", "Direct3D" };
-	static const char* const update_rates[] = { "Native", "TIE95", "Unlocked" };
-	static const char* const laser_hit_rules[] = { "Original", "Ship Shape" };
-	static const char* const off_on[] = { "Off", "On" };
-	static const char* const vulnerability[] = { "Vulnerable", "Invulnerable" };
-	static const char* const ammunition[] = { "Limited", "Unlimited" };
-	TieAppLaunchOptions launch;
-	TieAppLiveFlightOptions flight;
-	TieInflightOptions inflight;
-	TieLaunchOptions_Get(&launch);
-	TieFlightOptions_Get(&flight);
-	TieInflightSettings_Get(&inflight);
-	bool launch_changed = false;
-	bool flight_changed = false;
-	AeronUi_Header(ui, "Original Installations");
-	uint32_t path_result = TieInstallation_PathRow(ui, "TIE95", launch.tie95_data, sizeof launch.tie95_data,
-												   AERON_UI_INPUT_TEXT_NONE);
-	if (path_result & AERON_UI_INPUT_TEXT_ACTION_ACTIVATED)
-		TieSettings_OpenInstallationPicker(TIE_GAME_VERSION_TIE95, launch.tie95_data);
-	launch_changed |= (path_result & AERON_UI_INPUT_TEXT_CHANGED) != 0;
-	path_result = TieInstallation_PathRow(ui, "TIE98", launch.tie98_data, sizeof launch.tie98_data,
-										  AERON_UI_INPUT_TEXT_NONE);
-	if (path_result & AERON_UI_INPUT_TEXT_ACTION_ACTIVATED)
-		TieSettings_OpenInstallationPicker(TIE_GAME_VERSION_TIE98, launch.tie98_data);
-	launch_changed |= (path_result & AERON_UI_INPUT_TEXT_CHANGED) != 0;
-	AeronUi_Spacer(ui, 8.0f);
-	AeronUi_Header(ui, "Optional Assets");
+/* Saves what the Game or Remaster page changed (NULL: unchanged) and asks for
+ * the flight engine that the new values need. */
+static void TieSettings_CommitGameOptions(const TieAppLaunchOptions* launch,
+										  const TieAppLiveFlightOptions* flight) {
+	char error[512] = { 0 };
+	if (!launch && !flight)
+		return;
+	bool accepted = true;
+	if (launch && !TieLaunchOptions_Set(launch)) {
+		TieSettings_SettingsReportError("invalid launch settings");
+		accepted = false;
+	}
+	if (flight && !TieFlightOptions_Set(flight, error, sizeof error)) {
+		TieSettings_SettingsReportError(error);
+		accepted = false;
+	}
+	if (!accepted)
+		return;
+	TieAppLaunchOptions current_launch;
+	TieAppLiveFlightOptions current_flight;
+	TieLaunchOptions_Get(&current_launch);
+	TieFlightOptions_Get(&current_flight);
+	error[0] = '\0';
+	if (!TieSettings_RequestSelectedFlightProfile(&current_launch, &current_flight, error, sizeof error))
+		TieSettings_SettingsReportError(error[0] ? error : "could not queue the selected flight engine");
+}
+
+/* The TFTC-C and Remastered folders, and the import. Returns whether `launch` changed. */
+static bool TieSettings_RemasterAssets(AeronUiContext* ui, TieAppLaunchOptions* launch) {
+	bool changed = false;
+	uint32_t path_result;
+	AeronUi_Header(ui, "Assets");
 	if (TieRemasteredImportUi_Available()) {
-		path_result = TieInstallation_PathRow(ui, "TFTC-C", launch.tftc_data, sizeof launch.tftc_data,
+		path_result = TieInstallation_PathRow(ui, "TFTC-C", launch->tftc_data, sizeof launch->tftc_data,
 											  AERON_UI_INPUT_TEXT_NONE);
 		if (path_result & AERON_UI_INPUT_TEXT_ACTION_ACTIVATED)
-			TieSettings_OpenTftcPicker(launch.tftc_data);
-		launch_changed |= (path_result & AERON_UI_INPUT_TEXT_CHANGED) != 0;
+			TieSettings_OpenTftcPicker(launch->tftc_data);
+		changed |= (path_result & AERON_UI_INPUT_TEXT_CHANGED) != 0;
 		AeronUi_Help(ui, "TFTC-C is only read to import. It is not needed afterwards.");
 	}
-	char remastered_folder[TIE_GAME_DATA_PATH_MAX];
-	snprintf(remastered_folder, sizeof remastered_folder, "%s", launch.remastered_folder);
-	if (!remastered_folder[0])
-		(void)TieRemasterFolder_Default(launch.tie98_data, launch.tie95_data, remastered_folder,
-										sizeof remastered_folder);
-	path_result = TieInstallation_PathRow(ui, "Remastered folder", remastered_folder, sizeof remastered_folder,
-										  AERON_UI_INPUT_TEXT_NONE);
+	char folder[TIE_GAME_DATA_PATH_MAX];
+	snprintf(folder, sizeof folder, "%s", launch->remastered_folder);
+	if (!folder[0])
+		(void)TieRemasterFolder_Default(launch->tie98_data, launch->tie95_data, folder, sizeof folder);
+	path_result =
+		TieInstallation_PathRow(ui, "Remastered folder", folder, sizeof folder, AERON_UI_INPUT_TEXT_NONE);
 	if (path_result & AERON_UI_INPUT_TEXT_ACTION_ACTIVATED)
-		TieSettings_OpenRemasteredPicker(remastered_folder);
+		TieSettings_OpenRemasteredPicker(folder);
 	if (path_result & AERON_UI_INPUT_TEXT_CHANGED) {
-		snprintf(launch.remastered_folder, sizeof launch.remastered_folder, "%s", remastered_folder);
-		launch_changed = true;
+		snprintf(launch->remastered_folder, sizeof launch->remastered_folder, "%s", folder);
+		changed = true;
 	}
-	const TieRemasterStatus folder_status = TieSettings_RemasteredFolderStatus(ui, remastered_folder);
-	TieRemasteredImportUi_Draw(ui, &launch, remastered_folder, folder_status, TieSettings_SaveNow);
+	const TieRemasterStatus status = TieSettings_RemasteredFolderStatus(ui, folder);
+	TieRemasteredImportUi_Draw(ui, launch, folder, status, TieSettings_SaveNow);
+	return changed;
+}
+
+/* Sound Effects Source and 3D Sound. They are saved at once, as on the Audio page. */
+static void TieSettings_RemasterSound(AeronUiContext* ui) {
+	static const char* const source_labels[] = { "Original", "TFTC" };
+	static const char* const sound_3d_labels[] = { "Off", "Speakers", "Headphones" };
+	TieAppLiveAudioOptions audio;
+	TieAudioOptions_Get(&audio);
+	bool changed = false;
+	AeronUi_Header(ui, "Sound Effects");
+	int source = audio.tftc_sound_effects ? 1 : 0;
+	if (AeronUi_Selector(ui, "Sound Effects Source", &source, source_labels, 2)) {
+		audio.tftc_sound_effects = source == 1;
+		changed = true;
+	}
+	AeronUi_Help(ui, "TFTC plays TFTC-C's sounds in Remastered mode, and the original ones where TFTC-C has "
+					 "none. Ctrl+Alt+X switches while playing.");
+	int sound_3d = audio.sound_3d;
+	if (AeronUi_Selector(ui, "3D Sound", &sound_3d, sound_3d_labels, TIE_SOUND_3D_COUNT)) {
+		audio.sound_3d = (TieSound3d)sound_3d;
+		changed = true;
+	}
+	AeronUi_Help(ui, "TFTC's sounds follow the ships while they play. Choose what you listen with. If your "
+					 "system adds spatial audio to your headphones, turn it off. Ctrl+Alt+H switches while "
+					 "playing.");
+	if (changed) {
+		char error[512];
+		if (!TieAudioOptions_Set(&audio, error, sizeof error))
+			TieSettings_SettingsReportError(error);
+	}
+}
+
+/* Everything that only matters in Remastered mode. */
+static void TieSettings_RemasterPage(AeronUiContext* ui) {
+	TieAppLaunchOptions launch;
+	TieAppLiveFlightOptions flight;
+	TieLaunchOptions_Get(&launch);
+	TieFlightOptions_Get(&flight);
+	bool flight_changed = false;
+	bool launch_changed = TieSettings_RemasterAssets(ui, &launch);
 	if (g_settings.has_remastered && g_settings.has_tie98) {
+		AeronUi_Spacer(ui, 8.0f);
+		AeronUi_Header(ui, "Remastered Mode");
 		int remastered = launch.remastered;
 		if (AeronUi_Toggle(ui, "Remastered", &remastered)) {
 			if (TieSettings_CanSwitchRemastered())
@@ -971,8 +1017,41 @@ static void TieSettings_GamePage(AeronUiContext* ui) {
 			}
 			AeronUi_Help(ui, "Shows the restored opening in Remastered mode. Off, the opening is the original one and "
 							 "the other cutscenes stay in HD. No restart needed.");
+			AeronUi_Spacer(ui, 8.0f);
+			TieSettings_RemasterSound(ui);
 		}
 	}
+	TieSettings_CommitGameOptions(launch_changed ? &launch : NULL, flight_changed ? &flight : NULL);
+	TieSettings_LaunchRestartNotice(ui);
+}
+
+static void TieSettings_GamePage(AeronUiContext* ui) {
+	static const char* const versions[] = { "TIE95", "TIE98" };
+	static const char* const renderers[] = { "Software", "Direct3D" };
+	static const char* const update_rates[] = { "Native", "TIE95", "Unlocked" };
+	static const char* const laser_hit_rules[] = { "Original", "Ship Shape" };
+	static const char* const off_on[] = { "Off", "On" };
+	static const char* const vulnerability[] = { "Vulnerable", "Invulnerable" };
+	static const char* const ammunition[] = { "Limited", "Unlimited" };
+	TieAppLaunchOptions launch;
+	TieAppLiveFlightOptions flight;
+	TieInflightOptions inflight;
+	TieLaunchOptions_Get(&launch);
+	TieFlightOptions_Get(&flight);
+	TieInflightSettings_Get(&inflight);
+	bool launch_changed = false;
+	bool flight_changed = false;
+	AeronUi_Header(ui, "Original Installations");
+	uint32_t path_result = TieInstallation_PathRow(ui, "TIE95", launch.tie95_data, sizeof launch.tie95_data,
+												   AERON_UI_INPUT_TEXT_NONE);
+	if (path_result & AERON_UI_INPUT_TEXT_ACTION_ACTIVATED)
+		TieSettings_OpenInstallationPicker(TIE_GAME_VERSION_TIE95, launch.tie95_data);
+	launch_changed |= (path_result & AERON_UI_INPUT_TEXT_CHANGED) != 0;
+	path_result = TieInstallation_PathRow(ui, "TIE98", launch.tie98_data, sizeof launch.tie98_data,
+										  AERON_UI_INPUT_TEXT_NONE);
+	if (path_result & AERON_UI_INPUT_TEXT_ACTION_ACTIVATED)
+		TieSettings_OpenInstallationPicker(TIE_GAME_VERSION_TIE98, launch.tie98_data);
+	launch_changed |= (path_result & AERON_UI_INPUT_TEXT_CHANGED) != 0;
 	AeronUi_Spacer(ui, 8.0f);
 	AeronUi_Header(ui, "Version Selection");
 	int frontend = launch.frontend_version;
@@ -1030,24 +1109,7 @@ static void TieSettings_GamePage(AeronUiContext* ui) {
 						 "which is bigger than the craft. Ship Shape also needs it to pass within half a "
 						 "metre of the craft, which makes the game harder.");
 	}
-	bool launch_accepted = true;
-	if (launch_changed && !TieLaunchOptions_Set(&launch)) {
-		TieSettings_SettingsReportError("invalid launch settings");
-		launch_accepted = false;
-	}
-	bool flight_accepted = true;
-	if (flight_changed) {
-		char error[512];
-		if (!TieFlightOptions_Set(&flight, error, sizeof error)) {
-			TieSettings_SettingsReportError(error);
-			flight_accepted = false;
-		}
-	}
-	if ((launch_changed || flight_changed) && launch_accepted && flight_accepted) {
-		char error[512] = { 0 };
-		if (!TieSettings_RequestSelectedFlightProfile(&launch, &flight, error, sizeof error))
-			TieSettings_SettingsReportError(error[0] ? error : "could not queue the selected flight engine");
-	}
+	TieSettings_CommitGameOptions(launch_changed ? &launch : NULL, flight_changed ? &flight : NULL);
 	AeronUi_Help(ui, "Flight-engine, update-rate and laser-hit changes take effect on the next flight.");
 	TieSettings_LaunchRestartNotice(ui);
 
@@ -1161,31 +1223,6 @@ static void TieSettings_AudioPage(AeronUiContext* ui) {
 		if (!TieInflightSettings_Set(&inflight, error, sizeof error))
 			TieSettings_SettingsReportError(error);
 	}
-	if (launch.remastered && g_settings.has_remastered && g_settings.has_tie98) {
-		static const char* const source_labels[] = { "Original", "TFTC" };
-		int source = audio.tftc_sound_effects ? 1 : 0;
-		AeronUi_Spacer(ui, 8.0f);
-		AeronUi_Header(ui, "Sound Effects");
-		if (AeronUi_Selector(ui, "Sound Effects Source", &source, source_labels, 2)) {
-			char error[512];
-			audio.tftc_sound_effects = source == 1;
-			if (!TieAudioOptions_Set(&audio, error, sizeof error))
-				TieSettings_SettingsReportError(error);
-		}
-		AeronUi_Help(ui, "TFTC plays TFTC-C's sounds in Remastered mode, and the original ones where TFTC-C has "
-						 "none. Ctrl+Alt+X switches while playing.");
-		static const char* const sound_3d_labels[] = { "Off", "Speakers", "Headphones" };
-		int sound_3d = audio.sound_3d;
-		if (AeronUi_Selector(ui, "3D Sound", &sound_3d, sound_3d_labels, TIE_SOUND_3D_COUNT)) {
-			char error[512];
-			audio.sound_3d = (TieSound3d)sound_3d;
-			if (!TieAudioOptions_Set(&audio, error, sizeof error))
-				TieSettings_SettingsReportError(error);
-		}
-		AeronUi_Help(ui, "TFTC's sounds follow the ships while they play. Choose what you listen with. If your "
-						 "system adds spatial audio to your headphones, turn it off. Ctrl+Alt+H switches while "
-						 "playing.");
-	}
 	AeronUi_Spacer(ui, 8.0f);
 	AeronUi_Header(ui, "Music");
 	/* The sources this installation can play: CD Music needs TIE98, TFTC an
@@ -1221,7 +1258,7 @@ static void TieSettings_AudioPage(AeronUiContext* ui) {
 	}
 	if (launch.music_source != TIE_MUSIC_TIE98) {
 		if (launch.music_source == TIE_MUSIC_TFTC)
-			AeronUi_Help(ui, "Plays TFTC-C's digital soundtrack, imported into the Remastered folder. This synthesizer plays TIE's iMUSE music where TFTC-C has none (most cutscenes, some screens, objective cues), and all of it when the Remastered folder is unavailable. Ctrl+Alt+S switches between iMUSE and TFTC while playing.");
+			AeronUi_Help(ui, "Plays TFTC-C's digital soundtrack, imported into the Remastered folder. It also works with Remastered off. This synthesizer plays TIE's iMUSE music where TFTC-C has none (most cutscenes, some screens, objective cues), and all of it when the Remastered folder is unavailable. Ctrl+Alt+S switches between iMUSE and TFTC while playing.");
 		const char* midi_backend_labels[3];
 		TieMidiBackendKind midi_backend_kinds[3];
 		int midi_backend_count = 0;
@@ -1325,7 +1362,8 @@ static void TieSettings_DrawExitConfirmation(AeronUiContext* ui) {
 }
 
 void TieSettings_Frame(const AeronInputSnapshot* input, float dt_seconds) {
-	static const char* const pages[] = { "Game", "Video", "Audio", "Controller", "Keyboard", "Mouse" };
+	static const char* const pages[] = { "Game",       "Remaster", "Video", "Audio",
+										 "Controller", "Keyboard", "Mouse" };
 	if (!g_settings.available || !g_settings.open || !input)
 		return;
 	AeronUi_BeginFrame(g_settings.ui, &(AeronUiFrameDesc) {
@@ -1345,6 +1383,8 @@ void TieSettings_Frame(const AeronInputSnapshot* input, float dt_seconds) {
 		}
 		if (g_settings.page == SETTINGS_PAGE_GAME)
 			TieSettings_ScrollPage(g_settings.ui, "Game Settings", TieSettings_GamePage);
+		else if (g_settings.page == SETTINGS_PAGE_REMASTER)
+			TieSettings_ScrollPage(g_settings.ui, "Remaster Settings", TieSettings_RemasterPage);
 		else if (g_settings.page == SETTINGS_PAGE_VIDEO)
 			TieSettings_ScrollPage(g_settings.ui, "Video Settings", TieSettings_VideoPage);
 		else if (g_settings.page == SETTINGS_PAGE_AUDIO)

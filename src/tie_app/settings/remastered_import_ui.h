@@ -2,7 +2,7 @@
 #define TIE_APP_SETTINGS_REMASTERED_IMPORT_UI_H
 
 /*
- * The Import for Remastered button of Settings > Game, and the window that
+ * The Import for Remastered button of Settings > Remaster, and the window that
  * shows an import while it runs. The import itself is in
  * remastered_import/import.h; it runs on a thread of its own.
  *
