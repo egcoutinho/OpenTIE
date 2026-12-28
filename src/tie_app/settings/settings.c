@@ -954,22 +954,24 @@ static void TieSettings_GamePage(AeronUiContext* ui) {
 		AeronUi_Help(ui, "Uses the imported TFTC-C assets where Remastered has them and TIE98 everywhere else. "
 						 "Forces the TIE98 flight engine. Ctrl+Alt+V switches it while playing with the "
 						 "TIE98 engine; otherwise it takes effect after a restart.");
-		if (g_settings.config->requested.remastered_cockpit_3d) {
-			int head_sway = flight.cockpit_head_sway;
-			if (AeronUi_Toggle(ui, "Cockpit Head Sway", &head_sway)) {
-				flight.cockpit_head_sway = head_sway != 0;
+		if (launch.remastered) { /* these do nothing in the classic mode */
+			if (g_settings.config->requested.remastered_cockpit_3d) {
+				int head_sway = flight.cockpit_head_sway;
+				if (AeronUi_Toggle(ui, "Cockpit Head Sway", &head_sway)) {
+					flight.cockpit_head_sway = head_sway != 0;
+					flight_changed = true;
+				}
+				AeronUi_Help(ui, "Moves the pilot's head a little in the 3D cockpit when the ship turns, speeds up "
+								 "or brakes. No restart needed.");
+			}
+			int hd_opening = flight.hd_opening;
+			if (AeronUi_Toggle(ui, "HD Opening", &hd_opening)) {
+				flight.hd_opening = hd_opening != 0;
 				flight_changed = true;
 			}
-			AeronUi_Help(ui, "Moves the pilot's head a little in the 3D cockpit when the ship turns, speeds up "
-							 "or brakes. No restart needed.");
+			AeronUi_Help(ui, "Shows the restored opening in Remastered mode. Off, the opening is the original one and "
+							 "the other cutscenes stay in HD. No restart needed.");
 		}
-		int hd_opening = flight.hd_opening;
-		if (AeronUi_Toggle(ui, "HD Opening", &hd_opening)) {
-			flight.hd_opening = hd_opening != 0;
-			flight_changed = true;
-		}
-		AeronUi_Help(ui, "Shows the restored opening in Remastered mode. Off, the opening is the original one and "
-						 "the other cutscenes stay in HD. No restart needed.");
 	}
 	AeronUi_Spacer(ui, 8.0f);
 	AeronUi_Header(ui, "Version Selection");
@@ -1159,7 +1161,7 @@ static void TieSettings_AudioPage(AeronUiContext* ui) {
 		if (!TieInflightSettings_Set(&inflight, error, sizeof error))
 			TieSettings_SettingsReportError(error);
 	}
-	if (g_settings.has_remastered && g_settings.has_tie98) {
+	if (launch.remastered && g_settings.has_remastered && g_settings.has_tie98) {
 		static const char* const source_labels[] = { "Original", "TFTC" };
 		int source = audio.tftc_sound_effects ? 1 : 0;
 		AeronUi_Spacer(ui, 8.0f);
