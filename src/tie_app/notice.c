@@ -77,6 +77,12 @@ void TieNotice_Show(const char* text) {
 		snprintf(s_notice.text, sizeof s_notice.text, "%s", text);
 }
 
+/* Hides the notice if it shows `text`. */
+void TieNotice_Dismiss(const char* text) {
+	if (strcmp(s_notice.text, text) == 0)
+		TieNotice_Clear();
+}
+
 static const AeronFontGlyph* TieNotice_Glyph(char c) {
 	const int index = (uint8_t)c - s_notice.font->first_char;
 	return index >= 0 && index < s_notice.font->num_chars ? &s_notice.font->glyphs[index] : NULL;

@@ -20,6 +20,9 @@ void TieNotice_Shutdown(void);
 /* Shows `text` for two seconds, in place of the notice before it. */
 void TieNotice_Show(const char* text);
 
+/* Hides the notice if it shows `text`. */
+void TieNotice_Dismiss(const char* text);
+
 /* Submits the notice for this frame, unless the settings window is open. Call
  * after the game's layers. */
 void TieNotice_Frame(void);

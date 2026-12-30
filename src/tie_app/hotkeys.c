@@ -99,16 +99,19 @@ static void TieHotkeys_ProcessRemastered(const AeronInputSnapshot* input) {
 
 static void TieHotkeys_ProcessScreenshot(const AeronInputSnapshot* input) {
 	const int trigger = TieHotkeys_Trigger(input, TIE_KEYBOARD_SHORTCUT_SCREENSHOT);
+	/* Read first: a new screenshot drops the notice of the one before it. */
+	const int result = Aeron_TakeWindowScreenshotResult();
 	if (trigger >= 0) {
+		TieNotice_Dismiss("Screenshot copied");
+		TieNotice_Dismiss("Screenshot failed");
 		Aeron_RequestWindowScreenshot();
 		/* Kept from the game: its own Alt+O handlers must never run. */
 		TieInput_SuppressKey(trigger);
-	}
-	const int result = Aeron_TakeWindowScreenshotResult();
-	if (result > 0)
+	} else if (result > 0) {
 		TieNotice_Show("Screenshot copied");
-	else if (result < 0)
+	} else if (result < 0) {
 		TieNotice_Show("Screenshot failed");
+	}
 }
 
 static bool TieHotkeys_ControllerStartPressed(const AeronInputSnapshot* input) {
