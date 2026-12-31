@@ -18,6 +18,7 @@ add_library(tie_remaster STATIC
     flight/hull_arcs.c
     flight/hull_decal.c
     flight/hull_marks.c
+    flight/inflight_map.c
     flight/remastered_bolts.c
     flight/remastered_dust.c
     flight/remastered_effects.c

@@ -12,6 +12,7 @@
  *     explosions/       the flat flipbooks of the explosions and sparks, and explosions.tsv
  *     ships/bolts/      the laser bolts and warheads
  *     sounds/           the sound effects, and sounds.tsv
+ *     map/              the icons of the maps, and icons.tsv
  *     screens/          the restored screens of the dialogues, and the restored cutscenes
  *     reuse.txt         what the slow parts were made from, for the next import
  *
@@ -36,6 +37,7 @@
 #define TIE_REMASTER_SHIPS_VERSION 3
 #define TIE_REMASTER_BOLTS_VERSION 1
 #define TIE_REMASTER_SOUNDS_VERSION 1
+#define TIE_REMASTER_MAP_VERSION 1
 #define TIE_REMASTER_SCREENS_VERSION 2
 #define TIE_REMASTER_CUTSCENES_VERSION 4
 

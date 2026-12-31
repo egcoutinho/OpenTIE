@@ -396,6 +396,8 @@ set(TIE_RUNTIME_SOURCES
     src/tie_runtime/snapshot/snapshot_map.h
     src/tie_runtime/snapshot/snapshot_billboards.c
     src/tie_runtime/snapshot/snapshot_billboards.h
+    src/tie_runtime/snapshot/snapshot_flight_map.c
+    src/tie_runtime/snapshot/snapshot_flight_map.h
     src/tie_runtime/snapshot/snapshot_replay.c
     src/tie_runtime/snapshot/snapshot_replay.h
     src/tie_runtime/snapshot/animop.h

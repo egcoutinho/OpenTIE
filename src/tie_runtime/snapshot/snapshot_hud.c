@@ -25,6 +25,7 @@
 #include "tie_runtime/runtime/bonus_countdown_task.h"
 #include "tie_runtime/runtime/profile.h"
 #include "tie_runtime/snapshot/snapshot_internal.h"
+#include "tie_runtime/snapshot/snapshot_flight_map.h"
 #include "tie_runtime/snapshot/snapshot_replay.h"
 #include "tie_runtime/storage/string_table.h"
 
@@ -969,6 +970,8 @@ void TieHudSnapshot_Capture(void) {
 	TieHudSnapshot_CaptureRadioLog(hud, in_flight);
 	TieHudSnapshot_CaptureGoals(hud, in_flight);
 	TieHudSnapshot_CaptureReplayPod();
+	if (in_flight)
+		TieFlightMapSnapshot_Copy(TieSnapshotBuilder_FlightMapMut());
 }
 
 /* Copy a NUL-terminated string into a fixed-size buffer, truncating

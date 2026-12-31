@@ -128,7 +128,8 @@ TieRemasterStatus TieRemasterFolder_Status(const char* folder, char* detail, siz
 		any = true;
 		if (!strcmp(name, "Music") || !strcmp(name, "skyboxes") || !strcmp(name, "explosions") ||
 			!strcmp(name, "cockpits") || !strcmp(name, "ships") || !strcmp(name, "sounds") ||
-			!strcmp(name, "screens") || !strcmp(name, TIE_REMASTER_REUSE_FILE) || !strcmp(name, TIE_REMASTER_MANIFEST))
+			!strcmp(name, "map") || !strcmp(name, "screens") || !strcmp(name, TIE_REMASTER_REUSE_FILE) ||
+			!strcmp(name, TIE_REMASTER_MANIFEST))
 			ours = true;
 		else
 			foreign = true;
@@ -170,6 +171,7 @@ bool TieRemasterFolder_Outdated(const char* folder) {
 		{ "ships_version:", TIE_REMASTER_SHIPS_VERSION },
 		{ "bolts_version:", TIE_REMASTER_BOLTS_VERSION },
 		{ "sounds_version:", TIE_REMASTER_SOUNDS_VERSION },
+		{ "map_version:", TIE_REMASTER_MAP_VERSION },
 		{ "screens_version:", TIE_REMASTER_SCREENS_VERSION },
 		{ "cutscenes_version:", TIE_REMASTER_CUTSCENES_VERSION },
 	};

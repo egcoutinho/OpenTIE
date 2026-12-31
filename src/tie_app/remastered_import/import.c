@@ -26,6 +26,7 @@
 
 #include "tie_app/remastered_import/cockpit_names.h"
 #include "tie_app/remastered_import/cutscenes.h"
+#include "tie_app/remastered_import/map_icons.h"
 #include "tie_app/remastered_import/reuse.h"
 #include "tie_app/remastered_import/screens.h"
 #include "tie_remaster/flight/remastered_bolt_table.h"
@@ -1784,6 +1785,24 @@ static bool ImportSounds(const char* source, const char* target, TieRemasterImpo
 	return true;
 }
 
+/* ---- Map icons ------------------------------------------------------------ */
+
+/* Imports the icons of the maps into <target>/map. Returns how many there are; without them the original maps stay, so
+ * this never stops the import. */
+static int ImportMapIcons(const char* source, const char* target, TieRemasterImportProgress* progress) {
+	char dir[TIE_REMASTER_PATH_MAX], problem[TIE_REMASTER_PATH_MAX + 128];
+	SetPhase(progress, TIE_REMASTER_PHASE_MAP, 1);
+	if (!PathFormat(dir, sizeof dir, "%s/map", target))
+		return 0;
+	RemoveTree(dir); /* what an import that stopped here left */
+	snprintf(problem, sizeof problem, "could not create %s", dir);
+	const int icons = MakeDirs(dir) ? MapIcons_Import(source, dir, problem, sizeof problem) : 0;
+	if (!icons)
+		Aeron_LogWarn("tie.remastered", "The maps keep their original icons: %s", problem);
+	Step(progress);
+	return icons;
+}
+
 /* ---- Dialogue screens ----------------------------------------------------- */
 
 /* The weights of the network that restores the pictures, beside the light bake's. */
@@ -1862,8 +1881,8 @@ static int ImportCutscenes(const TieRemasterImportOptions* options, const char* 
 }
 
 static bool WriteManifest(const char* target, const char* source, int music, int cubes, int missions, int clips,
-						  int cockpits, int ships, int sounds, int screens, int cutscenes, int failed_cutscenes,
-						  TieRemasterImportProgress* progress) {
+						  int cockpits, int ships, int sounds, int map_icons, int screens, int cutscenes,
+						  int failed_cutscenes, TieRemasterImportProgress* progress) {
 	char path[TIE_REMASTER_PATH_MAX], text[2 * TIE_REMASTER_PATH_MAX + 512], quoted[2 * TIE_REMASTER_PATH_MAX];
 	char date[32];
 	const time_t now = time(NULL);
@@ -1885,12 +1904,14 @@ static bool WriteManifest(const char* target, const char* source, int music, int
 								"cockpit_version: %d\ncockpits: %d\n"
 								"ships_version: %d\nships: %d\nbolts_version: %d\n"
 								"sounds_version: %d\nsound_files: %d\n"
+								"map_version: %d\nmap_icons: %d\n"
 								"screens_version: %d\nscreens: %d\n"
 								"cutscenes_version: %d\ncutscenes: %d\n",
 								TIE_REMASTER_FORMAT, date, quoted, TIE_REMASTER_SKY_VERSION, music, cubes, missions,
 								TIE_REMASTER_EXPLOSIONS_VERSION, clips, TIE_REMASTER_COCKPIT_VERSION, cockpits,
 								TIE_REMASTER_SHIPS_VERSION, ships, TIE_REMASTER_BOLTS_VERSION,
-								TIE_REMASTER_SOUNDS_VERSION, sounds, TIE_REMASTER_SCREENS_VERSION, screens,
+								TIE_REMASTER_SOUNDS_VERSION, sounds, TIE_REMASTER_MAP_VERSION, map_icons,
+								TIE_REMASTER_SCREENS_VERSION, screens,
 								failed_cutscenes ? 0 : TIE_REMASTER_CUTSCENES_VERSION, /* 0: the next import tries again */
 								cutscenes);
 	if (!PathFormat(path, sizeof path, "%s/%s", target, TIE_REMASTER_MANIFEST) || length <= 0 ||
@@ -1911,6 +1932,7 @@ const char* TieRemasterImport_PhaseName(TieRemasterImportPhase phase) {
 																  "Converting skyboxes", "Converting explosions",
 																  "Converting ships", "Converting cockpits",
 																  "Computing the cockpit light", "Importing sounds",
+																  "Importing the map icons",
 																  "Restoring the dialogue screens", "Restoring the cutscenes",
 																  "Finishing" };
 	return (unsigned)phase < TIE_REMASTER_PHASE_COUNT ? names[phase] : "";
@@ -1924,7 +1946,7 @@ typedef struct BesideParts {
 	TieRemasterReuse* reuse;
 	TieRemasterImportProgress* progress; /* their own */
 	int jobs;
-	int cubes, listed, skipped, clips, sounds, screens;
+	int cubes, listed, skipped, clips, sounds, map_icons, screens;
 	int cutscenes; /* how many were kept from the import in use */
 	bool ok;
 } BesideParts;
@@ -1941,6 +1963,8 @@ static int MakeBesideParts(void* user) {
 	bc7_codec_set_max_threads(0);
 	if (parts->ok && !Cancelled(progress))
 		parts->ok = ImportSounds(options->source, parts->target, progress, &parts->sounds);
+	if (parts->ok && !Cancelled(progress))
+		parts->map_icons = ImportMapIcons(options->source, parts->target, progress);
 	if (parts->ok && !Cancelled(progress))
 		parts->screens =
 			ImportScreens(options, parts->target, parts->current, parts->jobs, progress, &parts->cutscenes);
@@ -2013,7 +2037,7 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 		SetPhase(progress, TIE_REMASTER_PHASE_FINISH, 1);
 		TieRemasterReuse_Save(reuse, target);
 		ok = WriteManifest(target, options->source, music, beside.cubes, beside.listed, beside.clips, cockpits, ships,
-						   beside.sounds, beside.screens, cutscenes, failed_cutscenes, progress);
+						   beside.sounds, beside.map_icons, beside.screens, cutscenes, failed_cutscenes, progress);
 		Step(progress);
 	}
 	if (!ok) {
@@ -2031,9 +2055,9 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	result = TIE_REMASTER_IMPORT_OK;
 	snprintf(progress->message, sizeof progress->message,
 			 "Imported %d music files, %d skyboxes for %d missions%s, %d explosions, %d cockpits, %d ships, "
-			 "%d sounds, %d dialogue screens and %d cutscenes%s.",
+			 "%d sounds, %d map icons, %d dialogue screens and %d cutscenes%s.",
 			 music, beside.cubes, beside.listed, beside.skipped ? " (the rest keep the original sky)" : "", beside.clips,
-			 cockpits, ships, beside.sounds, beside.screens, cutscenes,
+			 cockpits, ships, beside.sounds, beside.map_icons, beside.screens, cutscenes,
 			 beside.screens && cutscenes && !failed_cutscenes ? "" : " (the rest keep the original art, see the log)");
 
 done:

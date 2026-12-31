@@ -1,6 +1,7 @@
 #include "tie/maproom.h"
 #ifdef TIE_MODERN
 #include "tie_runtime/runtime/maproom_task.h"
+#include "tie_runtime/snapshot/snapshot_flight_map.h"
 #endif
 #include "tie/backdrp2.h"
 #include "tie/create.h"
@@ -276,6 +277,9 @@ int32_t maproom_maproom(void) {
 	{
 		uint32_t buffer_line_offset;
 
+#ifdef TIE_MODERN
+		TieFlightMapSnapshot_End(); /* SNAPSHOT-ONLY: nothing is drawn yet */
+#endif
 		if (TIE_FLIGHT_TIE98) {
 			uint8_t saved_mapflag = mapflag;
 			mapflag = 1;
@@ -682,6 +686,10 @@ int32_t maproom_maproom(void) {
 					(uint16_t)(mapScreenWidth * TIE_DISPLAY_EDITION(1u, g_flight16bppBytesPerPixel));
 				rtsvga2_setvgapointers(buffer_toggle ? newbuf : xtransdataptr, buffer_stride,
 									   (uint16_t)mapScreenHeight);
+
+#ifdef TIE_MODERN
+				TieFlightMapSnapshot_Begin(focus_obj_ref, view_mode); /* SNAPSHOT-ONLY */
+#endif
 
 				/* Backward pass: paints items on the OPPOSITE side of the
 				 * z=-65536 ground plane from the camera, so the world axes
@@ -1220,6 +1228,7 @@ int32_t maproom_maproom(void) {
 					}
 				}
 #ifdef TIE_MODERN
+				TieFlightMapSnapshot_End(); /* SNAPSHOT-ONLY */
 				continuation->finished = true;
 #endif
 				return page_delta;
@@ -1261,6 +1270,11 @@ void maproom_drawmapitem(uint16_t obj_idx, uint16_t selected_obj_ref, char num_l
 	uint16_t base_icon_idx;
 	int32_t screen_y;
 	uint16_t ship_idx;
+
+#ifdef TIE_MODERN
+	/* SNAPSHOT-ONLY. Before the cull below: a wide screen shows what the 4:3 one doesn't. */
+	TieFlightMapSnapshot_NoteItem(obj_idx, selected_obj_ref, num_label);
+#endif
 
 	/* --- Phase 1: world position lookup --- */
 	if (obj_idx < WARHEAD_SLOT_END) {

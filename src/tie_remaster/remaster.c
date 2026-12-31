@@ -7,6 +7,7 @@
 #include "aeron/scene/present.h"
 #include "aeron/vfs.h"
 #include "tie_remaster/flight/cockpit/renderer.h"
+#include "tie_remaster/flight/inflight_map.h"
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/flight/renderer.h"
 #include "tie_remaster/integration/snapshot_adapter.h"
@@ -132,6 +133,16 @@ typedef struct TieRemasterFlight {
 	bool rendered;
 	bool force_render;
 	bool render_suspended;
+	bool shown; /* in the last frame, it or its map */
+
+	/* The in-flight map has a picture of its own, so that the flight's is still there when the map closes. */
+	TieInflightMap* map; /* NULL if it couldn't be made: the original map shows then */
+	AeronRenderTarget* map_target; /* NULL until the map opens */
+	uint32_t map_render_generation;
+	uint32_t map_revision;
+	unsigned map_mode_generation;
+	bool after_map; /* the flight hasn't been drawn since the map was open */
+	uint32_t map_flight_frame; /* the flight's frame when it was */
 } TieRemasterFlight;
 
 typedef struct TieRemasterState {
@@ -426,6 +437,7 @@ static bool TieRemaster_InitFlight(AeronCommandBuffer* cmd, const char* remaster
 
 	TieCockpitRenderer_SetFlightRenderer(flight->cockpit, flight->renderer);
 	TieFlightRenderer_SetCockpit(flight->renderer, flight->cockpit);
+	flight->map = TieInflightMap_Create();
 	return true;
 }
 
@@ -437,6 +449,9 @@ static void TieRemaster_ShutdownFlight(void) {
 		TieFlightRenderer_Shutdown(flight->renderer);
 	if (flight->present_target)
 		Aeron_DestroyRenderTarget(flight->present_target);
+	TieInflightMap_Destroy(flight->map);
+	if (flight->map_target)
+		Aeron_DestroyRenderTarget(flight->map_target);
 	memset(flight, 0, sizeof *flight);
 }
 
@@ -540,6 +555,8 @@ static bool TieRemaster_FlightRequiresClassicScreen(const TieSnapshot* snapshot)
 	/* The stand-alone film viewer (FILM panel) has no HD pod: it stays a classic screen. */
 	if (snapshot->flight_screen == TIE_FLIGHT_SCREEN_REPLAY_VIEWER && !snapshot->replay_pod.active)
 		return true;
+	if (snapshot->flight_screen == TIE_FLIGHT_SCREEN_MAP)
+		return !TieInflightMap_Available(g_remaster.flight.map);
 	return !TieRemaster_FlightScreenImplemented((TieFlightScreen)snapshot->flight_screen);
 }
 
@@ -1074,6 +1091,74 @@ static void TieRemaster_FlightRenderCommitted(const TieSnapshot* snapshot) {
 	flight->last_mode_generation = TieRemasteredMode_Generation();
 }
 
+/* Draws the in-flight map again if it changed. Returns false when it can't: the original map shows from then on. */
+static bool TieRemaster_UpdateMapTarget(const TieSnapshot* snapshot) {
+	TieRemasterFlight* flight = &g_remaster.flight;
+	const TiePresentationLayout* presentation = TiePresentation_Layout();
+	if (!presentation)
+		return false;
+	const bool resized = !flight->map_target || flight->map_render_generation != presentation->render_generation;
+	if (!resized && flight->map_revision == snapshot->flight_map.revision &&
+		flight->map_mode_generation == TieRemasteredMode_Generation())
+		return true;
+	if (resized) {
+		AeronRenderTarget* new_target = Aeron_CreateRenderTarget(&(AeronRenderTargetDesc) {
+			.width = presentation->render_width,
+			.height = presentation->render_height,
+			.format = TIE_REMASTER_2D_RT_FORMAT,
+			.sample_count = AERON_SAMPLE_COUNT_1,
+		});
+		if (!new_target) {
+			if (!Aeron_FatalErrorRequested())
+				Aeron_RequestFatalRendererError("in-flight map target creation");
+			return false;
+		}
+		if (flight->map_target)
+			Aeron_DestroyRenderTarget(flight->map_target);
+		flight->map_target = new_target;
+		flight->map_render_generation = presentation->render_generation;
+		flight->map_revision = 0; /* it is empty: no drawing has this number */
+	}
+	AeronCommandBuffer* cmd = Aeron_AcquireCommandBuffer();
+	if (!cmd) {
+		Aeron_RequestFatalRendererError("in-flight map command-buffer acquisition");
+		return false;
+	}
+	Aeron_GpuDebugPush(cmd, "TIE HD in-flight map");
+	const bool ok = TieInflightMap_Render(flight->map, cmd, flight->map_target, presentation->render_width,
+										  presentation->render_height, snapshot);
+	Aeron_GpuDebugPop(cmd);
+	if (!ok || Aeron_FatalErrorRequested()) {
+		Aeron_CancelCommandBuffer(cmd);
+		return false;
+	}
+	if (!Aeron_SubmitCommandBuffer(cmd)) {
+		Aeron_RequestFatalRendererError("in-flight map command-buffer submission");
+		return false;
+	}
+	flight->map_revision = snapshot->flight_map.revision;
+	flight->map_mode_generation = TieRemasteredMode_Generation();
+	return true;
+}
+
+static void TieRemaster_SubmitMapLayer(float alpha) {
+	const TiePresentationLayout* presentation = TiePresentation_Layout();
+	if (!presentation)
+		return;
+	AeronTextureLayerDesc layer = { 0 };
+	layer.texture = Aeron_RenderTargetGetTexture(g_remaster.flight.map_target);
+	layer.logical_rect = presentation->modern;
+	layer.blend_mode = AERON_LAYER_BLEND_PREMULTIPLIED;
+	layer.color_space = AERON_COLOR_SPACE_LINEAR_DISPLAY;
+	layer.tint_enabled = 1;
+	for (int i = 0; i < 4; ++i)
+		layer.tint_rgba[i] = alpha;
+	if (g_remaster.view_mode == TIE_REMASTER_VIEW_SPLIT)
+		layer.scissor = presentation->split_scissor;
+	if (!Aeron_SubmitTextureLayer(&layer))
+		Aeron_RequestFatalRendererError("in-flight map layer submission");
+}
+
 static void TieRemaster_SubmitFlightLayer(float alpha) {
 	const TiePresentationLayout* presentation = TiePresentation_Layout();
 	if (!presentation)
@@ -1461,19 +1546,42 @@ bool TieRemaster_Frame(const TieSnapshot* snapshot, int32_t delta_us, bool pause
 	} else if (!flight_is_active) {
 		flight->render_suspended = false;
 	}
-	if (compose_flight && TieRemaster_FlightRenderDue(snapshot)) {
+	if (!TieRemaster_FlightActive(snapshot))
+		flight->after_map = false;
+	bool compose_map = false;
+	bool holds_picture = false;
+	if (compose_flight && snapshot->flight_screen == TIE_FLIGHT_SCREEN_MAP) {
+		flight->after_map = true;
+		flight->map_flight_frame = snapshot->flight_frame;
+		compose_map = snapshot->flight_map.active && TieRemaster_UpdateMapTarget(snapshot);
+		/* The map takes some frames to open. What was there stays: the flight, or another room of the game. */
+		holds_picture = !snapshot->flight_map.active && flight->shown;
+		compose_flight = false;
+	} else if (compose_flight && flight->after_map && flight->map_flight_frame == snapshot->flight_frame) {
+		/* The map has closed, but the game's camera is still the map's until the flight moves on. */
+		holds_picture = true;
+	} else if (compose_flight && TieRemaster_FlightRenderDue(snapshot)) {
+		if (flight->after_map) /* no motion from the map's camera to the flight's */
+			TieFlightRenderer_InvalidateHistory(flight->renderer);
+		flight->after_map = false;
 		compose_flight =
 			TieRemaster_RenderFlightTarget(snapshot, delta_us, g_remaster.host_elapsed_us, paused);
 		if (compose_flight)
 			TieRemaster_FlightRenderCommitted(snapshot);
+	}
+	if (holds_picture) {
+		/* The flight's last picture stays, or the map's if the original view was showing when the flight stopped. */
+		compose_flight = flight->rendered && flight->last_flight_frame == snapshot->flight_frame;
+		compose_map = !compose_flight && flight->map_revision != 0;
 	}
 
 	TieCursorLayerPlacement cursor_placement;
 	const bool cursor_layer_active =
 		TieRemaster_ResolveCursorLayerPlacement(snapshot, scene2d_is_active, alpha, &cursor_placement);
 	const TiePresentationLayout* presentation = TiePresentation_Layout();
+	/* A held picture is only in the flight's target: new video options may have emptied what the direct way draws. */
 	const bool direct_flight =
-		compose_flight && !scene2d_is_active && !cursor_layer_active && presentation &&
+		compose_flight && !holds_picture && !scene2d_is_active && !cursor_layer_active && presentation &&
 		g_remaster.view_mode == TIE_REMASTER_VIEW_HD && g_remaster.blend.alpha >= 1.0f &&
 		g_remaster.flight.render_generation == presentation->render_generation &&
 		Aeron_CanRenderDirectToSwapchain(presentation->render_width, presentation->render_height);
@@ -1481,6 +1589,9 @@ bool TieRemaster_Frame(const TieSnapshot* snapshot, int32_t delta_us, bool pause
 		(void)TieRemaster_SubmitDirectFlightLayer();
 	else if (compose_flight && !Aeron_FatalErrorRequested())
 		TieRemaster_SubmitFlightLayer(alpha);
+	if (compose_map && !Aeron_FatalErrorRequested())
+		TieRemaster_SubmitMapLayer(alpha);
+	flight->shown = compose_flight || compose_map;
 	if (compose_scene2d && !Aeron_FatalErrorRequested())
 		TieRemaster_SubmitScene2dLayers(snapshot, alpha);
 	if (!Aeron_FatalErrorRequested())
@@ -1508,7 +1619,9 @@ bool TieRemaster_ApplyVideoOptions(const TieVideoOptions* options) {
 }
 
 bool TieRemaster_SuppressesClassicFlight(const TieSnapshot* snapshot) {
+	/* The original map only draws when something on it changes, so it must be ready for when the Tab key shows it. */
 	return g_remaster.initialized && snapshot && snapshot->scene_kind == TIE_SCENE_FLIGHT &&
+		   snapshot->flight_screen != TIE_FLIGHT_SCREEN_MAP &&
 		   !TieRemaster_FlightRequiresClassicScreen(snapshot) && !g_remaster.pending_view_mode_valid &&
 		   g_remaster.view_mode == TIE_REMASTER_VIEW_HD && g_remaster.blend.alpha >= 1.0f;
 }

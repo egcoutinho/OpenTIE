@@ -873,6 +873,57 @@ typedef struct TieReplayPodState {
 	TieReplayPodText text[TIE_REPLAY_POD_TEXTS];
 } TieReplayPodState;
 
+/* ===== In-flight map =====
+ *
+ * What the map room drew last (tie/maproom.c), in world coordinates, so that
+ * the HD map can draw it with its own icons and for its own screen shape.
+ * Colors are palette indices. In the texts, 0xFE is followed by the color of
+ * what comes next, and each text starts with one. */
+#define TIE_FLIGHT_MAP_ITEMS 48 /* MAP_SORT_CAP: the most that the map room draws */
+#define TIE_FLIGHT_MAP_GRID_Z (-65536)
+
+typedef enum TieFlightMapSide {
+	TIE_FLIGHT_MAP_HOSTILE,
+	TIE_FLIGHT_MAP_IMPERIAL,
+	TIE_FLIGHT_MAP_NEUTRAL,
+	TIE_FLIGHT_MAP_OTHER,
+} TieFlightMapSide;
+
+typedef struct TieFlightMapItem {
+	uint16_t object;   /* object reference: a flight slot, or OBJ_REF_STATIC_BASE + a static one */
+	uint8_t species;
+	uint8_t side;      /* TieFlightMapSide */
+	uint8_t marked;    /* the map's center or the target: its icon has a frame of the color of its lines */
+	uint8_t labeled;   /* shows its name and distance */
+	uint8_t moves;     /* `course` is set */
+	uint8_t has_destination; /* `destination` is set: only for the target, when it is after something */
+	uint8_t line_color;
+	uint8_t text_color; /* of the distance */
+	uint8_t icon_w, icon_h; /* the original icon's size, in a picture of 640x480 */
+	uint16_t distance; /* from the map's center, in hundredths */
+	uint16_t pitch, heading, roll;
+	int32_t size; /* half of its width, in world units */
+	int32_t position[3];
+	int32_t course[2]; /* the end of the line on the grid that shows where it goes */
+	int32_t destination[3];
+	char name[48];
+} TieFlightMapItem;
+
+typedef struct TieFlightMapState {
+	uint8_t active;    /* the map room is open and has drawn */
+	uint32_t revision; /* changes each time it draws */
+	int32_t camera[3];
+	float axes[9];     /* right, down and forward of the camera, in the world */
+	int32_t focus[2];  /* the middle of the grid */
+	uint8_t destination_color; /* of the line from the target to its destination */
+	uint16_t item_count;
+	TieFlightMapItem items[TIE_FLIGHT_MAP_ITEMS]; /* the farthest first */
+	/* The texts on the edges: at the bottom, the name of each side and how it shows (hostile, imperial, neutral);
+	 * at the top, the help on the left and on the right. */
+	char side_name[3][32], side_state[3][24];
+	char help[2][64];
+} TieFlightMapState;
+
 /* ===== Backdrop / skybox set =====
  *
  * `backdrp2_backdrop` draws a skybox of up to 3 visible cube faces
@@ -991,6 +1042,8 @@ typedef struct TieSnapshot {
 	uint8_t replay_mode;
 	/* In-game replay pod UI, drawn by the HD cockpit renderer. */
 	TieReplayPodState replay_pod;
+	/* The in-flight map, for its HD version. */
+	TieFlightMapState flight_map;
 
 	TieCameraState camera;
 	/* VGA palette packed as ARGB uint32:

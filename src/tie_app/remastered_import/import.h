@@ -15,6 +15,7 @@
  *     cockpits/         one cooked GLB for each craft's 3D cockpit, with its Dynamic Cockpit screens
  *     ships/            one cooked GLB for each ship model that is drawn in the missions
  *     sounds/           the flight sound effects, and sounds.tsv, which says what each one is for
+ *     map/              the icons of the briefing map and the in-flight map (map_icons.h)
  *     screens/          the screens of the dialogues and the cutscenes, restored from the original
  *                       game (screens.h, cutscenes.h)
  *     reuse.txt         what the slow parts were made from (reuse.h)
@@ -41,6 +42,7 @@ typedef enum TieRemasterImportPhase {
 	TIE_REMASTER_PHASE_COCKPITS,
 	TIE_REMASTER_PHASE_COCKPIT_LIGHT,
 	TIE_REMASTER_PHASE_SOUNDS,
+	TIE_REMASTER_PHASE_MAP,
 	TIE_REMASTER_PHASE_SCREENS,
 	TIE_REMASTER_PHASE_CUTSCENES,
 	TIE_REMASTER_PHASE_FINISH,
