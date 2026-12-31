@@ -31,6 +31,8 @@ typedef struct TieRecoveredTextSnapshotLine {
 } TieRecoveredTextSnapshotLine;
 
 bool TieRecoveredMap_ReadSnapshotView(TieRecoveredMapSnapshotView* out);
+/* What the map of the briefing screens shows now: `out->now` and its ships. */
+void TieRecoveredMap_ReadBriefMap(TieBriefMapState* out);
 int TieRecoveredText_SnapshotLineCount(void);
 bool TieRecoveredText_ReadSnapshotLine(int index, TieRecoveredTextSnapshotLine* out);
 /* Frame of the film's video on the screen, counted from 0; -1 without one. */

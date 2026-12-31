@@ -174,6 +174,7 @@ bool TieRemasterFolder_Outdated(const char* folder) {
 		{ "map_version:", TIE_REMASTER_MAP_VERSION },
 		{ "screens_version:", TIE_REMASTER_SCREENS_VERSION },
 		{ "cutscenes_version:", TIE_REMASTER_CUTSCENES_VERSION },
+		{ "map_screens_version:", TIE_REMASTER_MAP_SCREENS_VERSION },
 	};
 	char* text = folder && folder[0] ? ReadManifest(folder) : NULL;
 	bool outdated = false;
@@ -202,6 +203,10 @@ int TieRemasterFolder_Screens(const char* folder) {
 
 int TieRemasterFolder_Cutscenes(const char* folder) {
 	return ReadCount(folder, "cutscenes_version:", TIE_REMASTER_CUTSCENES_VERSION, "cutscenes:");
+}
+
+int TieRemasterFolder_MapScreens(const char* folder) {
+	return ReadCount(folder, "map_screens_version:", TIE_REMASTER_MAP_SCREENS_VERSION, "map_screens:");
 }
 
 /* ---- Applying a staged import at start ------------------------------------------- */

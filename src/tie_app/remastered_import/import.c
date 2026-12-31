@@ -27,6 +27,7 @@
 #include "tie_app/remastered_import/cockpit_names.h"
 #include "tie_app/remastered_import/cutscenes.h"
 #include "tie_app/remastered_import/map_icons.h"
+#include "tie_app/remastered_import/map_screens.h"
 #include "tie_app/remastered_import/reuse.h"
 #include "tie_app/remastered_import/screens.h"
 #include "tie_remaster/flight/remastered_bolt_table.h"
@@ -1880,9 +1881,46 @@ static int ImportCutscenes(const TieRemasterImportOptions* options, const char* 
 	return 0;
 }
 
+static void StartMapScreens(void* context, int images) { SetPhase(context, TIE_REMASTER_PHASE_MAP_SCREENS, images); }
+
+/* Restores the screens around the briefing map, or keeps the ones that came with the screens of `current`, the import in
+ * use. Returns how many there are; without them the original ones stay, so this never stops the import either. */
+static int ImportMapScreens(const TieRemasterImportOptions* options, const char* target, const char* current,
+							TieRemasterImportProgress* progress) {
+	const char* const games[] = { options->tie95, options->tie98 };
+	const ScreensProgress follow = { progress, StartMapScreens, StepScreens, ScreensCancelled };
+	const uint64_t started = Aeron_NowUs();
+	char dir[TIE_REMASTER_PATH_MAX], map[TIE_REMASTER_PATH_MAX], path[TIE_REMASTER_PATH_MAX];
+	char problem[TIE_REMASTER_PATH_MAX + 128] = "the folder of the original game isn't set";
+	SetPhase(progress, TIE_REMASTER_PHASE_MAP_SCREENS, 0);
+	if (!PathFormat(dir, sizeof dir, "%s/screens", target) || !PathFormat(map, sizeof map, "%s/MAP", dir))
+		return 0;
+	const int kept = current && IsDir(map) ? TieRemasterFolder_MapScreens(current) : 0;
+	if (kept)
+		return kept;
+	RemoveTree(map); /* an older importer made them */
+	if (!cnn_network_path(TIE_REMASTER_SCREEN_WEIGHTS, path, sizeof path)) {
+		Aeron_LogWarn("tie.remastered", "The briefing map keeps its original screen: " TIE_REMASTER_SCREEN_WEIGHTS " is missing");
+		return 0;
+	}
+	const int jobs = options->jobs > 0 ? options->jobs : Aeron_CpuThreadCount();
+	for (size_t i = 0; i < sizeof games / sizeof games[0] && !Cancelled(progress); ++i) {
+		const int made = games[i][0] ? MapScreens_Import(games[i], path, dir, jobs, &follow, problem, sizeof problem) : 0;
+		if (made) {
+			Aeron_LogInfo("tie.remastered", "%d map screens restored in %.0f s", made,
+						  (double)(Aeron_NowUs() - started) / 1000000.0);
+			return made;
+		}
+		RemoveTree(map);
+	}
+	if (!Cancelled(progress))
+		Aeron_LogWarn("tie.remastered", "The briefing map keeps its original screen: %s", problem);
+	return 0;
+}
+
 static bool WriteManifest(const char* target, const char* source, int music, int cubes, int missions, int clips,
 						  int cockpits, int ships, int sounds, int map_icons, int screens, int cutscenes,
-						  int failed_cutscenes, TieRemasterImportProgress* progress) {
+						  int failed_cutscenes, int map_screens, TieRemasterImportProgress* progress) {
 	char path[TIE_REMASTER_PATH_MAX], text[2 * TIE_REMASTER_PATH_MAX + 512], quoted[2 * TIE_REMASTER_PATH_MAX];
 	char date[32];
 	const time_t now = time(NULL);
@@ -1906,14 +1944,15 @@ static bool WriteManifest(const char* target, const char* source, int music, int
 								"sounds_version: %d\nsound_files: %d\n"
 								"map_version: %d\nmap_icons: %d\n"
 								"screens_version: %d\nscreens: %d\n"
-								"cutscenes_version: %d\ncutscenes: %d\n",
+								"cutscenes_version: %d\ncutscenes: %d\n"
+								"map_screens_version: %d\nmap_screens: %d\n",
 								TIE_REMASTER_FORMAT, date, quoted, TIE_REMASTER_SKY_VERSION, music, cubes, missions,
 								TIE_REMASTER_EXPLOSIONS_VERSION, clips, TIE_REMASTER_COCKPIT_VERSION, cockpits,
 								TIE_REMASTER_SHIPS_VERSION, ships, TIE_REMASTER_BOLTS_VERSION,
 								TIE_REMASTER_SOUNDS_VERSION, sounds, TIE_REMASTER_MAP_VERSION, map_icons,
 								TIE_REMASTER_SCREENS_VERSION, screens,
 								failed_cutscenes ? 0 : TIE_REMASTER_CUTSCENES_VERSION, /* 0: the next import tries again */
-								cutscenes);
+								cutscenes, map_screens ? TIE_REMASTER_MAP_SCREENS_VERSION : 0, map_screens);
 	if (!PathFormat(path, sizeof path, "%s/%s", target, TIE_REMASTER_MANIFEST) || length <= 0 ||
 		(size_t)length >= sizeof text || !WriteWholeFile(path, text, (size_t)length))
 		return Fail(progress, "Could not write %s.", path);
@@ -1934,7 +1973,7 @@ const char* TieRemasterImport_PhaseName(TieRemasterImportPhase phase) {
 																  "Computing the cockpit light", "Importing sounds",
 																  "Importing the map icons",
 																  "Restoring the dialogue screens", "Restoring the cutscenes",
-																  "Finishing" };
+																  "Restoring the map screens", "Finishing" };
 	return (unsigned)phase < TIE_REMASTER_PHASE_COUNT ? names[phase] : "";
 }
 
@@ -2033,11 +2072,15 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	int cutscenes = beside.cutscenes, failed_cutscenes = 0;
 	if (ok && !cutscenes && !Cancelled(progress)) /* after the light: both need the GPU */
 		cutscenes = ImportCutscenes(options, target, progress, &failed_cutscenes);
+	int map_screens = 0;
+	if (ok && !Cancelled(progress))
+		map_screens = ImportMapScreens(options, target, beside.current, progress);
 	if (ok && !Cancelled(progress)) {
 		SetPhase(progress, TIE_REMASTER_PHASE_FINISH, 1);
 		TieRemasterReuse_Save(reuse, target);
 		ok = WriteManifest(target, options->source, music, beside.cubes, beside.listed, beside.clips, cockpits, ships,
-						   beside.sounds, beside.map_icons, beside.screens, cutscenes, failed_cutscenes, progress);
+						   beside.sounds, beside.map_icons, beside.screens, cutscenes, failed_cutscenes, map_screens,
+						   progress);
 		Step(progress);
 	}
 	if (!ok) {
@@ -2055,10 +2098,10 @@ TieRemasterImportResult TieRemasterImport_Run(const TieRemasterImportOptions* op
 	result = TIE_REMASTER_IMPORT_OK;
 	snprintf(progress->message, sizeof progress->message,
 			 "Imported %d music files, %d skyboxes for %d missions%s, %d explosions, %d cockpits, %d ships, "
-			 "%d sounds, %d map icons, %d dialogue screens and %d cutscenes%s.",
+			 "%d sounds, %d map icons, %d dialogue screens, %d map screens and %d cutscenes%s.",
 			 music, beside.cubes, beside.listed, beside.skipped ? " (the rest keep the original sky)" : "", beside.clips,
-			 cockpits, ships, beside.sounds, beside.map_icons, beside.screens, cutscenes,
-			 beside.screens && cutscenes && !failed_cutscenes ? "" : " (the rest keep the original art, see the log)");
+			 cockpits, ships, beside.sounds, beside.map_icons, beside.screens, map_screens, cutscenes,
+			 beside.screens && map_screens && cutscenes && !failed_cutscenes ? "" : " (the rest keep the original art, see the log)");
 
 done:
 	TieRemasterReuse_Close(reuse);

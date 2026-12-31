@@ -924,6 +924,52 @@ typedef struct TieFlightMapState {
 	char help[2][64];
 } TieFlightMapState;
 
+/* ===== Briefing map =====
+ *
+ * What the map of the briefing screens shows (tie/player.c), for its HD version. The game moves it 12.5 times a second.
+ * The HD map draws the positions between the last two steps. */
+#define TIE_BRIEF_MAP_SHIPS 48
+#define TIE_BRIEF_MAP_SLOTS 8
+
+typedef struct TieBriefMapShip {
+	int16_t x, y;      /* on the map; 256 is a cell of the grid */
+	uint8_t shown;     /* it has a place on the map */
+	uint8_t species;   /* from 1, as in the mission file */
+	uint8_t icon_side; /* green, red, blue or purple */
+	uint8_t icon_w[2], icon_h[2]; /* the size of the original icon: the large one, and the small one of a far map */
+} TieBriefMapShip;
+
+/* One of the game's steps. A ship or a text that isn't on has `state` -1; the others count the steps since they appeared,
+ * for their animation. */
+typedef struct TieBriefMapStep {
+	int16_t time; /* of the briefing's script */
+	int16_t center_x, center_y;
+	int16_t scale_x, scale_y; /* the size of a cell, in the screen's pixels */
+	struct {
+		int16_t state;
+		uint8_t ship;
+	} targets[TIE_BRIEF_MAP_SLOTS]; /* the ships that the briefing highlights */
+	struct {
+		int16_t state;
+		int16_t x, y;    /* on the map */
+		int16_t width;   /* of the whole text in the game's letters */
+		uint8_t color;   /* the first of its eight palette colors */
+		char text[40];
+	} labels[TIE_BRIEF_MAP_SLOTS];
+} TieBriefMapStep;
+
+typedef struct TieBriefMapState {
+	uint8_t active;  /* the map is open and has drawn */
+	uint8_t drawn;   /* it drew in this tick: its records are the ones from first_z on and before end_z */
+	uint8_t moves;   /* something goes from its place in `before` to the one in `now` */
+	int16_t first_z, end_z;
+	int16_t left, top, right, bottom; /* where it is on the screen */
+	float progress; /* from `before` to `now`, 0 to 1 */
+	TieBriefMapStep before, now;
+	uint16_t ship_count;
+	TieBriefMapShip ships[TIE_BRIEF_MAP_SHIPS]; /* the mission's flight groups; the last one is over the others */
+} TieBriefMapState;
+
 /* ===== Backdrop / skybox set =====
  *
  * `backdrp2_backdrop` draws a skybox of up to 3 visible cube faces
@@ -1044,6 +1090,8 @@ typedef struct TieSnapshot {
 	TieReplayPodState replay_pod;
 	/* The in-flight map, for its HD version. */
 	TieFlightMapState flight_map;
+	/* The map of the briefing screens, the same. */
+	TieBriefMapState brief_map;
 
 	TieCameraState camera;
 	/* VGA palette packed as ARGB uint32:

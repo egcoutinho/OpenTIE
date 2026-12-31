@@ -31,6 +31,7 @@
 #include "tie_runtime/runtime/shell_task.h"
 #include "tie_runtime/snapshot/snapshot.h"
 #include "tie_runtime/snapshot/snapshot_flight.h"
+#include "tie_runtime/snapshot/snapshot_brief_map.h"
 #include "tie_runtime/snapshot/snapshot_frontend.h"
 #include "tie_runtime/snapshot/snapshot_hud.h"
 #include "tie_runtime/snapshot/snapshot_internal.h"
@@ -395,6 +396,7 @@ void TieRuntime_Tick(int32_t delta_us) {
 	TieFrontendSnapshot_CaptureTitle();
 	TieFrontendSnapshot_CaptureLogo();
 	TieFrontendSnapshot_CaptureFilmState();
+	TieBriefMapSnapshot_Copy(TieSnapshotBuilder_BriefMapMut());
 	TiePaletteSnapshot_Capture();
 	TieSnapshotBuilder_FinalizeTick();
 }

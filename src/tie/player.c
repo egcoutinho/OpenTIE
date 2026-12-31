@@ -15,6 +15,7 @@
 #ifdef TIE_MODERN
 #include "tie_runtime/snapshot/capture_views.h"
 #include "tie_runtime/snapshot/snapshot.h"
+#include "tie_runtime/snapshot/snapshot_brief_map.h"
 #include "tie_runtime/snapshot/snapshot_internal.h"
 #include "tie_runtime/snapshot/snapshot_map.h"
 #include "tie_runtime/storage/mission_records.h"
@@ -163,6 +164,7 @@ void player_Init_Brief_Display(Input* input, void* poly) {
 	player_Init_Display_Map();
 #ifdef TIE_MODERN
 	TieMapSnapshot_SetInput(input);
+	TieBriefMapSnapshot_Reset();
 #endif
 
 	/* Set up polygon projection if provided */
@@ -290,6 +292,7 @@ int player_Free_Brief_Display(void) {
 	 * freed Input state. */
 #ifdef TIE_MODERN
 	TieMapSnapshot_SetInput(NULL);
+	TieBriefMapSnapshot_Reset();
 #endif
 
 	xmemhdl_Free_Handle(star_buffer);
@@ -1212,8 +1215,16 @@ int16_t player_Draw_Display_Map(Rect* view_rect, Rect* clip_rect, int16_t refres
 	xrect_Clip_Rect(&draw_clip, &map_area);
 	xcanvas_Set_Drawing_Canvas_Clip(&draw_clip);
 
+#ifdef TIE_MODERN
+	if (!brief_poly_used)
+		TieBriefMapSnapshot_Begin(&map_area);
+#endif
 	player_Draw_Display_Grid(&map_area, &draw_clip);
 	player_Draw_Display_Ship(&map_area, &draw_clip);
+#ifdef TIE_MODERN
+	if (!brief_poly_used)
+		TieBriefMapSnapshot_End();
+#endif
 
 	return 1;
 }
@@ -1807,5 +1818,59 @@ bool TieRecoveredMap_ReadSnapshotView(TieRecoveredMapSnapshotView* out) {
 	}
 	out->scene_time = brief.page.time;
 	return true;
+}
+
+void TieRecoveredMap_ReadBriefMap(TieBriefMapState* out) {
+	TieBriefMapStep* step = &out->now;
+	int16_t saved_font = xfont_Get_Font();
+	int16_t i;
+
+	memset(step, 0, sizeof *step);
+	step->time = brief.page.time;
+	step->center_x = map_state.center_x;
+	step->center_y = map_state.center_y;
+	step->scale_x = map_state.scale_x;
+	step->scale_y = map_state.scale_y;
+
+	out->ship_count = fgroup.num_fgs < TIE_BRIEF_MAP_SHIPS ? fgroup.num_fgs : TIE_BRIEF_MAP_SHIPS;
+	for (i = 0; i < out->ship_count; i++) {
+		static const uint8_t icon_of_side[] = { 0, 1, 2, 3, 1, 3 }; /* as in player_Draw_Display_Ship */
+		const EFGStruct* fg = &fgroup.fg[i];
+		TieBriefMapShip* ship = &out->ships[i];
+		int16_t size;
+
+		ship->shown = fg->way_used[14] != 0;
+		ship->x = fg->way_x[14];
+		ship->y = fg->way_y[14];
+		ship->species = fg->species;
+		ship->icon_side = fg->side < 6 ? icon_of_side[fg->side] : 0;
+		for (size = 0; size < 2 && fg->species; size++) {
+			xactor_Set_Actor_State(icon_actors[0], fg->species - 1 + 88 * size, 0);
+			ship->icon_w[size] = (uint8_t)icon_actors[0]->w;
+			ship->icon_h[size] = (uint8_t)icon_actors[0]->h;
+		}
+	}
+
+	xfont_Set_Font(1);
+	for (i = 0; i < TIE_BRIEF_MAP_SLOTS; i++) {
+		const char* text;
+
+		step->targets[i].state = brief.target_on[i] ? brief.target_state[i] : -1;
+		step->targets[i].ship = (uint8_t)brief.target_id[i];
+		step->labels[i].state = -1;
+		if (!brief.text_on[i])
+			continue;
+		text = (const char*)xmemhdl_Lock_Handle(brief.text_data[brief.text_id[i]]);
+		if (!text)
+			continue;
+		strncpy(step->labels[i].text, text, sizeof step->labels[i].text - 1);
+		xmemhdl_Unlock_Handle(brief.text_data[brief.text_id[i]]);
+		step->labels[i].state = brief.text_state[i];
+		step->labels[i].x = brief.text_x[i];
+		step->labels[i].y = brief.text_y[i];
+		step->labels[i].width = xfont_Get_String_Width(step->labels[i].text);
+		step->labels[i].color = (uint8_t)(224 + 8 * brief.text_color[i]);
+	}
+	xfont_Set_Font(saved_font);
 }
 #endif

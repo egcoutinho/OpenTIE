@@ -8,6 +8,7 @@
 #include <stdbool.h>
 
 #include "aeron/render.h"
+#include "tie_remaster/flight/map_art.h"
 
 struct TieSnapshot;
 
@@ -17,7 +18,8 @@ extern "C" {
 
 typedef struct TieInflightMap TieInflightMap;
 
-TieInflightMap* TieInflightMap_Create(void);
+/* `art` must outlive the map. */
+TieInflightMap* TieInflightMap_Create(TieMapArt* art);
 void TieInflightMap_Destroy(TieInflightMap* map);
 
 /* False in Classic mode, without the imported icons, or after Render failed: the original map shows then. */

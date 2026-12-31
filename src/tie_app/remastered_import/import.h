@@ -16,8 +16,8 @@
  *     ships/            one cooked GLB for each ship model that is drawn in the missions
  *     sounds/           the flight sound effects, and sounds.tsv, which says what each one is for
  *     map/              the icons of the briefing map and the in-flight map (map_icons.h)
- *     screens/          the screens of the dialogues and the cutscenes, restored from the original
- *                       game (screens.h, cutscenes.h)
+ *     screens/          the screens of the dialogues, the maps and the cutscenes, restored from the original
+ *                       game (screens.h, cutscenes.h, map_screens.h)
  *     reuse.txt         what the slow parts were made from (reuse.h)
  *
  * An import into a folder that already holds a complete import goes to
@@ -45,6 +45,7 @@ typedef enum TieRemasterImportPhase {
 	TIE_REMASTER_PHASE_MAP,
 	TIE_REMASTER_PHASE_SCREENS,
 	TIE_REMASTER_PHASE_CUTSCENES,
+	TIE_REMASTER_PHASE_MAP_SCREENS,
 	TIE_REMASTER_PHASE_FINISH,
 	TIE_REMASTER_PHASE_COUNT,
 } TieRemasterImportPhase;
@@ -81,7 +82,7 @@ typedef struct TieRemasterImportOptions {
 	char source[TIE_REMASTER_PATH_MAX];      /* the TFTC-C folder */
 	char destination[TIE_REMASTER_PATH_MAX]; /* the TFRemastered folder */
 	/* The original installations, when known: the destination can't be, or contain, one. The screens of the dialogues
-	 * and the cutscenes are restored from the first that has them. */
+	 * and the maps, and the cutscenes, are restored from the first that has them. */
 	char tie95[TIE_REMASTER_PATH_MAX];
 	char tie98[TIE_REMASTER_PATH_MAX];
 	int jobs; /* threads for the ships, the skies, the screens and the cutscenes; 0 = the default */

@@ -187,7 +187,8 @@ if(TIE_BUILD_IMPORTER)
     add_library(tie_remastered_import STATIC remastered_import/import.c remastered_import/cockpit_names.c
         remastered_import/reuse.c remastered_import/screens.c remastered_import/screen_upscale.c
         remastered_import/lfd_art.c remastered_import/gpu_upscale.c remastered_import/picture_restore.c
-        remastered_import/film_script.c remastered_import/cutscenes.c remastered_import/map_icons.c)
+        remastered_import/film_script.c remastered_import/cutscenes.c remastered_import/map_icons.c
+        remastered_import/map_screens.c)
     target_include_directories(tie_remastered_import PUBLIC ${CMAKE_SOURCE_DIR}/src)
     target_link_libraries(tie_remastered_import
         PUBLIC aeron tie_remastered_folder

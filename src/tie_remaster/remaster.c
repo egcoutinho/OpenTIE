@@ -6,8 +6,10 @@
 #include "aeron/scene/blend_ramp.h"
 #include "aeron/scene/present.h"
 #include "aeron/vfs.h"
+#include "tie_remaster/briefing_map.h"
 #include "tie_remaster/flight/cockpit/renderer.h"
 #include "tie_remaster/flight/inflight_map.h"
+#include "tie_remaster/flight/map_art.h"
 #include "tie_remaster/flight/remastered_mode.h"
 #include "tie_remaster/flight/renderer.h"
 #include "tie_remaster/integration/snapshot_adapter.h"
@@ -73,6 +75,20 @@ static bool TieRemaster_ModifierActiveThisFrame(const AeronInputSnapshot* input)
 	return false;
 }
 
+/* What the game drew last on a screen, without the inside of the briefing's map, which is drawn from the snapshot's
+ * brief_map. It is kept because the map moves in between the game's draws, and the screen is drawn again with it. */
+typedef struct TieRemasterDraws {
+	TieScene2dActorView views[TIE_MAX_DRAWS_2D];
+	TieUIText ui_texts[TIE_MAX_UI_TEXTS];
+	TiePaintCmd paint_cmds[TIE_MAX_PAINT_CMDS];
+	int view_count, ui_text_count, paint_cmd_count;
+	int cel;
+	bool has_film; /* the snapshot names the film that they belong to */
+	bool has_map;
+	int map_z;			/* what was drawn before it has a lower number */
+	float map_progress; /* the brief_map's when the screen was drawn */
+} TieRemasterDraws;
+
 typedef struct TieRemaster2D {
 	TieScene2dCutscene* cutscene;
 	TieScene2dTextRenderer* text;
@@ -93,6 +109,7 @@ typedef struct TieRemaster2D {
 	char picture_tag[64]; /* the scene that `target` shows; empty when it has no restored screen */
 	bool picture_shown;
 	bool picture_fading; /* it was shown, and it is fading out */
+	TieRemasterDraws draws;
 } TieRemaster2D;
 
 typedef struct TiePresentationCursor {
@@ -166,6 +183,7 @@ typedef struct TieRemasterState {
 	bool flight_rebuild_pending;
 	uint32_t loading_generation_seen;
 	uint32_t loading_generation_prepared;
+	TieMapArt* map_art; /* for the in-flight map and the briefing's; NULL if it couldn't be made */
 	TieRemaster2D scene2d;
 	TieRemasterFlight flight;
 	TiePresentationCursor cursor;
@@ -437,7 +455,9 @@ static bool TieRemaster_InitFlight(AeronCommandBuffer* cmd, const char* remaster
 
 	TieCockpitRenderer_SetFlightRenderer(flight->cockpit, flight->renderer);
 	TieFlightRenderer_SetCockpit(flight->renderer, flight->cockpit);
-	flight->map = TieInflightMap_Create();
+	if (!g_remaster.map_art)
+		g_remaster.map_art = TieMapArt_Create();
+	flight->map = TieInflightMap_Create(g_remaster.map_art);
 	return true;
 }
 
@@ -651,18 +671,55 @@ static bool TieRemaster_ReconcileScene2dSizeOnly(void) {
 	return true;
 }
 
+/* Whether a record is part of the briefing's map, which has a drawing of its own. */
+static bool TieRemaster_IsInMap(const TieRemasterDraws* draws, const TieSnapshot* snapshot, int z) {
+	return draws->has_map && z >= snapshot->brief_map.first_z && z < snapshot->brief_map.end_z;
+}
+
+/* Keeps what the game drew in this tick. */
+static void TieRemaster_KeepDraws(const TieSnapshot* snapshot) {
+	TieRemaster2D* scene = &g_remaster.scene2d;
+	TieRemasterDraws* draws = &scene->draws;
+	const char *lfd = NULL, *film = NULL;
+	const int count = TieRemasterSnapshot_BuildActorViews(draws->views, TIE_MAX_DRAWS_2D, &draws->cel, &lfd, &film);
+	draws->view_count = draws->ui_text_count = draws->paint_cmd_count = 0;
+	draws->has_film = film != NULL;
+	draws->has_map = scene->screens_vfs && snapshot && snapshot->brief_map.drawn &&
+					 TieMapArt_Available(g_remaster.map_art);
+	draws->map_z = draws->has_map ? snapshot->brief_map.first_z : 0;
+	for (int i = 0; i < count; ++i) {
+		if (!TieRemaster_IsInMap(draws, snapshot, draws->views[i].z_order))
+			draws->views[draws->view_count++] = draws->views[i];
+	}
+	for (int i = 0; snapshot && i < (int)snapshot->ui_text_count; ++i) {
+		if (!TieRemaster_IsInMap(draws, snapshot, snapshot->ui_texts[i].z_order))
+			draws->ui_texts[draws->ui_text_count++] = snapshot->ui_texts[i];
+	}
+	for (int i = 0; snapshot && i < (int)snapshot->paint_cmd_count; ++i) {
+		if (!TieRemaster_IsInMap(draws, snapshot, snapshot->paint_cmds[i].z_order))
+			draws->paint_cmds[draws->paint_cmd_count++] = snapshot->paint_cmds[i];
+	}
+}
+
+static void TieRemaster_EmitBriefingMap(void* userdata, AeronDrawList2D* list, int viewport_width,
+										int viewport_height) {
+	TieBriefingMap_Draw(g_remaster.map_art, list, viewport_width, viewport_height, (const TieSnapshot*)userdata);
+}
+
+/* Draws what TieRemaster_KeepDraws kept. */
 static bool TieRemaster_RenderScene2dTarget(const TieSnapshot* snapshot, bool full_frame, bool just_unfroze) {
 	TieRemaster2D* scene = &g_remaster.scene2d;
-	TieScene2dActorView views[256];
-	int current_cel = 0;
-	const char* lfd = NULL;
-	const char* film = NULL;
+	const TieRemasterDraws* draws = &scene->draws;
+	const TieScene2dActorView* views = draws->views;
+	const int view_count = draws->view_count;
+	const int current_cel = draws->cel;
+	const char* lfd = draws->has_film ? snapshot->current_lfd_basename : NULL;
+	const char* film = draws->has_film ? snapshot->current_film_name : NULL;
 	TieScene2dTextRenderer* text = scene->screens_vfs ? scene->screens_text : scene->text;
 	int source_w, source_h;
 	uint8_t source_pixel_aspect;
 	TieRemaster_SnapshotLandruSource(snapshot, &source_w, &source_h, &source_pixel_aspect);
 	const TieScene2dTextSpace text_space = TieRemaster_LandruTextSpace(source_w, source_h);
-	int view_count = TieRemasterSnapshot_BuildActorViews(views, 256, &current_cel, &lfd, &film);
 
 	AeronCommandBuffer* cmd = Aeron_AcquireCommandBuffer();
 	if (!cmd) {
@@ -696,14 +753,19 @@ static bool TieRemaster_RenderScene2dTarget(const TieSnapshot* snapshot, bool fu
 		return false;
 	}
 
+	/* The last thing that can fail and be tried without: what it loads is lost if `cmd` is cancelled. */
+	if (draws->has_map && !TieMapArt_Load(g_remaster.map_art, cmd)) {
+		Aeron_CancelCommandBuffer(cmd);
+		return false;
+	}
+
 	bool tag_changed = !snapshot || strncmp(g_remaster.last_scene_tag, snapshot->scene_tag,
 											sizeof g_remaster.last_scene_tag) != 0;
 	if (snapshot) {
 		memcpy(g_remaster.last_scene_tag, snapshot->scene_tag, sizeof g_remaster.last_scene_tag);
 	}
 	bool clear_target = full_frame || tag_changed || just_unfroze;
-	bool has_work = snapshot && ((int)snapshot->ui_text_count > 0 || (int)snapshot->paint_cmd_count > 0 ||
-								 view_count > 0 || (scene->map && snapshot->map.active) ||
+	bool has_work = snapshot && (draws->ui_text_count > 0 || draws->paint_cmd_count > 0 || view_count > 0 || (scene->map && snapshot->map.active) ||
 								 snapshot->title_crawl_count > 0);
 	if (!clear_target && !has_work) {
 		if (!Aeron_SubmitCommandBuffer(cmd)) {
@@ -730,10 +792,10 @@ static bool TieRemaster_RenderScene2dTarget(const TieSnapshot* snapshot, bool fu
 		TieScene2dCutscene_RecordActorsInSource(scene->cutscene, scene->draw_list, scene->target_width,
 												scene->target_height, source_w, source_h, source_pixel_aspect,
 												lfd, film, current_cel, views, view_count);
-		if (text && snapshot && snapshot->ui_text_count > 0) {
+		if (text && snapshot && draws->ui_text_count > 0) {
 			TieScene2dTextRenderer_RecordInSpace(text, scene->draw_list, scene->target_width,
-												 scene->target_height, &text_space, snapshot->ui_texts,
-												 (int)snapshot->ui_text_count, snapshot->palette);
+												 scene->target_height, &text_space, draws->ui_texts,
+												 draws->ui_text_count, snapshot->palette);
 		}
 	} else {
 		bool map_pending = scene->map && snapshot && snapshot->map.active;
@@ -741,10 +803,10 @@ static bool TieRemaster_RenderScene2dTarget(const TieSnapshot* snapshot, bool fu
 		TieScene2dSnapshotMergeDispatch dispatch = {
 			.views = views,
 			.view_count = view_count,
-			.ui_texts = snapshot ? snapshot->ui_texts : NULL,
-			.ui_text_count = snapshot ? (int)snapshot->ui_text_count : 0,
-			.paint_cmds = snapshot ? snapshot->paint_cmds : NULL,
-			.paint_cmd_count = snapshot ? (int)snapshot->paint_cmd_count : 0,
+			.ui_texts = draws->ui_texts,
+			.ui_text_count = draws->ui_text_count,
+			.paint_cmds = draws->paint_cmds,
+			.paint_cmd_count = draws->paint_cmd_count,
 			.palette = snapshot ? snapshot->palette : NULL,
 			.source_w = source_w,
 			.source_h = source_h,
@@ -759,6 +821,11 @@ static bool TieRemaster_RenderScene2dTarget(const TieSnapshot* snapshot, bool fu
 			.emit_map_quad = map_pending ? TieRemaster_EmitMapQuad : NULL,
 			.map_quad_userdata = &map_context,
 		};
+		if (draws->has_map) {
+			dispatch.map_quad_z = draws->map_z;
+			dispatch.emit_map_quad = TieRemaster_EmitBriefingMap;
+			dispatch.map_quad_userdata = (void*)snapshot;
+		}
 		TieScene2dSnapshotDispatch_Run(scene->draw_list, scene->target_width, scene->target_height,
 									   &dispatch);
 	}
@@ -892,6 +959,7 @@ static bool TieRemaster_FrameFilm(const TieSnapshot* snapshot) {
 	if (strcmp(scene->picture_tag, snapshot->scene_tag) != 0)
 		TieRemaster_ForgetPicture();
 	TieScene2dCutscene_SetVideoFrame(scene->cutscene, snapshot->video_frame);
+	TieRemaster_KeepDraws(snapshot);
 	if (!TieRemaster_RenderScene2dTarget(snapshot, true, true)) {
 		if (!Aeron_FatalErrorRequested()) {
 			Aeron_LogWarn("tie.remastered", "%s is incomplete in the Remastered folder; the original film shows",
@@ -908,13 +976,51 @@ static bool TieRemaster_FrameFilm(const TieSnapshot* snapshot) {
 	return true;
 }
 
-/* Whether what the game draws now is all in the restored screen: the pilot's computer opens over a dialogue. */
-static bool TieRemaster_ScreenHasDraws(void) {
-	TieScene2dActorView views[256];
-	int cel = 0;
-	const char *lfd = NULL, *film = NULL;
-	const int count = TieRemasterSnapshot_BuildActorViews(views, 256, &cel, &lfd, &film);
-	return TieScene2dCutscene_NamesActors(g_remaster.scene2d.cutscene, lfd, film, views, count);
+/* Whether what the game draws now is all in the restored screen: the pilot's computer opens over a dialogue. The inside
+ * of the briefing's map can only be drawn with the imported icons. */
+static bool TieRemaster_ScreenHasDraws(const TieSnapshot* snapshot) {
+	const TieRemaster2D* scene = &g_remaster.scene2d;
+	const TieRemasterDraws* draws = &scene->draws;
+	return draws->has_map == (snapshot->brief_map.drawn != 0) &&
+		   TieScene2dCutscene_NamesActors(scene->cutscene, snapshot->current_lfd_basename, snapshot->current_film_name,
+										  draws->views, draws->view_count);
+}
+
+/* Draws the restored screen from what the game drew last. Returns false when it can't: the original shows. */
+static bool TieRemaster_DrawScreen(const TieSnapshot* snapshot) {
+	TieRemaster2D* scene = &g_remaster.scene2d;
+	if (TieRemaster_RenderScene2dTarget(snapshot, false, true)) {
+		scene->draws.map_progress = snapshot->brief_map.progress;
+		return true;
+	}
+	if (Aeron_FatalErrorRequested())
+		return false;
+	if (scene->draws.has_map && !TieMapArt_Available(g_remaster.map_art)) {
+		TieScene2dCutscene_DropTextures(scene->cutscene); /* their upload was cancelled */
+		TieRemaster_ForgetPicture();
+		return false;
+	}
+	if (strcmp(snapshot->current_lfd_basename, "MAP") == 0) { /* the dialogues and the cutscenes stay restored */
+		Aeron_LogWarn("tie.remastered", "%s is incomplete in the Remastered folder; the original map shows",
+					  snapshot->scene_tag);
+		TieScene2dCutscene_DropTextures(scene->cutscene); /* their upload was cancelled */
+		TieScene2dCutscene_RejectBundle(scene->cutscene, snapshot->current_lfd_basename, snapshot->current_film_name);
+		TieRemaster_ForgetPicture();
+		return false;
+	}
+	Aeron_LogWarn("tie.remastered", "%s is incomplete in the Remastered folder; the original screens show",
+				  snapshot->scene_tag);
+	TieRemaster_CloseScreens();
+	return false;
+}
+
+/* Whether the briefing's map has moved since the screen was drawn. The game itself draws only when it moves it again. */
+static bool TieRemaster_MapMoves(const TieSnapshot* snapshot) {
+	const TieRemaster2D* scene = &g_remaster.scene2d;
+	const TieBriefMapState* map = &snapshot->brief_map;
+	return scene->draws.has_map && map->active && map->moves && map->progress != scene->draws.map_progress &&
+		   scene->picture_shown && !scene->picture_fading && !snapshot->dialog_open && !snapshot->fade.freeze_overlay &&
+		   g_remaster.view_mode != TIE_REMASTER_VIEW_CLASSIC && strcmp(scene->picture_tag, snapshot->scene_tag) == 0;
 }
 
 /* Draws the restored screen whenever the game draws the original one, and returns whether to show it. The two change
@@ -928,21 +1034,19 @@ static bool TieRemaster_FrameScreens(const TieSnapshot* snapshot) {
 	if (has_screen && snapshot->redraw_model == TIE_REDRAW_FULL_FRAME)
 		return TieRemaster_FrameFilm(snapshot);
 	if (has_screen && snapshot->draw_2D_count > 0) {
-		if (!TieRemaster_ScreenHasDraws()) {
+		TieRemaster_KeepDraws(snapshot);
+		if (!TieRemaster_ScreenHasDraws(snapshot)) {
 			TieRemaster_ForgetPicture(); /* the original screen shows until the dialogue draws again */
 			return false;
 		}
-		if (!TieRemaster_RenderScene2dTarget(snapshot, false, true)) {
-			if (!Aeron_FatalErrorRequested())
-				Aeron_LogWarn("tie.remastered", "%s is incomplete in the Remastered folder; the original screens show",
-							  snapshot->scene_tag);
-			TieRemaster_CloseScreens();
+		if (!TieRemaster_DrawScreen(snapshot))
 			return false;
-		}
 		if (strcmp(scene->picture_tag, snapshot->scene_tag) != 0)
 			scene->picture_shown = false;
 		snprintf(scene->picture_tag, sizeof scene->picture_tag, "%s", snapshot->scene_tag);
 		scene->picture_fading = false;
+	} else if (has_screen && TieRemaster_MapMoves(snapshot) && !TieRemaster_DrawScreen(snapshot)) {
+		return false;
 	}
 	if (snapshot && snapshot->fade.freeze_overlay) {
 		scene->picture_fading = scene->picture_shown;
@@ -1530,6 +1634,7 @@ bool TieRemaster_Frame(const TieSnapshot* snapshot, int32_t delta_us, bool pause
 		/* FrameScreens has drawn it. */
 	} else if (compose_scene2d && !freeze_overlay) {
 		bool full_frame = snapshot && snapshot->redraw_model == TIE_REDRAW_FULL_FRAME;
+		TieRemaster_KeepDraws(snapshot);
 		compose_scene2d = TieRemaster_RenderScene2dTarget(snapshot, full_frame, just_unfroze);
 	} else if (compose_scene2d && freeze_overlay) {
 		compose_scene2d = TieRemaster_ReconcileScene2dSizeOnly();
@@ -1672,6 +1777,7 @@ void TieRemaster_Shutdown(void) {
 		return;
 
 	TieRemaster_ShutdownFlight();
+	TieMapArt_Destroy(g_remaster.map_art);
 	TieRemasteredMode_Shutdown();
 	TiePresentationCursor* cursor = &g_remaster.cursor;
 	if (cursor->target)

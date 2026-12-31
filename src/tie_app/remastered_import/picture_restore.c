@@ -96,7 +96,7 @@ PictureRestorer* PictureRestorer_Open(const char* weights, char* error, size_t c
 	FillStarWeights(restorer);
 	restorer->gpu = GpuUpscaler_Open(weights, problem, sizeof problem);
 	if (!restorer->gpu) {
-		Aeron_LogWarn("tie.remastered", "The cutscenes are restored on the CPU, which is slow: %s", problem);
+		Aeron_LogWarn("tie.remastered", "The pictures are restored on the CPU, which is slow: %s", problem);
 		if (!OpenCpu(restorer)) {
 			snprintf(error, cap, "%s can't be read", weights);
 			PictureRestorer_Close(restorer);

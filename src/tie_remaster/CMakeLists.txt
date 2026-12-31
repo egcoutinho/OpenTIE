@@ -1,5 +1,6 @@
 # Modern renderer for the game application.
 add_library(tie_remaster STATIC
+    briefing_map.c
     remaster.c
     flight/cockpit/renderer.c
     flight/cockpit/messages.c
@@ -19,6 +20,7 @@ add_library(tie_remaster STATIC
     flight/hull_decal.c
     flight/hull_marks.c
     flight/inflight_map.c
+    flight/map_art.c
     flight/remastered_bolts.c
     flight/remastered_dust.c
     flight/remastered_effects.c

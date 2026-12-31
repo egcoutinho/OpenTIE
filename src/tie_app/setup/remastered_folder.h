@@ -13,7 +13,7 @@
  *     ships/bolts/      the laser bolts and warheads
  *     sounds/           the sound effects, and sounds.tsv
  *     map/              the icons of the maps, and icons.tsv
- *     screens/          the restored screens of the dialogues, and the restored cutscenes
+ *     screens/          the restored screens of the dialogues and the maps, and the restored cutscenes
  *     reuse.txt         what the slow parts were made from, for the next import
  *
  * Only the game's own needs are here (where the folder is, whether it is
@@ -40,6 +40,7 @@
 #define TIE_REMASTER_MAP_VERSION 1
 #define TIE_REMASTER_SCREENS_VERSION 2
 #define TIE_REMASTER_CUTSCENES_VERSION 4
+#define TIE_REMASTER_MAP_SCREENS_VERSION 1
 
 /* What a folder holds. */
 typedef enum TieRemasterStatus {
@@ -66,6 +67,9 @@ int TieRemasterFolder_Screens(const char* folder);
 
 /* The same for its restored cutscenes. */
 int TieRemasterFolder_Cutscenes(const char* folder);
+
+/* And for the restored screens around the briefing map. */
+int TieRemasterFolder_MapScreens(const char* folder);
 
 /* At start: if "<folder>.staging" holds a complete import, replaces `folder`
  * with it. Returns true when it did. */
