@@ -123,7 +123,7 @@ bool TieRuntime_Init(const TieRuntimeConfig* config, char* error, size_t error_c
 	strcpy(resourcedir, "RESOURCE/");
 
 	if (!config->start_mission) {
-		TieShell_Begin(6, 1);
+		TieShell_Begin(config->skip_intro ? SCENE_REGISTER : 6, 1);
 		return true;
 	}
 

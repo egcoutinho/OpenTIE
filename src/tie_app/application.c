@@ -444,6 +444,7 @@ int TieApplication_Run(const TieLaunchOptions* launch) {
 			.midi_level_db = app_config.requested.midi_level_db,
 		},
 		.start_mission = launch->mission,
+		.skip_intro = launch->skip_intro,
 	};
 	AeronDx5_Configure(&(AeronDx5Config) {
 		.presentation_rect = TieApplication_Dx5PresentationRect,
