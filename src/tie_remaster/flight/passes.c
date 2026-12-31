@@ -496,6 +496,8 @@ static const AeronPreparedEnvironment* TieFlightRenderer_SelectSkyEnvironment(Ti
 		return NULL;
 	if (jump == TIE_HYPERSPACE_JUMP_ENTRY)
 		return g->sky_environment;
+	if (jump == TIE_HYPERSPACE_JUMP_EXIT)
+		return curr->backdrops.draw_enabled ? g->sky_environment : NULL;
 	switch (curr->hyperspace.phase) {
 		case 3:
 		case 5:
@@ -575,7 +577,7 @@ static void TieFlightRenderer_SceneHookAfterUpscale(AeronCommandBuffer* cmd, Aer
 	const TieFlightSceneFrame* fr = &g->frame;
 	if (!fr->curr || !pass)
 		return;
-	/* The hyperspace entry goes over the scene and under the HUD: TieFlightRenderer_RenderHyperspace. */
+	/* The hyperspace entry and exit go over the scene and under the HUD: TieFlightRenderer_RenderHyperspace. */
 	if (g->cockpit && !fr->hyperspace_warp) {
 		TIE_GPU_MARKER(cmd, "Cockpit and flight HUD");
 		TieCockpitRenderer_RenderInPass(g->cockpit, cmd, pass, AeronScene_SceneRt(g->scene), g->scene, fr->curr);
@@ -988,7 +990,7 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	TieFlightCockpit3d_AdjustCamera(curr, &camera);
 	const TieHyperspaceJumpPhase jump = TieFlightRenderer_JumpPhase(g, curr);
 	const bool in_tunnel = jump == TIE_HYPERSPACE_JUMP_TUNNEL;
-	if (in_tunnel)
+	if (jump != TIE_HYPERSPACE_JUMP_NONE)
 		TieFlightHyperspace_ShakeCamera(curr, camera.ori);
 	TieRenderMath_BuildCamera(&fcam, &camera, g->rt_w, g->rt_h);
 
@@ -1027,6 +1029,8 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 			TieFlightCamera fcam_prev;
 			TieCameraState prev_camera = prev->camera;
 			TieFlightCockpit3d_AdjustCamera(prev, &prev_camera);
+			if (jump != TIE_HYPERSPACE_JUMP_NONE)
+				TieFlightHyperspace_ShakeCamera(prev, prev_camera.ori);
 			TieRenderMath_BuildCameraAtOrigin(&fcam_prev, &prev_camera, fcam.origin_world, g->rt_w, g->rt_h);
 			memcpy(mb.prev_view_proj, fcam_prev.view_proj, sizeof mb.prev_view_proj);
 			/* IDs are unique for ships but absent or shared by projectiles,
@@ -1245,10 +1249,11 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 /* What stays in place while the scene stretches: at least 5 m around the eye, as in OpenXWA, and the whole cockpit. */
 #define HYPERSPACE_KEEP_M 5.0f
 
-/* The hyperspace entry over the finished scene, and then the HUD, which would stretch too if it were under it. */
+/* The hyperspace entry or exit over the finished scene, and then the HUD, which would stretch too if it were under it. */
 static bool TieFlightRenderer_RenderHyperspace(TieFlightRenderer* g, AeronCommandBuffer* cmd, const TieSnapshot* snap) {
 	const float keep = fmaxf(HYPERSPACE_KEEP_M * AERON_OPT_UNITS_PER_METER, TieFlightCockpit3d_ExtentUnits(snap));
-	AeronRenderTarget* target = TieFlightHyperspace_RenderWarp(g->hyperspace, cmd, g->scene, keep);
+	AeronRenderTarget* target = TieFlightHyperspace_RenderWarp(g->hyperspace, cmd, g->scene,
+															   TieFlightRenderer_SelectSkyEnvironment(g, snap), keep);
 	if (!target)
 		return false;
 	g->scene_rt = target;

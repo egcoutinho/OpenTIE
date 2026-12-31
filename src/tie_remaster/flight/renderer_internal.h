@@ -139,7 +139,8 @@ typedef struct TieFlightSceneFrame {
 	AeronRectI vp;
 	bool stars_ready;
 	bool hyperstars_ready;
-	/* Remastered mode's hyperspace jump: the tunnel is the background, or the entry goes over the finished scene. */
+	/* Remastered mode's hyperspace jump: the tunnel is the background, or the entry or the exit goes over the
+	 * finished scene. */
 	bool hyperspace_tunnel;
 	bool hyperspace_warp;
 	bool hd_full;

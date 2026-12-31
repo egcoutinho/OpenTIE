@@ -1192,6 +1192,7 @@ void anim_dohyperspace(void) {
 #endif
 					fsfx_triggersfx(0x32, 0xFFFF);
 #ifdef TIE_MODERN
+				TieHyperspaceJump_FaceMission();
 				{
 					/* HYPER_FLASH event on phase 5 entry (jump out).
 					 * param0=1 marks the "out" direction. */
@@ -1213,6 +1214,9 @@ void anim_dohyperspace(void) {
 			break;
 
 		case 5:
+#ifdef TIE_MODERN
+			TieHyperspaceJump_FaceMission();
+#endif
 			if (hyperticks < 0x84C) {
 				pstate.player->world_y -= 224 * frameticks;
 			} else if (TIE_FLIGHT_TIE98) {
@@ -1227,6 +1231,20 @@ void anim_dohyperspace(void) {
 					hyperstarlength = 0x8200;
 				*(int16_t*)&hyperstardata[12] = (int16_t)hyperstarlength;
 			}
+#ifdef TIE_MODERN
+			/* Remastered mode's jump shows the sky again while the ship comes out. */
+			if (hyperticks >= TIE_HYPERSPACE_EXIT_AT)
+				drawbackdropflag = TieHyperspaceJump_Backdrop();
+			if (hyperticks >= 0x938 && TieHyperspaceJump_SkipsArrival()) {
+				/* The mission starts now: phase 6 without its flight, and with its end. */
+				hyperspaceflag = 0;
+				mission_file_header.num_fg = (int16_t)hyperfgnumber;
+				pstate.player->current_speed = 0;
+				mission.end_flag = 2;
+				msg_messageprintf(MSG_HYPER_COMPLETED);
+				break;
+			}
+#endif
 			if (hyperticks >= 0x938) {
 				int32_t y;
 

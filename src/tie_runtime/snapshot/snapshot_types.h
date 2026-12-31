@@ -895,7 +895,7 @@ typedef struct TieBackdropSet {
 	uint16_t front_cnt, back_cnt;
 	uint16_t left_cnt, right_cnt;
 	uint16_t top_cnt, bottom_cnt;
-	uint8_t draw_enabled; /* mirrors drawbackdropflag; cleared in hyperspace */
+	uint8_t draw_enabled; /* mirrors drawbackdropflag; cleared in hyperspace, but not in the jump's exit */
 } TieBackdropSet;
 
 /* Hyperspace FSM state, shared streak endpoints, detail cap, and phase clock. */
@@ -909,6 +909,7 @@ typedef struct TieHyperspaceState {
 	uint16_t hyperticks;       /* mono-increasing per-phase tick counter */
 	uint8_t jump_phase;        /* Remastered mode's jump: TieHyperspaceJumpPhase */
 	uint16_t jump_ticks;       /* since the start of jump_phase */
+	uint16_t jump_tunnel_ticks; /* since the start of its tunnel, also in the exit */
 } TieHyperspaceState;
 
 /* One-tick transition events. param0 and param1 are kind-specific:

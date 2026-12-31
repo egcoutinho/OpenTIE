@@ -419,7 +419,8 @@ uint8_t hyperabortflag;
  *   hyperstarlength  -- scratch used during the streak stretch/shrink math
  *   hypertemp1/2     -- saved drawbackdropflag / drawdebrisflag (restored
  *                       at the end of phase 5 so the post-warp scene comes
- *                       back with the same backdrop config) */
+ *                       back with the same backdrop config; in Remastered
+ *                       mode's jump the backdrop comes back in its exit) */
 // GLOBAL: TIE95 0xEB722
 // GLOBAL: TIE98 0x592212
 uint16_t hyperticks;
@@ -1456,15 +1457,15 @@ void tie_simulator(int replay_mode) {
 					if (TIE_DISPLAY_DX5)
 						FlightSurface_Unlock();
 					hyperspaceflag = 2;
-#ifdef TIE_MODERN
-					TieRumble_Play(TIE_RUMBLE_HYPER_IN);
-#endif
 					colorcycleuserflag = 0;
 					drawbackdropflag = 0;
 					drawdebrisflag = 0;
 					anim_dohyperspace();
 #ifdef TIE_MODERN
 					TieHyperspaceJump_Update();
+					/* Remastered mode's jump plays it when the ship comes out. */
+					if (!TieHyperspaceJump_Running())
+						TieRumble_Play(TIE_RUMBLE_HYPER_IN);
 					continuation->saved_drawbackdrop = saved_drawbackdrop;
 					continuation->saved_drawdebris = saved_drawdebris;
 					continuation->phase = TIE_SIM_PHASE_AFTER_HYPER;

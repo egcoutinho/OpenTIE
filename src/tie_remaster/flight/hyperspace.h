@@ -2,7 +2,7 @@
 #define TIE_REMASTER_FLIGHT_HYPERSPACE_H
 
 /* Remastered mode's hyperspace jump, from OpenXWA (xwa_remaster/hyperspace.c): the stars and the scene stretch until
- * everything is white, and then the tunnel. The snapshot says which moment to show (TieHyperspaceState). */
+ * everything is white, then the tunnel, and then the stars and the scene shrink back to their places. The snapshot says which moment to show (TieHyperspaceState). */
 
 #include "aeron/render.h"
 #include "aeron/scene/scene3d.h"
@@ -15,6 +15,7 @@
 extern "C" {
 #endif
 
+struct AeronPreparedEnvironment;
 struct TieFlightCamera;
 struct TieSnapshot;
 
@@ -24,7 +25,7 @@ typedef struct TieFlightHyperspace TieFlightHyperspace;
 TieFlightHyperspace* TieFlightHyperspace_Create(AeronTextureFormat rt_format);
 void TieFlightHyperspace_Destroy(TieFlightHyperspace* h);
 
-/* Turns the camera a little while the ship is in the tunnel. */
+/* Turns the camera a little: a tremble in the tunnel, and a jolt when the ship comes out of it. */
 void TieFlightHyperspace_ShakeCamera(const struct TieSnapshot* snap, float ori[4]);
 
 /* Works out this frame's jump. Call it after AeronScene_Begin, with no pass open. The camera is the one that the scene
@@ -35,7 +36,7 @@ bool TieFlightHyperspace_Prepare(TieFlightHyperspace* h, AeronCommandBuffer* cmd
 
 /* What the frame that Prepare worked out needs. All of them are false for a NULL `h` and without a jump. */
 
-/* The entry: the scene is drawn as usual, and RenderWarp goes over it. */
+/* The entry and the exit: the scene is drawn as usual, and RenderWarp goes over it. */
 bool TieFlightHyperspace_Warps(const TieFlightHyperspace* h);
 /* The exposure meter has to wait, or it would darken the cockpit because of the white. */
 bool TieFlightHyperspace_HoldsExposure(const TieFlightHyperspace* h);
@@ -55,10 +56,11 @@ const TieFlightHyperspaceLight* TieFlightHyperspace_Light(const TieFlightHypersp
 void TieFlightHyperspace_DrawTunnel(TieFlightHyperspace* h, AeronCommandBuffer* cmd, AeronRenderPass* pass, int rt_w,
 									int rt_h);
 
-/* Draws the entry from the finished scene, and returns the picture that takes its place, or NULL when the command
- * buffer failed. What is nearer than `keep_distance`, in scene units, stays as it is. */
+/* Draws the entry or the exit from the finished scene, and returns the picture that takes its place, or NULL when the
+ * command buffer failed. What is nearer than `keep_distance`, in scene units, stays as it is. `sky` is the scene's sky,
+ * which the exit also reads outside the screen, or NULL. */
 AeronRenderTarget* TieFlightHyperspace_RenderWarp(TieFlightHyperspace* h, AeronCommandBuffer* cmd, AeronScene3D* scene,
-												  float keep_distance);
+												  const struct AeronPreparedEnvironment* sky, float keep_distance);
 
 #ifdef __cplusplus
 }

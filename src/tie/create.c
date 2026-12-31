@@ -438,6 +438,9 @@ CraftData* create_createhyperin(void) {
 	for (i = 0; i < NUM_STATIC_OBJECTS; i++)
 		staticobjects[i].species = 0;
 
+#ifdef TIE_MODERN
+	TieHyperspaceJump_KeepStart();
+#endif
 	pstate.player->roll = 0;
 	pstate.player->pitch = 0x4000;
 	pstate.player_craft->orient_pitch = 0x4000;

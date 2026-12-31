@@ -537,7 +537,8 @@ static bool TieFlightSnapshot_EmitStarAxis(int lobe, int inner, int outer_shift,
 }
 
 static void TieFlightSnapshot_EmitStars(void) {
-	if (hyperspaceflag == 3 || hyperspaceflag == 5)
+	/* The original draws none behind its streaks; Remastered mode's jump shows them when the ship comes out. */
+	if ((hyperspaceflag == 3 || hyperspaceflag == 5) && !TieHyperspaceJump_ShowsExit())
 		return;
 
 	const int step = stardetaillevel > 0 ? stardetaillevel : 1;
@@ -926,7 +927,7 @@ static void TieFlightSnapshot_CaptureWorld(void) {
 		}
 		hs->hyperspacedetail = (uint16_t)hyperspacedetail;
 		hs->hyperticks = hyperticks;
-		hs->jump_phase = (uint8_t)TieHyperspaceJump_Moment(&hs->jump_ticks);
+		hs->jump_phase = (uint8_t)TieHyperspaceJump_Moment(&hs->jump_ticks, &hs->jump_tunnel_ticks);
 	}
 
 	/* SNAPSHOT-ONLY — 2D billboard queue (debris, explosion, lightning).

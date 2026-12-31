@@ -18,8 +18,6 @@
 #define JUMP_OBJECTS_GONE_AT 1180
 /* hyperticks when the outside view starts: the tunnel must be there by then. */
 #define JUMP_OUTSIDE_AT 1652
-/* The ship leaves the tunnel in the last second before the arrival, at 2360. */
-#define JUMP_END_AT 2124
 /* A jump that is blocked runs backward this many times faster. */
 #define JUMP_UNDO_SPEED 6
 
@@ -30,12 +28,20 @@ static struct {
 	bool undoing;
 	bool plays_sounds;
 	bool zoom_played;
-	bool end_played;
+	bool leaving; /* the exit has started */
 	bool accelerating; /* at the start */
 	int32_t began;     /* hyperticks then */
 	int32_t start;     /* hyperticks at the first moment of the entry; it can be before `began` */
 	int32_t ticks;     /* of the entry and the tunnel */
 } s_jump;
+
+/* The jump at the start of a mission. */
+static struct {
+	bool known;
+	bool turned; /* the ship lies as in the mission, and the mission comes next */
+	uint8_t backdrop;
+	int16_t roll, pitch, heading;
+} s_start;
 
 static void TieHyperspaceJump_Stop(void) {
 	const bool enabled = s_jump.enabled;
@@ -45,7 +51,10 @@ static void TieHyperspaceJump_Stop(void) {
 
 void TieHyperspaceJump_SetEnabled(bool on) { s_jump.enabled = on; }
 
-void TieHyperspaceJump_Reset(void) { TieHyperspaceJump_Stop(); }
+void TieHyperspaceJump_Reset(void) {
+	TieHyperspaceJump_Stop();
+	memset(&s_start, 0, sizeof s_start);
+}
 
 bool TieHyperspaceJump_Running(void) { return s_jump.running && !s_jump.undoing; }
 
@@ -111,7 +120,7 @@ void TieHyperspaceJump_Update(void) {
 	if (accelerating || gone) {
 		if (!s_jump.decided)
 			TieHyperspaceJump_Begin(accelerating);
-	} else if (hyperspaceflag == 6) {
+	} else if (hyperspaceflag == 6 || s_jump.leaving) {
 		TieHyperspaceJump_Stop();
 	} else if (hyperspaceflag != 2) {
 		s_jump.decided = false;
@@ -126,23 +135,69 @@ void TieHyperspaceJump_Update(void) {
 	const int32_t ticks = TieHyperspaceJump_Ticks();
 	if (ticks > s_jump.ticks)
 		s_jump.ticks = ticks;
+	if (!s_jump.leaving && hyperspaceflag == 5 && hyperticks >= TIE_HYPERSPACE_EXIT_AT) {
+		s_jump.leaving = true;
+		if (s_jump.plays_sounds)
+			fsfx_triggersfx(JUMP_SOUND_END, 0xFFFF);
+		TieRumble_Play(TIE_RUMBLE_HYPER_IN);
+	}
 	if (!s_jump.plays_sounds)
 		return;
 	if (!s_jump.zoom_played && s_jump.ticks >= TIE_HYPERSPACE_ENTRY_TICKS) {
 		s_jump.zoom_played = true;
 		fsfx_triggersfx(JUMP_SOUND_ZOOM, 0xFFFF);
 	}
-	if (!s_jump.end_played && hyperspaceflag == 5 && hyperticks >= JUMP_END_AT) {
-		s_jump.end_played = true;
-		fsfx_triggersfx(JUMP_SOUND_END, 0xFFFF);
-	}
 }
 
-TieHyperspaceJumpPhase TieHyperspaceJump_Moment(uint16_t* ticks) {
-	*ticks = 0;
+TieHyperspaceJumpPhase TieHyperspaceJump_Moment(uint16_t* ticks, uint16_t* tunnel_ticks) {
+	*ticks = *tunnel_ticks = 0;
 	if (!s_jump.running)
 		return TIE_HYPERSPACE_JUMP_NONE;
-	const bool tunnel = !s_jump.undoing && s_jump.ticks >= TIE_HYPERSPACE_ENTRY_TICKS;
-	*ticks = (uint16_t)(tunnel ? s_jump.ticks - TIE_HYPERSPACE_ENTRY_TICKS : s_jump.ticks);
-	return tunnel ? TIE_HYPERSPACE_JUMP_TUNNEL : TIE_HYPERSPACE_JUMP_ENTRY;
+	if (s_jump.undoing || s_jump.ticks < TIE_HYPERSPACE_ENTRY_TICKS) {
+		*ticks = (uint16_t)s_jump.ticks;
+		return TIE_HYPERSPACE_JUMP_ENTRY;
+	}
+	*tunnel_ticks = (uint16_t)(s_jump.ticks - TIE_HYPERSPACE_ENTRY_TICKS);
+	if (!s_jump.leaving) {
+		*ticks = *tunnel_ticks;
+		return TIE_HYPERSPACE_JUMP_TUNNEL;
+	}
+	*ticks = (uint16_t)(hyperticks - TIE_HYPERSPACE_EXIT_AT);
+	return TIE_HYPERSPACE_JUMP_EXIT;
 }
+
+/* The jump is under way, and its picture is on the screen. */
+static bool TieHyperspaceJump_Visible(void) { return s_jump.enabled && TieHyperspaceJump_Running(); }
+
+bool TieHyperspaceJump_ShowsExit(void) { return s_jump.leaving && TieHyperspaceJump_Visible(); }
+
+uint8_t TieHyperspaceJump_Backdrop(void) {
+	if (!TieHyperspaceJump_Visible())
+		return 0;
+	return s_start.known ? s_start.backdrop : (uint8_t)hypertemp1;
+}
+
+void TieHyperspaceJump_KeepStart(void) {
+	s_start.known = true;
+	s_start.turned = false;
+	s_start.backdrop = drawbackdropflag;
+	s_start.roll = pstate.player->roll;
+	s_start.pitch = pstate.player->pitch;
+	s_start.heading = pstate.player->heading;
+}
+
+void TieHyperspaceJump_FaceMission(void) {
+	const bool turn = s_start.known && TieHyperspaceJump_Visible();
+	if (turn == s_start.turned)
+		return;
+	s_start.turned = turn;
+	/* The original flies straight along the y axis, where its streaks are. */
+	pstate.player->roll = turn ? s_start.roll : 0;
+	pstate.player->pitch = turn ? s_start.pitch : 0x4000;
+	pstate.player->heading = turn ? s_start.heading : 0;
+	pstate.player->orient_dirty = 1;
+	pstate.player->move_dirty = 1;
+	pstate.player_craft->orient_pitch = (uint16_t)pstate.player->pitch;
+}
+
+bool TieHyperspaceJump_SkipsArrival(void) { return s_start.turned; }

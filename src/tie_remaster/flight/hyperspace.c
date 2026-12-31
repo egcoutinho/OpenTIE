@@ -3,6 +3,7 @@
 #include "aeron/aeron.h"
 #include "aeron/asset/opt_model.h"
 #include "aeron/log.h"
+#include "aeron/scene/environment.h"
 #include "tie_remaster/flight/render_math.h"
 #include "tie_runtime/hooks/hyperspace_jump.h"
 #include "tie_runtime/snapshot/snapshot.h"
@@ -16,6 +17,7 @@
 
 #define TICKS_PER_SECOND 236.0f
 #define ENTRY_SECONDS ((float)TIE_HYPERSPACE_ENTRY_TICKS / TICKS_PER_SECOND)
+#define EXIT_SECONDS ((float)TIE_HYPERSPACE_EXIT_TICKS / TICKS_PER_SECOND)
 
 /* The tunnel. */
 #define TUNNEL_TRAVEL_SPEED 13.0f
@@ -27,8 +29,9 @@
 #define TUNNEL_TWIST 0.1f
 #define TUNNEL_CAP_RADIUS 0.001f
 #define TUNNEL_CAP_FALLOFF 30.0f
-#define TUNNEL_ENTRY_BRIGHTNESS 2.0f /* how much brighter it starts */
+#define TUNNEL_ENTRY_BRIGHTNESS 2.0f /* how much brighter it starts and ends */
 #define TUNNEL_SETTLE_SECONDS 0.15f
+#define TUNNEL_EXIT_SECONDS 0.25f /* it brightens again before the exit */
 static const float k_tunnel_dark[3] = { 0.0f, 0.0f, 0.0f };
 static const float k_tunnel_body[3] = { 0.0f, 0.0f, 1.0f };
 static const float k_tunnel_highlight[3] = { 0.05f, 0.24f, 0.99f };
@@ -56,6 +59,7 @@ static const float k_tunnel_cap[3] = { 0.09f, 0.28f, 1.0f };
 #define STREAK_TAIL_BRIGHTNESS 0.35f
 #define STREAK_STRETCH_SCALE 0.8f
 #define STREAK_FADE_IN_SECONDS 0.4f
+#define STREAK_FADE_OUT_SECONDS 0.3f
 #define STREAK_NEAR 0.02f /* the near plane, in the units of the stars' distances (1 to 6) */
 static const float k_streak_tail_color[3] = { 0.11f, 0.24f, 1.0f };
 static const float k_streak_tint[3] = { 0.122f, 0.3544f, 1.0f };
@@ -63,7 +67,7 @@ static const float k_streak_tint[3] = { 0.122f, 0.3544f, 1.0f };
 #define STREAK_LIGHT_START 0.1f
 #define STREAK_LIGHT_CURVE 2.0f
 
-/* The entry ends with a fade from white to the tunnel. */
+/* The entry ends with a fade from white to the tunnel, and the exit starts with a fade from the tunnel to white. */
 #define WHITE_FADE_SECONDS 0.15f
 #define WHITE_PEAK_SECONDS (ENTRY_SECONDS - WHITE_FADE_SECONDS)
 
@@ -78,11 +82,21 @@ static const float k_streak_tint[3] = { 0.122f, 0.3544f, 1.0f };
 #define WARP_TAPS 24.0f
 #define WARP_SKY_TAPS 8
 #define WARP_SKY_PASSES 3
+/* The exit takes the sky from its cube while it is at half its size or smaller, and then more and more from the scene.
+ * This is the logarithm of that size. */
+#define WARP_CUBE_LOG_ZOOM 0.6931472f
 
 /* The camera in the tunnel. */
 #define SHAKE_DEGREES 0.05f
 #define SHAKE_SPEED 0.3f
 #define SHAKE_FULL_SECONDS 0.055f /* 1% of XWA's tunnel */
+/* The jolt when the ship comes out: the camera swings like a struck spring. */
+#define JOLT_DEGREES 0.3f
+#define JOLT_DELAY 0.15f
+#define JOLT_SECONDS 0.2f
+#define JOLT_HZ 5.0f
+#define JOLT_FADE_START 0.7f
+#define JOLT_FADE_END 1.0f
 
 /* The cube with the light of the tunnel's walls. Metal can't write to one face of a cube, so the faces are made side by
  * side in a flat texture, and copied. */
@@ -186,7 +200,7 @@ struct TieFlightHyperspace {
 	/* The tunnel in the scene's own pass, with its sample count. */
 	AeronGraphicsPipeline* tunnel_pipeline;
 	AeronSampleCount tunnel_samples;
-	/* The entry: the streaks and the tunnel's fade go into a layer, the sky is stretched on its own, and the composite
+	/* The entry and the exit: the streaks and the tunnel's fade go into a layer, the sky is stretched on its own, and the composite
 	 * puts them together with the scene. */
 	AeronGraphicsPipeline* layer_streak_pipeline;
 	AeronGraphicsPipeline* layer_tunnel_pipeline;
@@ -207,8 +221,10 @@ struct TieFlightHyperspace {
 	bool draws_tunnel;
 	bool draws_streaks;
 	float warp_progress; /* 0 to 1 */
+	bool arrives;		 /* the exit: the scene comes in from ahead */
 	int render_w, render_h;
 	HyperspaceView view;
+	float eye[9]; /* the rows are the camera's right, down and forward */
 	TunnelUniform tunnel;
 	StreakUniform streak;
 	StreakPixelUniform streak_pixel;
@@ -393,32 +409,68 @@ static uint32_t Hyperspace_Hash(uint32_t x) {
 	return x;
 }
 
-/* Each mission has its own stars and its own shake. */
+/* Each mission has its own stars and its own shake, and so has the exit. */
 static uint32_t Hyperspace_Seed(const TieSnapshot* snap) {
-	return (snap->mission_load_generation + 1u) * 0x9e3779b1u;
+	const uint32_t seed = (snap->mission_load_generation + 1u) * 0x9e3779b1u;
+	return snap->hyperspace.jump_phase == TIE_HYPERSPACE_JUMP_EXIT ? seed ^ 0x85ebca6bu : seed;
 }
 
-void TieFlightHyperspace_ShakeCamera(const TieSnapshot* snap, float ori[4]) {
-	if (snap->hyperspace.jump_phase != TIE_HYPERSPACE_JUMP_TUNNEL)
-		return;
-	/* Two waves for each axis: pitch, yaw and roll. */
+/* A fast tremble, up to about 1 on each axis: pitch, yaw and roll. Each has two waves. */
+static void Hyperspace_Tremble(float seconds, uint32_t seed, float out[3]) {
 	static const float frequency[3][2] = { { 7.3f, 11.9f }, { 6.1f, 13.7f }, { 4.3f, 9.1f } };
 	static const float weight[3] = { 1.0f, 1.0f, 0.5f };
-	const float seconds = (float)snap->hyperspace.jump_ticks / TICKS_PER_SECOND;
-	const float amplitude = SHAKE_DEGREES * TWO_PI / 360.0f * Hyperspace_Clamp01(seconds / SHAKE_FULL_SECONDS);
-	const uint32_t seed = Hyperspace_Seed(snap);
-	float half[3];
 	for (uint32_t axis = 0; axis < 3; ++axis) {
 		float wave[2];
 		for (uint32_t i = 0; i < 2; ++i) {
 			const float phase = (float)(Hyperspace_Hash(seed + 2u * axis + i) >> 8) / 16777216.0f;
-			wave[i] = sinf(TWO_PI * (frequency[axis][i] * SHAKE_SPEED * seconds + phase));
+			wave[i] = sinf(TWO_PI * (frequency[axis][i] * seconds + phase));
 		}
-		half[axis] = 0.5f * amplitude * weight[axis] * (0.6f * wave[0] + 0.4f * wave[1]);
+		out[axis] = weight[axis] * (0.6f * wave[0] + 0.4f * wave[1]);
 	}
-	/* `ori` takes the world to the camera, so the turn goes on its left. The turn is so small (0.05 degrees) that the
-	 * order of the three axes doesn't matter. A positive pitch looks down, a positive yaw to the right. */
-	const float x = half[0], y = -half[1], z = -half[2];
+}
+
+/* The angles of the jolt, in radians. The camera is kicked mostly down and swings until it settles, with a small tremble
+ * that lasts longer. */
+static void Hyperspace_Jolt(float seconds, uint32_t seed, float out[3]) {
+	const float since = seconds - JOLT_DELAY;
+	if (since <= 0.0f)
+		return;
+	const float amplitude =
+		JOLT_DEGREES * TWO_PI / 360.0f * (1.0f - Hyperspace_Smoothstep(JOLT_FADE_START, JOLT_FADE_END, seconds));
+	/* The swing's first peak, so that it reaches JOLT_DEGREES. */
+	const float speed = TWO_PI * JOLT_HZ;
+	const float peak_at = atanf(speed * JOLT_SECONDS) / speed;
+	const float peak = expf(-peak_at / JOLT_SECONDS) * sinf(speed * peak_at);
+	const float kick = amplitude * expf(-since / JOLT_SECONDS) / peak;
+	const float swing = speed * since;
+	const float yaw_side = (seed & 2u) ? 1.0f : -1.0f;
+	const float roll_side = (seed & 1u) ? 1.0f : -1.0f;
+	/* The tremble starts within 50 ms, so that the camera doesn't jump. */
+	const float shiver = 0.3f * amplitude * Hyperspace_Clamp01(since / 0.05f) * expf(-since / (2.0f * JOLT_SECONDS));
+	float tremble[3];
+	Hyperspace_Tremble(seconds, seed, tremble);
+	out[0] = kick * sinf(swing) + shiver * tremble[0];
+	out[1] = kick * 0.2f * yaw_side * sinf(swing * 0.9f) + shiver * tremble[1];
+	out[2] = kick * 0.35f * roll_side * sinf(swing * 1.1f) + shiver * tremble[2];
+}
+
+void TieFlightHyperspace_ShakeCamera(const TieSnapshot* snap, float ori[4]) {
+	const float seconds = (float)snap->hyperspace.jump_ticks / TICKS_PER_SECOND;
+	const uint32_t seed = Hyperspace_Seed(snap);
+	float turn[3] = { 0.0f, 0.0f, 0.0f }; /* pitch, yaw and roll */
+	if (snap->hyperspace.jump_phase == TIE_HYPERSPACE_JUMP_TUNNEL) {
+		const float amplitude = SHAKE_DEGREES * TWO_PI / 360.0f * Hyperspace_Clamp01(seconds / SHAKE_FULL_SECONDS);
+		Hyperspace_Tremble(seconds * SHAKE_SPEED, seed, turn);
+		for (int axis = 0; axis < 3; ++axis)
+			turn[axis] *= amplitude;
+	} else if (snap->hyperspace.jump_phase == TIE_HYPERSPACE_JUMP_EXIT) {
+		Hyperspace_Jolt(seconds, seed, turn);
+	} else {
+		return;
+	}
+	/* `ori` takes the world to the camera, so the turn goes on its left. The turn is so small (under 0.4 degrees) that
+	 * the order of the three axes doesn't matter. A positive pitch looks down, a positive yaw to the right. */
+	const float x = 0.5f * turn[0], y = -0.5f * turn[1], z = -0.5f * turn[2];
 	const float a[4] = { ori[0], ori[1], ori[2], ori[3] };
 	float q[4] = {
 		a[0] - x * a[1] - y * a[2] - z * a[3],
@@ -501,6 +553,7 @@ static void Hyperspace_VanishingPoint(const HyperspaceView* view, float widening
 	out[3] = 2.0f / (float)h;
 }
 
+/* `seconds` is the moment of the entry; the exit runs through them backward. */
 static void Hyperspace_SetStreaks(TieFlightHyperspace* h, float seconds, float fade, uint32_t seed) {
 	/* The heads rush off, gently at first and violently at the end. The tails stay on the stars until near the end. */
 	const float head_travel = STREAK_STRETCH_SCALE * 0.025f * (expf(1.95f * seconds) - 1.0f);
@@ -526,6 +579,8 @@ static void Hyperspace_SetStreaks(TieFlightHyperspace* h, float seconds, float f
 	memcpy(u->ship_right, h->view.right, sizeof h->view.right);
 	memcpy(u->ship_up, h->view.up, sizeof h->view.up);
 	memcpy(u->ship_forward, h->view.forward, sizeof h->view.forward);
+	/* In the exit the heads stay on the stars, and the tails come in to them. */
+	u->ship_forward[3] = h->arrives ? head_travel : 0.0f;
 	memcpy(u->tint, k_streak_tint, sizeof k_streak_tint);
 	Hyperspace_VanishingPoint(&h->view, STREAK_RADIAL_WIDENING, h->render_w, h->render_h, u->vanishing);
 
@@ -588,19 +643,18 @@ static bool Hyperspace_LightTunnel(TieFlightHyperspace* h, AeronCommandBuffer* c
 	return true;
 }
 
-static void Hyperspace_PrepareEntry(TieFlightHyperspace* h, float seconds, uint32_t seed) {
+/* The stretched scene, the streaks and the fading tunnel. `seconds` is the moment of the entry. */
+static void Hyperspace_PrepareWarp(TieFlightHyperspace* h, float seconds, float opacity, float tunnel_seconds, float fade,
+								   uint32_t seed) {
 	h->holds_exposure = true;
 	h->warp_progress = Hyperspace_Ramp(0.0f, WARP_END_SECONDS, WARP_CURVE, seconds);
-	const float opacity = Hyperspace_Smoothstep(WHITE_PEAK_SECONDS, ENTRY_SECONDS, seconds);
 	if (opacity > 0.0f) {
 		h->draws_tunnel = true;
-		/* Its clock starts before 0, so that it goes on through the change of phase. */
-		Hyperspace_SetTunnel(h, seconds - ENTRY_SECONDS, opacity, TUNNEL_ENTRY_BRIGHTNESS);
+		Hyperspace_SetTunnel(h, tunnel_seconds, opacity, TUNNEL_ENTRY_BRIGHTNESS);
 		Hyperspace_AddAmbient(h, k_tunnel_cap,
 							  TUNNEL_BRIGHTNESS * TUNNEL_HIGHLIGHT_STRENGTH * TUNNEL_LIGHT_AMBIENT * opacity *
 								  TUNNEL_ENTRY_BRIGHTNESS);
 	}
-	const float fade = (1.0f - opacity) * Hyperspace_Smoothstep(0.0f, STREAK_FADE_IN_SECONDS, seconds);
 	if (fade > 0.0f) {
 		h->draws_streaks = true;
 		Hyperspace_SetStreaks(h, seconds, fade, seed);
@@ -608,6 +662,23 @@ static void Hyperspace_PrepareEntry(TieFlightHyperspace* h, float seconds, uint3
 							  STREAK_LIGHT_STRENGTH * fade *
 								  Hyperspace_Ramp(STREAK_LIGHT_START, WHITE_PEAK_SECONDS, STREAK_LIGHT_CURVE, seconds));
 	}
+}
+
+static void Hyperspace_PrepareEntry(TieFlightHyperspace* h, float seconds, uint32_t seed) {
+	const float opacity = Hyperspace_Smoothstep(WHITE_PEAK_SECONDS, ENTRY_SECONDS, seconds);
+	const float fade = (1.0f - opacity) * Hyperspace_Smoothstep(0.0f, STREAK_FADE_IN_SECONDS, seconds);
+	/* The tunnel's clock starts before 0, so that it goes on through the change of phase. */
+	Hyperspace_PrepareWarp(h, seconds, opacity, seconds - ENTRY_SECONDS, fade, seed);
+}
+
+/* The entry backward: it stays white while the tunnel fades, snaps back, and settles slowly into points. */
+static void Hyperspace_PrepareExit(TieFlightHyperspace* h, float seconds, float tunnel_seconds, uint32_t seed) {
+	h->arrives = true;
+	const float opacity = 1.0f - Hyperspace_Smoothstep(0.0f, WHITE_FADE_SECONDS, seconds);
+	const float fade =
+		(1.0f - opacity) * (1.0f - Hyperspace_Smoothstep(EXIT_SECONDS - STREAK_FADE_OUT_SECONDS, EXIT_SECONDS, seconds));
+	const float done = Hyperspace_Clamp01((seconds - WHITE_FADE_SECONDS) / (EXIT_SECONDS - WHITE_FADE_SECONDS));
+	Hyperspace_PrepareWarp(h, WHITE_PEAK_SECONDS * (1.0f - done), opacity, tunnel_seconds, fade, seed);
 }
 
 bool TieFlightHyperspace_Prepare(TieFlightHyperspace* h, AeronCommandBuffer* cmd, AeronScene3D* scene,
@@ -618,28 +689,37 @@ bool TieFlightHyperspace_Prepare(TieFlightHyperspace* h, AeronCommandBuffer* cmd
 	h->phase = phase;
 	h->holds_exposure = h->draws_tunnel = h->draws_streaks = false;
 	h->warp_progress = 0.0f;
+	h->arrives = false;
 	memset(&h->light, 0, sizeof h->light);
 	if (h->phase == TIE_HYPERSPACE_JUMP_NONE)
 		return true;
 	AeronScene_RenderDims(scene, &h->render_w, &h->render_h);
-	float eye[9]; /* the rows are the camera's right, down and forward */
-	TieRenderMath_QuaternionToMat3(camera->camera.ori, eye);
-	Hyperspace_BuildView(&h->view, snap, camera, eye);
+	TieRenderMath_QuaternionToMat3(camera->camera.ori, h->eye);
+	Hyperspace_BuildView(&h->view, snap, camera, h->eye);
 
 	const float seconds = (float)snap->hyperspace.jump_ticks / TICKS_PER_SECOND;
 	if (h->phase == TIE_HYPERSPACE_JUMP_ENTRY) {
 		Hyperspace_PrepareEntry(h, seconds, Hyperspace_Seed(snap));
 		return true;
 	}
-	const float boost =
-		1.0f + (TUNNEL_ENTRY_BRIGHTNESS - 1.0f) * (1.0f - Hyperspace_Smoothstep(0.0f, TUNNEL_SETTLE_SECONDS, seconds));
+	if (h->phase == TIE_HYPERSPACE_JUMP_EXIT) {
+		Hyperspace_PrepareExit(h, seconds, (float)snap->hyperspace.jump_tunnel_ticks / TICKS_PER_SECOND,
+							   Hyperspace_Seed(snap));
+		return true;
+	}
+	const float left = ((float)TIE_HYPERSPACE_EXIT_AT - (float)snap->hyperspace.hyperticks) / TICKS_PER_SECOND;
+	const float settling = 1.0f - Hyperspace_Smoothstep(0.0f, TUNNEL_SETTLE_SECONDS, seconds);
+	const float ending = 1.0f - Hyperspace_Smoothstep(0.0f, TUNNEL_EXIT_SECONDS, left);
+	const float boost = 1.0f + (TUNNEL_ENTRY_BRIGHTNESS - 1.0f) * fmaxf(settling, ending);
 	h->draws_tunnel = true;
-	h->holds_exposure = seconds < TUNNEL_SETTLE_SECONDS + 0.1f;
+	h->holds_exposure = seconds < TUNNEL_SETTLE_SECONDS + 0.1f || left < TUNNEL_EXIT_SECONDS + 0.05f;
 	Hyperspace_SetTunnel(h, seconds, 1.0f, boost);
-	return Hyperspace_LightTunnel(h, cmd, eye, boost);
+	return Hyperspace_LightTunnel(h, cmd, h->eye, boost);
 }
 
-bool TieFlightHyperspace_Warps(const TieFlightHyperspace* h) { return h && h->phase == TIE_HYPERSPACE_JUMP_ENTRY; }
+bool TieFlightHyperspace_Warps(const TieFlightHyperspace* h) {
+	return h && (h->phase == TIE_HYPERSPACE_JUMP_ENTRY || h->phase == TIE_HYPERSPACE_JUMP_EXIT);
+}
 
 bool TieFlightHyperspace_HoldsExposure(const TieFlightHyperspace* h) { return h && h->holds_exposure; }
 
@@ -734,9 +814,36 @@ static void Hyperspace_SetSize(float out[4], int w, int h) {
 	out[3] = 1.0f / (float)h;
 }
 
-/* Stretches the sky toward the edges: three passes of 8 samples each make 512 samples along the way. */
+/* The rows of the matrix from the camera to a cube, whose own matrix is from the world to it. */
+static void Hyperspace_CubeRows(const float world_to_cube[9], const float eye[9], float rows[3][4]) {
+	for (int r = 0; r < 3; ++r)
+		for (int c = 0; c < 3; ++c)
+			rows[r][c] = world_to_cube[r * 3] * eye[c * 3] + world_to_cube[r * 3 + 1] * eye[c * 3 + 1] +
+						 world_to_cube[r * 3 + 2] * eye[c * 3 + 2];
+}
+
+/* The sky's cubes, for the exit: a shrunk sky shows what is outside the screen, which the scene doesn't have. */
+static void Hyperspace_SetSkyCubes(const TieFlightHyperspace* h, WarpSkyUniform* u, const AeronPreparedEnvironment* sky,
+								   float log_zoom, int height) {
+	u->cube[0] = sky->settings.intensity;
+	u->cube[3] = 1.0f - Hyperspace_Smoothstep(0.0f, WARP_CUBE_LOG_ZOOM, -log_zoom);
+	const float texels = h->view.lens[1] / (float)height; /* of the cube, for each pixel and each texel of its width */
+	u->cube_level[0] = (float)Aeron_TextureGetWidth(sky->radiance) * texels;
+	u->cube_level[1] = (float)(Aeron_TextureGetMipCount(sky->radiance) - 1);
+	Hyperspace_CubeRows(sky->world_to_cube, h->eye, u->sky_rows);
+	if (!sky->overlay)
+		return;
+	u->cube[1] = sky->settings.intensity;
+	u->cube_level[2] = (float)Aeron_TextureGetWidth(sky->overlay) * texels;
+	u->cube_level[3] = (float)(Aeron_TextureGetMipCount(sky->overlay) - 1);
+	Hyperspace_CubeRows(sky->overlay_world_to_cube, h->eye, u->overlay_rows);
+}
+
+/* Stretches the sky toward the edges: three passes of 8 samples each make 512 samples along the way. In the exit the sky
+ * starts small and grows back to its size; without its cube (`sky` is NULL) it keeps its size, and only its trails
+ * show. */
 static bool Hyperspace_WarpSky(TieFlightHyperspace* h, AeronCommandBuffer* cmd, AeronTexture* scene,
-							   AeronTexture* depth, int w, int height) {
+							   AeronTexture* depth, const AeronPreparedEnvironment* sky, int w, int height) {
 	WarpSkyUniform u = {
 		.reveal = { h->warp_progress, WARP_REVEAL_SOFTNESS },
 		.sky = { WARP_SKY_HIGHLIGHTS, 1.0f },
@@ -745,13 +852,20 @@ static bool Hyperspace_WarpSky(TieFlightHyperspace* h, AeronCommandBuffer* cmd, 
 	Hyperspace_SetSize(u.size, w, height);
 	Hyperspace_WarpVanishingPoint(&h->view, w, height, u.vanishing);
 	memcpy(u.projection, h->view.lens, sizeof u.projection);
-	const float log_zoom = h->warp_progress * u.vanishing[2] * logf(WARP_SKY_ZOOM);
-	const float span = WARP_SMEAR * log_zoom;
+	const float zoom_change = h->warp_progress * u.vanishing[2] * logf(WARP_SKY_ZOOM);
+	const float log_zoom = !h->arrives ? zoom_change : sky ? -zoom_change : 0.0f;
+	const float span = WARP_SMEAR * zoom_change;
 	float step = span / (float)(WARP_SKY_TAPS * WARP_SKY_TAPS * WARP_SKY_TAPS);
 	AeronRenderTarget* const targets[WARP_SKY_PASSES] = { h->sky_rt[0], h->sky_rt[1], h->sky_rt[0] };
-	/* The shader has two cubes for the exit, which it doesn't read here. */
-	AeronTexture* textures[4] = { scene, depth, h->walls_cube, h->walls_cube };
-	AeronSampler* const samplers[4] = { h->linear_sampler, h->point_sampler, h->linear_sampler, h->linear_sampler };
+	/* The shader has two cubes for the exit. The tunnel's stands in for one that isn't there, and isn't read. */
+	const bool cubes = h->arrives && sky;
+	const bool overlay = cubes && sky->overlay;
+	if (cubes)
+		Hyperspace_SetSkyCubes(h, &u, sky, log_zoom, height);
+	AeronTexture* textures[4] = { scene, depth, cubes ? sky->radiance : h->walls_cube,
+								  overlay ? sky->overlay : h->walls_cube };
+	AeronSampler* const samplers[4] = { h->linear_sampler, h->point_sampler, cubes ? sky->sampler : h->linear_sampler,
+										overlay ? sky->sampler : h->linear_sampler };
 	for (int pass = 0; pass < WARP_SKY_PASSES; ++pass) {
 		u.zoom[0] = pass == 0 ? log_zoom - span + 0.5f * step : 0.0f;
 		u.zoom[1] = step;
@@ -767,7 +881,9 @@ static bool Hyperspace_WarpSky(TieFlightHyperspace* h, AeronCommandBuffer* cmd, 
 }
 
 AeronRenderTarget* TieFlightHyperspace_RenderWarp(TieFlightHyperspace* h, AeronCommandBuffer* cmd, AeronScene3D* scene,
-												  float keep_distance) {
+												  const AeronPreparedEnvironment* sky, float keep_distance) {
+	if (sky && (!sky->radiance || !sky->sampler))
+		sky = NULL;
 	AeronTexture* picture = Aeron_RenderTargetGetTexture(AeronScene_SceneRt(scene));
 	AeronTexture* depth = Aeron_DepthTargetGetTexture(AeronScene_DepthRt(scene));
 	AeronTexture* screens = AeronScene_ScreenLayer(scene);
@@ -784,19 +900,21 @@ AeronRenderTarget* TieFlightHyperspace_RenderWarp(TieFlightHyperspace* h, AeronC
 		Aeron_CommandBufferSetFailure(cmd, "Hyperspace preparation failed");
 		return NULL;
 	}
-	/* From the end of the warp on, only the cockpit is left of the scene. */
+	/* While the warp is complete, only the cockpit is left of the scene. */
 	const bool warps = h->warp_progress > 0.0f;
-	if (warps && h->warp_progress < 1.0f && !Hyperspace_WarpSky(h, cmd, picture, depth, sky_w, sky_h)) {
+	if (warps && h->warp_progress < 1.0f && !Hyperspace_WarpSky(h, cmd, picture, depth, sky, sky_w, sky_h)) {
 		Aeron_CommandBufferSetFailure(cmd, "Hyperspace sky recording failed");
 		return NULL;
 	}
-	const float moved = h->warp_progress * WARP_DISTANCE_M * AERON_OPT_UNITS_PER_METER;
+	/* In the exit the scene comes in from ahead, so its distance is negative. */
+	const float distance = h->warp_progress * WARP_DISTANCE_M * AERON_OPT_UNITS_PER_METER;
+	const float moved = !h->arrives ? distance : sky ? -distance : 0.0f;
 	WarpUniform u = {
 		.forward = { h->view.forward[0], h->view.forward[1], h->view.forward[2] },
-		.motion = { moved, moved * (1.0f - WARP_SMEAR), AeronScene_DepthAtDistance(scene, 1.0f),
+		.motion = { moved, moved - WARP_SMEAR * distance, AeronScene_DepthAtDistance(scene, 1.0f),
 					AeronScene_DepthAtDistance(scene, keep_distance) },
 		.reveal = { h->warp_progress, WARP_REVEAL_SOFTNESS, warps ? 1.0f : 0.0f, WARP_SKY_HIGHLIGHTS },
-		.config = { WARP_TAPS, 1.0f, 0.0f, 1.0f },
+		.config = { WARP_TAPS, 1.0f, 0.0f, h->arrives ? -1.0f : 1.0f },
 		.screens = { screens ? 1.0f : 0.0f },
 	};
 	Hyperspace_SetSize(u.size, w, height);
