@@ -139,6 +139,9 @@ typedef struct TieFlightSceneFrame {
 	AeronRectI vp;
 	bool stars_ready;
 	bool hyperstars_ready;
+	/* Remastered mode's hyperspace jump: the tunnel is the background, or the entry goes over the finished scene. */
+	bool hyperspace_tunnel;
+	bool hyperspace_warp;
 	bool hd_full;
 	/* SSAO requested this frame — the BEFORE_OPAQUE hook pushes the
 	 * pbr AO params with the live intensity; if the scene-side SSAO
@@ -160,7 +163,7 @@ _Static_assert(sizeof(TieClassicMeshTable) == TIE_MESH_TABLE_STRIDE_VEC4 * sizeo
 
 struct TieFlightRenderer {
 	/* Scene renderer (aeron_scene). Owns the HDR color RT
-	 * (R11G11B10_UFLOAT), the sampled D32 depth RT, the octahedral
+	 * (RGBA16_FLOAT), the sampled D32 depth RT, the octahedral
 	 * normal G-buffer, the SSAO / motion-blur post chains, and the pbr
 	 * instance walk. The cockpit / billboard / hyperstar / classic
 	 * draws enter its passes through the registered hooks. */
@@ -266,6 +269,11 @@ struct TieFlightRenderer {
 	 * 3 & 5. NULL on shader / pipeline init failure; the flight render
 	 * then skips the streak pass. */
 	struct TieFlightHyperstars* hyperstars;
+
+	/* Remastered mode's jump, which takes the streaks' place. Made the first time a mission loads in that mode, and
+	 * kept until the renderer shuts down. NULL when that failed: the streaks play then. */
+	struct TieFlightHyperspace* hyperspace;
+	bool hyperspace_tried;
 
 	/* Borrowed cockpit and flight-HUD compositor. NULL outside flight scenes.
 	 * Set by TieFlightRenderer_SetCockpit so TieFlightRenderer_Prep can fold the

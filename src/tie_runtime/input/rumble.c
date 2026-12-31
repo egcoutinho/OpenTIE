@@ -94,6 +94,20 @@ void TieRumble_Stop(void) {
 	g_rumble.playing = NO_EVENT;
 }
 
+void TieRumble_Cancel(TieRumbleEvent event) {
+	g_rumble.left_us[event] = 0;
+	g_rumble.started[event] = false;
+	if (g_rumble.playing != (int)event)
+		return;
+	g_rumble.playing = NO_EVENT;
+	/* Another pulse that isn't over takes its place in the next update. */
+	for (int i = 0; i < TIE_RUMBLE_EVENT_COUNT; ++i)
+		if (g_rumble.left_us[i] > 0)
+			return;
+	if (g_rumble.instance)
+		Aeron_RumbleController(g_rumble.instance, 0, 0, 0);
+}
+
 void TieRumble_Update(const AeronInputSnapshot* input, int32_t delta_us, bool flying) {
 	if (!input)
 		return;

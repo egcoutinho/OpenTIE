@@ -8,6 +8,7 @@
 #include "tie_remaster/flight/engine_glows.h"
 #include "tie_remaster/flight/hull_arcs.h"
 #include "tie_remaster/flight/hull_marks.h"
+#include "tie_remaster/flight/hyperspace.h"
 #include "tie_remaster/flight/hyperstars.h"
 #include "tie_remaster/flight/line_draw.h"
 #include "tie_remaster/flight/mesh_common.h"
@@ -28,6 +29,7 @@
 #include "tie_remaster/flight/target_display.h"
 #include "tie_remaster/gpu_debug.h"
 #include "tie_remaster/scene2d/srgb_math.h"
+#include "tie_runtime/hooks/hyperspace_jump.h"
 
 #include "aeron/asset/opt_model.h"
 #include "aeron/aeron.h"
@@ -222,6 +224,20 @@ static void TieFlightRenderer_LoadSkybox(TieFlightRenderer* g, AeronCommandBuffe
 static const float* TieFlightRenderer_LightDirection(const TieSnapshot* snap) {
 	const float* sun = TieRemasteredSuns_LightDirection();
 	return sun ? sun : snap->directional_dir;
+}
+
+/* The light of the hyperspace jump on the cockpit and the ship. In the tunnel, the light from its end replaces the sun. */
+static void TieFlightRenderer_AddJumpLight(AeronScene3D* scene, TieFlightPbrPassUniforms* pbr,
+										   const TieFlightHyperspaceLight* light) {
+	float* const sides[6] = { pbr->amb_pos_x, pbr->amb_neg_x, pbr->amb_pos_y,
+							  pbr->amb_neg_y, pbr->amb_pos_z, pbr->amb_neg_z };
+	for (int side = 0; side < 6; ++side)
+		for (int c = 0; c < 3; ++c)
+			sides[side][c] += light->ambient[c];
+	if (!light->in_tunnel)
+		return;
+	memcpy(pbr->sun_color, light->key_color, sizeof pbr->sun_color);
+	AeronScene_SetPbrEnvironment(scene, &light->walls);
 }
 
 /* The share of the sun's light that a camera outside the ships gives to what it sees. */
@@ -451,6 +467,16 @@ int TieFlightRenderer_CmpDrawKey(const void* a, const void* b) {
 	return (ka > kb) - (ka < kb);
 }
 
+/* What Remastered mode's hyperspace jump shows in this frame, when there is one. */
+static TieHyperspaceJumpPhase TieFlightRenderer_JumpPhase(const TieFlightRenderer* g, const TieSnapshot* snap) {
+	return g->hyperspace && TieRemasteredMode_Active() ? (TieHyperspaceJumpPhase)snap->hyperspace.jump_phase
+													   : TIE_HYPERSPACE_JUMP_NONE;
+}
+
+bool TieFlightRenderer_ShowsJump(const TieFlightRenderer* g) {
+	return g && g->hyperspace && TieRemasteredMode_Active();
+}
+
 /* ===== Skybox cube selection =====================================
  *
  * Picks the cube map for the current hyperspace phase / backdrop
@@ -463,7 +489,13 @@ static const AeronPreparedEnvironment* TieFlightRenderer_SelectSkyEnvironment(Ti
 	 *              gates rtsvga2_drawstars off here).
 	 *   phase 4    external mid-jump — configured GLB skybox.
 	 *   phase 6    external arrival — per-battle cube unconditionally.
-	 *   any other  per-battle cube, gated on backdrops.draw_enabled. */
+	 *   any other  per-battle cube, gated on backdrops.draw_enabled.
+	 * Remastered mode's jump stretches the sky, and then hides it. */
+	const TieHyperspaceJumpPhase jump = TieFlightRenderer_JumpPhase(g, curr);
+	if (jump == TIE_HYPERSPACE_JUMP_TUNNEL)
+		return NULL;
+	if (jump == TIE_HYPERSPACE_JUMP_ENTRY)
+		return g->sky_environment;
 	switch (curr->hyperspace.phase) {
 		case 3:
 		case 5:
@@ -493,15 +525,15 @@ static void TieFlightRenderer_SceneHookBeforeOpaque(AeronCommandBuffer* cmd, Aer
 	/* Backdrop planets follow as batched SKY scene billboards, drawn
 	 * by the scene right after this hook returns. */
 
-	(void)rt_w;
-	(void)rt_h;
-
 	if (fr->stars_ready) {
 		float sky_view_proj[16];
 		TieRenderMath_BuildSkyViewProj(&fr->fcam, fr->curr->camera.y_aspect, AeronScene_ViewProj(g->scene),
 									   AeronScene_JitteredViewProj(g->scene), sky_view_proj);
 		TieFlightStars_DrawInPass(g->stars, cmd, pass, fr->curr, &fr->fcam, sky_view_proj);
 	}
+
+	if (fr->hyperspace_tunnel)
+		TieFlightHyperspace_DrawTunnel(g->hyperspace, cmd, pass, rt_w, rt_h);
 
 	if (!g->scene_model_backend) {
 		TieFlightRenderer_ClassicDrawPass(g, cmd, pass, fr->curr, fr->fcam.view_proj);
@@ -543,7 +575,8 @@ static void TieFlightRenderer_SceneHookAfterUpscale(AeronCommandBuffer* cmd, Aer
 	const TieFlightSceneFrame* fr = &g->frame;
 	if (!fr->curr || !pass)
 		return;
-	if (g->cockpit) {
+	/* The hyperspace entry goes over the scene and under the HUD: TieFlightRenderer_RenderHyperspace. */
+	if (g->cockpit && !fr->hyperspace_warp) {
 		TIE_GPU_MARKER(cmd, "Cockpit and flight HUD");
 		TieCockpitRenderer_RenderInPass(g->cockpit, cmd, pass, AeronScene_SceneRt(g->scene), g->scene, fr->curr);
 	}
@@ -904,6 +937,10 @@ bool TieFlightRenderer_PrepareMissionAssets(TieFlightRenderer* g, AeronCommandBu
 	if (!TieFlightRenderer_WarmFlightSpecies(g, cmd, snapshot))
 		return false;
 	TieFlightRenderer_PrepareRemasteredShips(g, snapshot);
+	if (TieRemasteredMode_Active() && !g->hyperspace_tried) {
+		g->hyperspace_tried = true;
+		g->hyperspace = TieFlightHyperspace_Create(g->rt_format);
+	}
 	return true;
 }
 
@@ -949,6 +986,10 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	TieFlightCamera fcam;
 	TieCameraState camera = curr->camera;
 	TieFlightCockpit3d_AdjustCamera(curr, &camera);
+	const TieHyperspaceJumpPhase jump = TieFlightRenderer_JumpPhase(g, curr);
+	const bool in_tunnel = jump == TIE_HYPERSPACE_JUMP_TUNNEL;
+	if (in_tunnel)
+		TieFlightHyperspace_ShakeCamera(curr, camera.ori);
 	TieRenderMath_BuildCamera(&fcam, &camera, g->rt_w, g->rt_h);
 
 	const AeronRectI vp =
@@ -963,7 +1004,8 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	 * failed chain degrades to the monolithic pass (SSAO) or no blur
 	 * (MB) exactly like the pre-switch pipeline-gate checks did. */
 	const bool hd_full = g->scene_model_backend;
-	const bool mb_on = g->mb_quality != MB_OFF && hd_full;
+	/* The tunnel says nothing about how it moves, so nothing can blur or rebuild it. */
+	const bool mb_on = g->mb_quality != MB_OFF && hd_full && !in_tunnel;
 	const bool fsr_on = g->fsr_mode != AERON_TEMPORAL_OFF && hd_full && curr->hyperspace.phase == 0;
 	const bool ssao_on = g->ssao.ssao_quality != SSAO_OFF && g->ssao.ssao_intensity > 0.0f && hd_full;
 
@@ -1024,8 +1066,9 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 
 	/* Hyperspace-streak prepare — vertex + index build, copy-pass
 	 * uploads. No-op outside hyperspace phases 3 & 5. */
-	bool hyperstars_ready = g->hyperstars && TieFlightHyperstars_Prepare(g->hyperstars, cmd, curr, &fcam);
-	bool stars_ready = g->stars && !g->sky_tftc && !TieFlightAssetSource_IsRemastered(g->assets) &&
+	bool hyperstars_ready = g->hyperstars && jump == TIE_HYPERSPACE_JUMP_NONE &&
+							TieFlightHyperstars_Prepare(g->hyperstars, cmd, curr, &fcam);
+	bool stars_ready = g->stars && !in_tunnel && !g->sky_tftc && !TieFlightAssetSource_IsRemastered(g->assets) &&
 					   TieFlightStars_Prepare(g->stars, cmd, curr, g->starfield_style);
 
 	/* === Scene frame ===================================================
@@ -1039,7 +1082,10 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	TieFlightRenderer_ConfigureTemporal(g, delta_us, fsr_on ? g->fsr_mode : AERON_TEMPORAL_OFF, mb.enabled);
 	if (!AeronScene_Begin(g->scene, &fcam.camera))
 		return false;
-	TieFlightCockpit3d_UpdateExposure(g->scene, curr);
+	if (!TieFlightHyperspace_Prepare(g->hyperspace, cmd, g->scene, curr, &fcam, jump))
+		return false;
+	const TieFlightHyperspaceLight* jump_light = TieFlightHyperspace_Light(g->hyperspace);
+	TieFlightCockpit3d_UpdateExposure(g->scene, curr, TieFlightHyperspace_HoldsExposure(g->hyperspace));
 	/* The Remastered ships have levels of detail; the original models have none. */
 	AeronScene_SetLodMaxError(g->scene, TieRemasteredMode_Active()
 											? TIE_FLIGHT_LOD_MAX_ERROR_PX * (float)g->rt_h / 1080.0f
@@ -1052,7 +1098,7 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	 * unshadowed presentation. Full HD uses the normalized
 	 * surface-to-light direction. Scene instances are local to the current
 	 * camera origin while cascade snapping retains its absolute position. */
-	const float* light_dir = TieFlightRenderer_LightDirection(curr);
+	const float* light_dir = in_tunnel ? jump_light->key_direction : TieFlightRenderer_LightDirection(curr);
 	if (hd_full && g->shadows.enabled) {
 		const TieFlightShadowSettings* settings = &g->shadows;
 		const AeronSceneDirectionalShadowDesc shadow = {
@@ -1137,6 +1183,8 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	g->frame.vp = vp;
 	g->frame.stars_ready = stars_ready;
 	g->frame.hyperstars_ready = hyperstars_ready;
+	g->frame.hyperspace_tunnel = in_tunnel;
+	g->frame.hyperspace_warp = TieFlightHyperspace_Warps(g->hyperspace);
 	g->frame.hd_full = hd_full;
 	g->frame.ssao_on = ssao_on;
 	AeronScene_SetPassHook(g->scene, AERON_SCENE_HOOK_BEFORE_OPAQUE, TieFlightRenderer_SceneHookBeforeOpaque,
@@ -1151,7 +1199,7 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	const TieFlightLegacyRenderConvention legacy_render = curr->legacy_render_convention;
 	/* The Remastered sky already paints the planets, so the original
 	 * backdrop sprites stay hidden while it is in use. */
-	if (g->backdrop && !g->sky_tftc)
+	if (g->backdrop && !g->sky_tftc && !in_tunnel)
 		TieFlightBackdrop_Submit(g->backdrop, g->scene, cmd, curr, &fcam, legacy_render);
 	if (g->billboards)
 		TieFlightBillboards_Submit(g->billboards, g->scene, cmd, curr, &fcam, mb.enabled ? &mb : NULL,
@@ -1165,9 +1213,13 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	};
 	TieFlightPbrPassUniforms frame_pbr;
 	TieFlightPbr_BuildPassUniforms(&frame_pbr, light_dir, &frame_ao);
-	TieFlightRenderer_AddCameraFill(&frame_pbr, curr);
+	if (jump_light)
+		TieFlightRenderer_AddJumpLight(g->scene, &frame_pbr, jump_light);
+	/* The tunnel lights the ship from all around. */
+	if (!in_tunnel)
+		TieFlightRenderer_AddCameraFill(&frame_pbr, curr);
 	/* Before the ships, whose engine glows could fill the scene's 256 lights. */
-	if (g->scene_model_backend)
+	if (g->scene_model_backend && !in_tunnel)
 		TieFlightRenderer_AddHeadlight(g->scene, frame_pbr.sun_color, curr);
 
 	/* Snapshot → mesh instances (HD only; classic geometry draws via
@@ -1177,7 +1229,7 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	TieFlightRenderer_SceneSubmit(g, curr, view_proj, fcam.camera.pos, &mb);
 	if (g->scene_model_backend)
 		TieFlightCockpit3d_Submit(g->scene, curr, fsr_on && mb.enabled ? prev : NULL, &fcam.camera,
-								  (double)g->explosion_clock_us * 1.0e-6);
+								  (double)g->explosion_clock_us * 1.0e-6, g->frame.hyperspace_warp);
 	TieFlightPointLights_Submit(g->scene, &point_frame, true);
 	if (g->billboards && g->scene_model_backend)
 		TieFlightBillboards_AddLights(g->billboards, g->scene, fcam.origin_world,
@@ -1188,6 +1240,31 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 	AeronScene_SetPbrDebugViews(g->scene,
 								frame_pbr.debug_isolate_term != 0.0f || frame_pbr.spec_geom_adapt == 0.0f);
 	return TieFlightRenderer_PreparePip(g, cmd, curr);
+}
+
+/* What stays in place while the scene stretches: at least 5 m around the eye, as in OpenXWA, and the whole cockpit. */
+#define HYPERSPACE_KEEP_M 5.0f
+
+/* The hyperspace entry over the finished scene, and then the HUD, which would stretch too if it were under it. */
+static bool TieFlightRenderer_RenderHyperspace(TieFlightRenderer* g, AeronCommandBuffer* cmd, const TieSnapshot* snap) {
+	const float keep = fmaxf(HYPERSPACE_KEEP_M * AERON_OPT_UNITS_PER_METER, TieFlightCockpit3d_ExtentUnits(snap));
+	AeronRenderTarget* target = TieFlightHyperspace_RenderWarp(g->hyperspace, cmd, g->scene, keep);
+	if (!target)
+		return false;
+	g->scene_rt = target;
+	if (!g->cockpit)
+		return true;
+	AeronRenderPass* pass = Aeron_BeginRenderPass(&(AeronRenderPassDesc) {
+		.color_target = target,
+		.viewport = { 0, 0, g->rt_w, g->rt_h },
+		.command_buffer = cmd,
+		.debug_label = "Cockpit and flight HUD",
+	});
+	if (!pass)
+		return false;
+	TieCockpitRenderer_RenderInPass(g->cockpit, cmd, pass, target, g->scene, snap);
+	Aeron_EndRenderPass(pass);
+	return true;
 }
 
 bool TieFlightRenderer_RenderFrame(TieFlightRenderer* g, AeronCommandBuffer* cmd) {
@@ -1207,6 +1284,10 @@ bool TieFlightRenderer_RenderFrame(TieFlightRenderer* g, AeronCommandBuffer* cmd
 	/* Scene RT for bloom + present: the scene's mb_rt when the motion-
 	 * blur resolve ran this frame, its color RT otherwise. */
 	g->scene_rt = AeronScene_SceneRt(g->scene);
+	if (g->frame.hyperspace_warp && !TieFlightRenderer_RenderHyperspace(g, cmd, curr)) {
+		g->frame.curr = NULL;
+		return false;
+	}
 	g->frame.curr = NULL; /* hooks must not outlive the snapshot */
 
 	/* === Bloom (operates on the scene RT → bloom chain) ===

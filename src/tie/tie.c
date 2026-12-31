@@ -6,6 +6,7 @@
 #endif
 #include "tie_runtime/audio/imuse_api.h"
 #ifdef TIE_MODERN
+#include "tie_runtime/hooks/hyperspace_jump.h"
 #include "tie_runtime/hooks/ship_sounds.h"
 #include "tie_runtime/runtime/flight_requests.h"
 #include "tie_runtime/runtime/flight_task.h"
@@ -1463,6 +1464,7 @@ void tie_simulator(int replay_mode) {
 					drawdebrisflag = 0;
 					anim_dohyperspace();
 #ifdef TIE_MODERN
+					TieHyperspaceJump_Update();
 					continuation->saved_drawbackdrop = saved_drawbackdrop;
 					continuation->saved_drawdebris = saved_drawdebris;
 					continuation->phase = TIE_SIM_PHASE_AFTER_HYPER;
@@ -2137,6 +2139,9 @@ void tie_doframe(void) {
 		if (TIE_FLIGHT_TIE98)
 			fsfx_UpdatePlayerEngineSound();
 	}
+#ifdef TIE_MODERN
+	TieHyperspaceJump_Update();
+#endif
 #if defined(TIE98) || defined(TIE_MODERN)
 	if (TIE_FLIGHT_TIE98 && rendered) {
 		FrontendDisplay_PresentFrame();

@@ -389,8 +389,7 @@ static void TieTftcSounds_AddLine(const char* line) {
 	}
 }
 
-/* Whether TFTC-C's sounds play instead of the original ones. */
-static bool TieTftcSounds_Active(void) { return s_enabled && s_chosen; }
+bool TieTftcSounds_Active(void) { return s_enabled && s_chosen; }
 
 void TieTftcSounds_Load(void) {
 	if (!TieTftcSounds_Active() || s_loaded)
@@ -644,6 +643,12 @@ bool TieTftcSounds_Play(uint16_t sound_id, uint8_t species, uint16_t source, flo
 	}
 	TieTftcSoundVoice_Start(v, TieTftcSounds_Volume());
 	return true;
+}
+
+void TieTftcSounds_FadeOut(uint16_t sound_id) {
+	for (size_t i = 0; i < TFTC_VOICES; ++i)
+		if (s_voices[i].sound_id == sound_id)
+			s_voices[i].fading = true;
 }
 
 bool TieTftcSounds_HasFlyBy(uint8_t species) {

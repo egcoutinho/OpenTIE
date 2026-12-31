@@ -34,6 +34,8 @@ const TieRumbleOptions* TieRumble_Options(void);
 
 /* Called from the flight code when something happens to the player. */
 void TieRumble_Play(TieRumbleEvent event);
+/* Ends it before its time. */
+void TieRumble_Cancel(TieRumbleEvent event);
 /* A crash with a craft, at the relative speed: the faster, the longer. */
 void TieRumble_PlayCollision(int32_t speed);
 /* Once per host frame. flying is false in menus, pause and replays. */

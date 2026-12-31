@@ -692,7 +692,7 @@ static void TieFlightCockpit3d_Sway(const float right[3], const float forward[3]
  * the meter only supplies a number: the cockpit's light is multiplied by 2^(anchor - EV), the ratio of the two
  * exposures, and nothing else in the frame changes. The scene here is in classic units (white is 1) where OpenXWA's
  * is 59.2056 times brighter (XwaRemaster_ClassicRadiance), so every EV of the meter moves down by log2 of that. */
-void TieFlightCockpit3d_UpdateExposure(AeronScene3D* scene, const TieSnapshot* snap) {
+void TieFlightCockpit3d_UpdateExposure(AeronScene3D* scene, const TieSnapshot* snap, bool hold) {
 	if (!scene)
 		return;
 	if (!TieFlightCockpit3d_Active(snap)) {
@@ -720,7 +720,7 @@ void TieFlightCockpit3d_UpdateExposure(AeronScene3D* scene, const TieSnapshot* s
 		.near_distance = 5.0f,
 		.edge_weight = 0.25f,
 		.channel = AERON_SCENE_EXPOSURE_MAX,
-		.freeze = 0,
+		.freeze = hold,
 	};
 	AeronScene_SetAutoExposure(scene, &meter);
 	/* The newest reading is a few frames old. Until there is one the gain stays where it was. */
@@ -1050,7 +1050,7 @@ static void TieFlightCockpit3d_AddShotLight(AeronScene3D* scene, const TieCockpi
 }
 
 void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, const TieSnapshot* prev,
-							   const AeronSceneCamera* camera, double animation_seconds) {
+							   const AeronSceneCamera* camera, double animation_seconds, bool screens_apart) {
 	const bool drawn_before = g_cockpit3d.drawn;
 	g_cockpit3d.drawn = false;
 	if (!scene)
@@ -1082,6 +1082,7 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, con
 	in.zero_velocity = 1;
 	/* So that motion blur doesn't smear the holograms and the see-through screens with the sky behind them. */
 	in.velocity_stamp_screens = 1;
+	in.screens_to_layer = screens_apart;
 	in.shadow_flags = AERON_SCENE_INSTANCE_NO_CAST_SHADOW;
 	in.anim = TieFlightCockpit3d_MaterialAnim(snap, animation_seconds);
 	/* The cracks in the glass are part of the cabin: motion blur skips them too. */

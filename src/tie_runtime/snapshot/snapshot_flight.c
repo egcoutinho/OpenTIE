@@ -18,6 +18,7 @@
 #include "tie/transfm2.h"
 #include "tie_runtime/display/classic_display.h"
 #include "tie_runtime/flight_assets/turning_part.h"
+#include "tie_runtime/hooks/hyperspace_jump.h"
 #include "tie_runtime/runtime/exports.h"
 #include "tie_runtime/runtime/profile.h"
 #include "tie_runtime/snapshot/animop.h"
@@ -925,6 +926,7 @@ static void TieFlightSnapshot_CaptureWorld(void) {
 		}
 		hs->hyperspacedetail = (uint16_t)hyperspacedetail;
 		hs->hyperticks = hyperticks;
+		hs->jump_phase = (uint8_t)TieHyperspaceJump_Moment(&hs->jump_ticks);
 	}
 
 	/* SNAPSHOT-ONLY — 2D billboard queue (debris, explosion, lightning).

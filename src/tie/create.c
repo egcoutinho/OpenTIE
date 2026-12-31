@@ -38,6 +38,7 @@
 #include "tie_runtime/display/classic_display.h"
 #include "tie_runtime/display/classic_framebuffer.h"
 #include "tie_runtime/flight_assets/model_types.h"
+#include "tie_runtime/hooks/hyperspace_jump.h"
 #include "tie_runtime/input/input.h"
 #include "tie_runtime/runtime/exports.h"
 #include "tie_runtime/runtime/profile.h"
@@ -506,6 +507,9 @@ void create_createmission(void) {
 	currentdebrisslot = DEBRIS_FIRST_SLOT;
 	hyperspaceflag = 0;
 	hyperabortflag = 1;
+#ifdef TIE_MODERN
+	TieHyperspaceJump_Reset();
+#endif
 	entercombatflag = 0;
 	pstate.hyperin_state = 0;
 

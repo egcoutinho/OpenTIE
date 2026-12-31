@@ -40,6 +40,7 @@ add_library(tie_remaster STATIC
     flight/passes.c
     flight/pipelines.c
     flight/classic_mesh.c
+    flight/hyperspace.c
     flight/hyperstars.c
     flight/pbr.c
     flight/point_lights.c

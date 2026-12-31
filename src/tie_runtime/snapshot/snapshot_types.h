@@ -907,6 +907,8 @@ typedef struct TieHyperspaceState {
 	int16_t hyperstar_p1_x;    /* far-endpoint x in the polymesh */
 	uint16_t hyperspacedetail; /* count of active hyperstar slots (0/25/50/75) */
 	uint16_t hyperticks;       /* mono-increasing per-phase tick counter */
+	uint8_t jump_phase;        /* Remastered mode's jump: TieHyperspaceJumpPhase */
+	uint16_t jump_ticks;       /* since the start of jump_phase */
 } TieHyperspaceState;
 
 /* One-tick transition events. param0 and param1 are kind-specific:

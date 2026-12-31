@@ -30,6 +30,7 @@
 #include "tie/starship.h"
 #include "tie/tie.h"
 #ifdef TIE_MODERN
+#include "tie_runtime/hooks/hyperspace_jump.h"
 #include "tie_runtime/input/rumble.h"
 #endif
 #include "tie/tie_render_tie98.h"
@@ -1108,9 +1109,14 @@ void anim_dohyperspace(void) {
 			pstate.player->world_z = 0;
 			*(int16_t*)&hyperstardata[6] = 32272;
 			*(int16_t*)&hyperstardata[12] = 32256;
-			fsfx_triggersfx(0x30, 0xFFFF);
 #ifdef TIE_MODERN
-			TieRumble_Play(TIE_RUMBLE_HYPER_OUT);
+			/* Remastered mode's jump starts them with the acceleration. */
+			if (!TieHyperspaceJump_PlaysSounds())
+				fsfx_triggersfx(0x30, 0xFFFF);
+			if (!TieHyperspaceJump_Running())
+				TieRumble_Play(TIE_RUMBLE_HYPER_OUT);
+#else
+			fsfx_triggersfx(0x30, 0xFFFF);
 #endif
 #ifdef TIE_MODERN
 			{
@@ -1162,7 +1168,10 @@ void anim_dohyperspace(void) {
 				camera.up_angle = -2048;
 				hyperspaceflag = 4;
 				lolevel_ImStopSound((intptr_t)48);
-				fsfx_triggersfx(0x31, 0xFFFF);
+#ifdef TIE_MODERN
+				if (!TieHyperspaceJump_PlaysSounds())
+#endif
+					fsfx_triggersfx(0x31, 0xFFFF);
 				if (objects[pstate.object_idx].ship_idx == 16)
 					fsfx_triggersfx(0x2C, 0xFFFF);
 			}
@@ -1178,7 +1187,10 @@ void anim_dohyperspace(void) {
 				camera.side_angle = 0;
 				camera.up_angle = 0;
 				hyperspaceflag = 5;
-				fsfx_triggersfx(0x32, 0xFFFF);
+#ifdef TIE_MODERN
+				if (!TieHyperspaceJump_PlaysSounds())
+#endif
+					fsfx_triggersfx(0x32, 0xFFFF);
 #ifdef TIE_MODERN
 				{
 					/* HYPER_FLASH event on phase 5 entry (jump out).

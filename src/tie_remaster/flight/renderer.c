@@ -24,6 +24,7 @@
 #include "tie_remaster/flight/engine_glows.h"
 #include "tie_remaster/flight/hud_geometry.h"
 #include "tie_remaster/flight/hull_arcs.h"
+#include "tie_remaster/flight/hyperspace.h"
 #include "tie_remaster/flight/hyperstars.h"
 #include "tie_remaster/flight/pbr.h"
 #include "tie_remaster/flight/point_lights.h"
@@ -437,6 +438,7 @@ void TieFlightRenderer_Shutdown(TieFlightRenderer* g) {
 		TieFlightStars_Destroy(g->stars);
 	if (g->hyperstars)
 		TieFlightHyperstars_Destroy(g->hyperstars);
+	TieFlightHyperspace_Destroy(g->hyperspace);
 	TieFlightRenderer_DestroySizedResources(g);
 	if (g->mesh_pipeline)
 		Aeron_DestroyGraphicsPipeline(g->mesh_pipeline);

@@ -24,6 +24,7 @@
 #include "tie_runtime/flight_assets/assets.h"
 #include "tie_runtime/flight_assets/model_types.h"
 #include "tie_runtime/flight_assets/source.h"
+#include "tie_runtime/hooks/hyperspace_jump.h"
 #include "tie_runtime/input/input.h"
 #include "tie_runtime/presentation/presentation.h"
 #include "tie_runtime/runtime/exports.h"
@@ -33,7 +34,8 @@
 
 #define TIE_REMASTER_2D_RT_FORMAT AERON_TEXTURE_FORMAT_RGBA8_SRGB
 
-#define TIE_FLIGHT_RT_FORMAT AERON_TEXTURE_FORMAT_R11G11B10_UFLOAT
+/* With alpha, which the cockpit's screens need while they are drawn apart from the scene, in the hyperspace jump. */
+#define TIE_FLIGHT_RT_FORMAT AERON_TEXTURE_FORMAT_RGBA16_FLOAT
 #define TIE_FLIGHT_PRESENT_RT_FORMAT AERON_TEXTURE_FORMAT_RGBA16_FLOAT
 
 /* Large enough for the scaled 32-pixel Landru cursor and hotspot headroom. */
@@ -1403,6 +1405,8 @@ bool TieRemaster_Frame(const TieSnapshot* snapshot, int32_t delta_us, bool pause
 	if (!TieRemaster_PrepareLoadingFlightAssets(snapshot) ||
 		!TieRemaster_PreparePendingFlightRenderer(snapshot))
 		return false;
+	TieHyperspaceJump_SetEnabled(g_remaster.view_mode != TIE_REMASTER_VIEW_CLASSIC &&
+								 TieFlightRenderer_ShowsJump(g_remaster.flight.renderer));
 
 	if (g_remaster.pending_view_mode_valid &&
 		AeronDx5_GetClassicFlightFrameSerial() != g_remaster.pending_classic_frame_serial) {

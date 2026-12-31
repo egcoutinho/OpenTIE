@@ -117,7 +117,7 @@ typedef struct TieCockpitRendererDrawSpace {
 
 struct TieCockpitRenderer {
 	const TieFlightAssetSource* assets;
-	/* The flight scene RT format (flight_gpu's rt_format, R11G11B10_UFLOAT):
+	/* The flight scene RT format (flight_gpu's rt_format, RGBA16_FLOAT):
 	 * the per-frame color RT the cockpit composites into, and the format of
 	 * the PIP RT. Cockpit composite/widget/text pipelines target it so they
 	 * validate against the flight scene pass. The chrome cache does NOT use

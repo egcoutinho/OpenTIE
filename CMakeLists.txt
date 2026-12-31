@@ -541,6 +541,8 @@ set(TIE_RUNTIME_SOURCES
     src/tie_runtime/audio/direct_sound.h
     src/tie_runtime/hooks/axis_input.c
     src/tie_runtime/hooks/axis_input.h
+    src/tie_runtime/hooks/hyperspace_jump.c
+    src/tie_runtime/hooks/hyperspace_jump.h
     src/tie_runtime/hooks/laser_hull.c
     src/tie_runtime/hooks/laser_hull.h
     src/tie_runtime/hooks/orientation.c
@@ -680,6 +682,14 @@ tie_add_shaders(flight_shaders
     flight_hyperstars.frag.hlsl
     flight_stars.vert.hlsl
     flight_stars.frag.hlsl
+    # Remastered mode's hyperspace jump.
+    hyperspace_streak.vert.hlsl
+    hyperspace_streak.frag.hlsl
+    hyperspace_tunnel.vert.hlsl
+    hyperspace_tunnel.frag.hlsl
+    hyperspace_environment.comp.hlsl
+    hyperspace_warp_sky.frag.hlsl
+    hyperspace_warp.frag.hlsl
     # cockpit_gpu shares the flight shader build target.
     cockpit_pip_compose.vert.hlsl
     cockpit_pip_compose.frag.hlsl

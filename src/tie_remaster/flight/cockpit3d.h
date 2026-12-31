@@ -81,18 +81,20 @@ bool TieFlightCockpit3d_ReadFile(const char* path, size_t max_bytes, uint8_t** b
 
 /* Meters the scene's exposure the way OpenXWA does, but only to light the cockpit: the image is still presented at
  * the fixed exposure, so the sky and the ships don't change. Call it once per frame, right after AeronScene_Begin.
- * The meter runs only while the 3D cockpit is drawn; otherwise the scene has the fixed exposure 1. */
-void TieFlightCockpit3d_UpdateExposure(struct AeronScene3D* scene, const struct TieSnapshot* snap);
+ * The meter runs only while the 3D cockpit is drawn; otherwise the scene has the fixed exposure 1.
+ * With `hold` it keeps its last reading. */
+void TieFlightCockpit3d_UpdateExposure(struct AeronScene3D* scene, const struct TieSnapshot* snap, bool hold);
 
 /* What the cockpit's own light (screens, emission, cabin lamp) is multiplied by this frame, so that it looks as it
  * does at OpenXWA's metered exposure. 1 until the meter has a reading and while the 3D cockpit is off. */
 float TieFlightCockpit3d_LightGain(void);
 
 /* Adds the cockpit instance to the frame's scene, which `camera` shows. `prev` is the last frame's snapshot when FSR is on, which needs the
- * cockpit's motion on the screen, and NULL otherwise: motion blur takes the cockpit as fixed to the camera. */
+ * cockpit's motion on the screen, and NULL otherwise: motion blur takes the cockpit as fixed to the camera.
+ * `screens_apart` draws its see-through screens into AeronScene_ScreenLayer, for the hyperspace jump. */
 void TieFlightCockpit3d_Submit(struct AeronScene3D* scene, const struct TieSnapshot* snap,
 							   const struct TieSnapshot* prev, const struct AeronSceneCamera* camera,
-							   double animation_seconds);
+							   double animation_seconds, bool screens_apart);
 
 /* Frees the GPU mesh and the model; they load again on next use. Called when
  * the flight renderer shuts down, which also happens on a rebuild. */

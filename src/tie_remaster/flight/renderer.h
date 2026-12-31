@@ -35,6 +35,9 @@ void TieFlightRenderer_Shutdown(TieFlightRenderer* g);
 /* Discard temporal renderer history when flight rendering is suspended. */
 void TieFlightRenderer_InvalidateHistory(TieFlightRenderer* g);
 
+/* Whether it draws Remastered mode's hyperspace jump instead of the original streaks. */
+bool TieFlightRenderer_ShowsJump(const TieFlightRenderer* g);
+
 /* Release mission-sized meshes, sprites, and skybox data while retaining the
  * renderer, render targets, pipelines, and cockpit bindings. */
 void TieFlightRenderer_ReleaseMissionAssets(TieFlightRenderer* g);

@@ -24,6 +24,9 @@ void TieTftcSounds_SetEnabled(bool on);
  * ones. Stops what plays, and keeps the files. */
 void TieTftcSounds_SetChosen(bool on);
 
+/* Whether TFTC-C's sounds play instead of the original ones. */
+bool TieTftcSounds_Active(void);
+
 /* Reads the files, so the first shot doesn't wait for them: when a mission
  * loads its sounds, and when the mode or the player's choice is switched on.
  * Does nothing when either is off or they are already read. */
@@ -81,6 +84,9 @@ enum {
  * choice is off, or TFTC-C has no such sound. */
 bool TieTftcSounds_Play(uint16_t sound_id, uint8_t species, uint16_t source, float level, int pan, int priority,
 						const TieTftcPlace* place);
+
+/* Fades out a flight sound that TieTftcSounds_Play started. */
+void TieTftcSounds_FadeOut(uint16_t sound_id);
 
 /* Whether TFTC-C's sounds play and have one for a ship like this flying by.
  * It has them for more ships than TIE, such as shuttles and transports. */
