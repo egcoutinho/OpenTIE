@@ -141,6 +141,8 @@ bool TieRuntime_Init(const TieRuntimeConfig* config, char* error, size_t error_c
 }
 
 void TieRuntime_Shutdown(void) {
+	/* The --mission test pilot leaves no file behind. */
+	shipext_Remove_Test_Pilot();
 	/* The application can close while the flight task is still active. Flush
 	 * diagnostics while mission state and storage are still available. */
 	TIE_FLIGHT_TRACE_SHUTDOWN();

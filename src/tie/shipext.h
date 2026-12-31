@@ -395,6 +395,8 @@ void shipext_Find_Mission_Ship(void);
 #ifdef TIE_MODERN
 /* PORT: picks a battle or combat chamber mission by name for the test pilot. */
 bool shipext_Select_Test_Mission(const char* name);
+/* PORT: deletes the throwaway pilot file made by shipext_Select_Test_Mission. */
+void shipext_Remove_Test_Pilot(void);
 #endif
 
 /* --- Medal state --- */

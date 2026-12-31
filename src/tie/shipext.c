@@ -31,6 +31,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* mission.player_status values:
  *   0 = DEAD       -> scene 240
@@ -2007,8 +2008,35 @@ static bool shipext_Is_Mission_Named(const char* mission_str, const char* name) 
 	return !*name && !strpbrk(mission_str, "0123456789");
 }
 
+/* Name of the throwaway pilot made by --mission; empty when there is none. */
+static char s_test_pilot[9];
+
+static void shipext_Make_Test_Pilot_Name(char* out) {
+	static const char chars[] = "abcdefghijklmnopqrstuvwxyz0123456789";
+	int attempt, i;
+
+	srand((unsigned)time(NULL) ^ (unsigned)clock());
+	for (attempt = 0; attempt < 100; attempt++) {
+		out[0] = 't';
+		for (i = 1; i < 8; i++)
+			out[i] = chars[rand() % (int)(sizeof chars - 1)];
+		out[8] = '\0';
+		if (!shipext_Load_Pilot(out)) /* no such file: the name is free */
+			return;
+	}
+}
+
+void shipext_Remove_Test_Pilot(void) {
+	char path[16];
+
+	if (!s_test_pilot[0])
+		return;
+	snprintf(path, sizeof path, "%s.tfr", s_test_pilot);
+	TieStorage_Remove(TIE_FILE_ROOT_USER, path);
+	s_test_pilot[0] = '\0';
+}
+
 bool shipext_Select_Test_Mission(const char* name) {
-	static const char pilot[] = "TESTER";
 	char mission_str[20];
 	int16_t slot, index = 0, battle, count, para;
 	bool found = false;
@@ -2031,10 +2059,10 @@ bool shipext_Select_Test_Mission(const char* name) {
 	if (!found)
 		return false;
 
-	/* A pilot of its own, so that a test never touches the player's progress. */
-	if (!shipext_Load_Pilot(pilot))
-		shipext_Init_Pilot();
-	shipext_Set_Pilot_Name(pilot);
+	/* A throwaway pilot, so that a test never touches the player's progress. */
+	shipext_Make_Test_Pilot_Name(s_test_pilot);
+	shipext_Init_Pilot();
+	shipext_Set_Pilot_Name(s_test_pilot);
 
 	/* Every battle complete: the combat chamber then offers all of their missions. */
 	for (battle = 0; battle < NUM_BATTLES; battle++) {
