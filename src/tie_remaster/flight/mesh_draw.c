@@ -602,6 +602,9 @@ void TieFlightRenderer_SceneSubmit(TieFlightRenderer* g, const TieSnapshot* curr
 		}
 		if (ship && !shadow_only && fl->genus != TIE_GENUS_DEBRIS)
 			TieEngineGlows_Submit(g->scene, fl, &in, view_proj, cam_pos, curr->flight_frame);
+		/* The cabin shadows itself; the hull around it still casts on the other ships. */
+		if (TieFlightRenderer_SceneMeshCameraHidden(fl, curr))
+			in.shadow_flags |= AERON_SCENE_INSTANCE_EXCLUDE_FROM_RECEIVER_LOCAL_SHADOW;
 		if (shadow_only)
 			AeronScene_AddShadowCaster(g->scene, &in);
 		else

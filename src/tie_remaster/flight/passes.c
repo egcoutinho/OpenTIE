@@ -1133,6 +1133,7 @@ bool TieFlightRenderer_PrepareFrame(TieFlightRenderer* g, AeronCommandBuffer* cm
 				.transition_fraction = settings->transition_fraction,
 				.distance_fade_fraction = settings->distance_fade_fraction,
 				.debug_cascades = settings->debug_cascades,
+				.receiver_local_near_distance = settings->receiver_local_near_distance_m * AERON_OPT_UNITS_PER_METER,
 		};
 		AeronScene_SetDirectionalShadow(g->scene, &shadow);
 	}

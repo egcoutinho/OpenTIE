@@ -1083,7 +1083,10 @@ void TieFlightCockpit3d_Submit(AeronScene3D* scene, const TieSnapshot* snap, con
 	/* So that motion blur doesn't smear the holograms and the see-through screens with the sky behind them. */
 	in.velocity_stamp_screens = 1;
 	in.screens_to_layer = screens_apart;
-	in.shadow_flags = AERON_SCENE_INSTANCE_NO_CAST_SHADOW;
+	/* As OpenXWA: the cabin shadows itself in a map of its own, so the sun only comes in through the windows. Both faces
+	 * cast, because its walls are single-sided and face in. */
+	in.shadow_flags = AERON_SCENE_INSTANCE_USE_RECEIVER_LOCAL_SHADOW | AERON_SCENE_INSTANCE_CAST_RECEIVER_LOCAL_ONLY |
+					  AERON_SCENE_INSTANCE_SHADOW_DOUBLE_SIDED;
 	in.anim = TieFlightCockpit3d_MaterialAnim(snap, animation_seconds);
 	/* The cracks in the glass are part of the cabin: motion blur skips them too. */
 	in.velocity_stamp = (in.anim->state_mask & (1u << STATE_HULL_25 | 1u << STATE_HULL_50 | 1u << STATE_HULL_75)) != 0;
