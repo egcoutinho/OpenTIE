@@ -221,6 +221,11 @@ void player_Init_Brief_Display(Input* input, void* poly) {
 		stars_actor->var1 = 16;
 
 	player_Actor_To_Buffer(stars_actor, star_buffer);
+#ifdef TIE_MODERN
+	/* The background only passed through the screen on its way to the buffer: it is no part of the map's first picture. */
+	if (!brief_poly_used)
+		TieSnapshotBuilder_DropDraws();
+#endif
 
 	xres_Close_Resource(player_res);
 

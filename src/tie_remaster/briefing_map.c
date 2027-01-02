@@ -39,7 +39,7 @@ static float Blend(float from, float to, float part) { return from + (to - from)
 
 /* The palette color `index`, premultiplied by `opacity`. */
 static void PaletteColor(const MapView* view, int index, float opacity, float out[4]) {
-	const uint32_t argb = view->snap->palette[index & 0xFF];
+	const uint32_t argb = view->snap->screen_palette[index & 0xFF];
 	for (int i = 0; i < 3; ++i)
 		out[i] = TieScene2dSrgb_ByteToLinear((uint8_t)(argb >> (16 - 8 * i) & 0xFFu)) * opacity;
 	out[3] = opacity;

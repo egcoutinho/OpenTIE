@@ -12,6 +12,8 @@
 #include <math.h>
 #include <string.h>
 
+#define HLINE_HEIGHT 0.5555556f /* in the original's pixels: 3 pixels in 1080 */
+
 static inline TieScene2dRect TieScene2dPaint_ClassicRect(const TieScene2dViewportTransform* vx, int cx,
 														 int cy, int cw, int ch) {
 	int x0, y0, x1, y1;
@@ -114,9 +116,12 @@ void TieScene2dPaintCommands_Record(TieScene2dCanvas* canvas, const TiePaintCmd*
 				break;
 			}
 
-			case TIE_PAINT_HLINE: {
-				TieScene2dPaint_RecordSolid(canvas, TieScene2dPaint_ClassicRect(&vx, p->x, p->y, p->w, 1),
-											TieScene2dPaint_PaletteTint(palette, p->colors[0]));
+			case TIE_PAINT_HLINE: { /* thinner than the original's, as the lines of the HD maps */
+				TieScene2dRect line = TieScene2dPaint_ClassicRect(&vx, p->x, p->y, p->w, 1);
+				const float height = fmaxf(roundf(line.h * HLINE_HEIGHT), 1.0f);
+				line.y += floorf((line.h - height) * 0.5f);
+				line.h = line.h > 0.0f ? height : 0.0f;
+				TieScene2dPaint_RecordSolid(canvas, line, TieScene2dPaint_PaletteTint(palette, p->colors[0]));
 				break;
 			}
 			case TIE_PAINT_VLINE: {

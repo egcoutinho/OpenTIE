@@ -13,6 +13,7 @@
 #include "tie/textext.h"
 #include "tie/tie.h"
 #ifdef TIE_MODERN
+#include "tie_runtime/integration/landru_adapter.h"
 #include "tie_runtime/snapshot/snapshot_internal.h"
 #endif
 #include "tie_runtime/storage/pilot_storage.h"
@@ -289,6 +290,9 @@ int map_Map(SceneHeadStruct* scene_head) {
 			talk_voice_mood = 'd';
 			xio_Set_Mouse_Position(276, 180);
 			map_is_post_mission = 1;
+#ifdef TIE_MODERN
+			TieSnapshotBuilder_SetActiveFilm("MAP", "train");
+#endif
 			break;
 		case SCENE_COMBAT_MAP_A:
 			if (!shipext_Is_Combat_Ship_Tour()) {
@@ -328,6 +332,9 @@ int map_Map(SceneHeadStruct* scene_head) {
 				talk_voice_mood = 'h';
 				xio_Set_Mouse_Position(250, 180);
 			}
+#ifdef TIE_MODERN
+			TieSnapshotBuilder_SetActiveFilm("MAP", "combat_b");
+#endif
 			break;
 	}
 
@@ -344,7 +351,9 @@ int map_Map(SceneHeadStruct* scene_head) {
 			xactor_Set_Actor_Draw_Function(the_actor, map_draw_Map_Text);
 			the_actor->id = 1;
 			the_actor = xactdelt_Res_Delta_Actor(map_str[MAP_TRAIN_TEXT], &r, 0, 0, 0);
+#ifndef TIE_MODERN /* as the briefing's background, below */
 			xactor_Non_Refreshable_Actor(the_actor);
+#endif
 			cmbticons = xactanim_Res_Anim_Actor(map_str[MAP_BUTTON_ICONS], &r, 0, 0, 0);
 			title_actor = xactdelt_Res_Delta_Actor(map_str[MAP_TRAIN_TITLE], &r, 0, 0, 0);
 			xactor_Set_Actor_Time(title_actor, 0, 0);
@@ -353,7 +362,9 @@ int map_Map(SceneHeadStruct* scene_head) {
 			xactor_Set_Actor_Draw_Function(the_actor, map_draw_Map_Text);
 			the_actor->id = 1;
 			the_actor = xactdelt_Res_Delta_Actor(map_str[MAP_COMBAT_BG], &r, 0, 0, 0);
+#ifndef TIE_MODERN /* as the briefing's background, below */
 			xactor_Non_Refreshable_Actor(the_actor);
+#endif
 			cmbticons = xactanim_Res_Anim_Actor(map_str[MAP_BUTTON_ICONS], &r, 0, 0, 0);
 			title_actor = xactdelt_Res_Delta_Actor(map_str[MAP_COMBAT_TITLE], &r, 0, 0, 0);
 			xactor_Set_Actor_Time(title_actor, 0, 0);
@@ -467,6 +478,11 @@ int map_Map(SceneHeadStruct* scene_head) {
 		xfade_Start_Full_Fade(FADE_WIPE_SNAP_ON, FADE_COLOR_PAL_TO_PAL, 1, 0, 0);
 	else
 		xfade_Start_Full_Fade(FADE_WIPE_SNAP_ON, FADE_COLOR_TWO_PHASE, 1, 0, 1);
+#ifdef TIE_MODERN
+	/* After the fade starts, so that it is not taken for one between two scenes (see TieBriefMapSnapshot_CaptureFade). */
+	if (scene == SCENE_COMBAT_MAP_A)
+		TieSnapshotBuilder_SetActiveFilm("MAP", "combat_a");
+#endif
 
 	xres_Close_Resource(pfile);
 	xres_Close_Resource(file);
@@ -948,6 +964,17 @@ static int16_t map_user_Map_Panel(Actor* actor, int32_t time) {
 	return 1;
 }
 
+/* The HD letters have other widths: the screen has to know which lines to center again. */
+static void map_Print_Centered_Text(const char* text, Rect* r, int16_t font, int16_t color) {
+#ifdef TIE_MODERN
+	TieLandruAdapter_SetTextCentered(true);
+#endif
+	xfont_Print_Centered_Text(text, r, font, color);
+#ifdef TIE_MODERN
+	TieLandruAdapter_SetTextCentered(false);
+#endif
+}
+
 // FUNCTION: TIE95 0x7588C
 // FUNCTION: TIE98 0x44ED10
 static int16_t map_draw_Map_Text(Actor* actor, Rect* r, Rect* clip_r, int16_t x, int16_t y, int16_t refresh) {
@@ -962,7 +989,7 @@ static int16_t map_draw_Map_Text(Actor* actor, Rect* r, Rect* clip_r, int16_t x,
 		xrect_Set_Rect(&tr, 60, 158, 260, 170);
 		textext_Copy_Text(name, map_text);
 		xfont_Enable_FontID_Shadow(0);
-		xfont_Print_Centered_Text(name, &tr, 0, 28);
+		map_Print_Centered_Text(name, &tr, 0, 28);
 		xfont_Disable_FontID_Shadow(0);
 	}
 
@@ -1010,7 +1037,7 @@ static void map_idraw_Talk(Input* input, Rect* r, Rect* clip_r, int16_t refresh)
 			sprintf(str1, fmt, cur_talk_question + 1, num_talk_questions);
 		}
 		strcat(buf, str1);
-		xfont_Print_Centered_Text(buf, &tr, 0, 14);
+		map_Print_Centered_Text(buf, &tr, 0, 14);
 
 		xpaint_Horiz_Clipped_Line(tr.left + 8, tr.bottom + 1, tr.right - tr.left - 16, 24);
 		tr.top += 14;
@@ -1018,7 +1045,7 @@ static void map_idraw_Talk(Input* input, Rect* r, Rect* clip_r, int16_t refresh)
 
 		/* Current question text */
 		map_Get_VR_Talk_Question(buf, cur_talk_question);
-		xfont_Print_Centered_Text(buf, &tr, 0, 15);
+		map_Print_Centered_Text(buf, &tr, 0, 15);
 		xrect_Offset_Rect(&tr, 0, 10);
 
 		/* Paragraph text */
@@ -1037,7 +1064,7 @@ static void map_idraw_Talk(Input* input, Rect* r, Rect* clip_r, int16_t refresh)
 			center_line = 0;
 			map_Get_VR_Talk_Paragraph(buf, i);
 			if (center_line)
-				xfont_Print_Centered_Text(buf, &tr, 0, 228);
+				map_Print_Centered_Text(buf, &tr, 0, 228);
 			else
 				xfont_Print_Clipped_Text(buf, tr.left + 8, tr.top, 0, 228);
 			xrect_Offset_Rect(&tr, 0, 10);
@@ -1066,14 +1093,14 @@ static void map_idraw_Talk(Input* input, Rect* r, Rect* clip_r, int16_t refresh)
 		textext_Copy_Text(fmt, txtMapTrainLevel);
 		sprintf(str1, fmt, mission.train_level);
 		strcat(buf, str1);
-		xfont_Print_Centered_Text(buf, &tr, 0, 228);
+		map_Print_Centered_Text(buf, &tr, 0, 228);
 
 		xrect_Offset_Rect(&tr, 0, 14);
 		xpaint_Horiz_Clipped_Line(tr.left + 48, tr.top - 3, tr.right - tr.left - 96, 231);
 
 		textext_Copy_Text(fmt, txtMapTrainScore);
 		sprintf(buf, fmt, mission.mission_score);
-		xfont_Print_Centered_Text(buf, &tr, 0, 228);
+		map_Print_Centered_Text(buf, &tr, 0, 228);
 		xrect_Offset_Rect(&tr, 0, 10);
 
 		if (mission.mission_new_rank) {
@@ -1086,7 +1113,7 @@ static void map_idraw_Talk(Input* input, Rect* r, Rect* clip_r, int16_t refresh)
 					str1[j] = 2;
 			}
 			sprintf(buf, str1, fmt);
-			xfont_Print_Centered_Text(buf, &tr, 0, 228);
+			map_Print_Centered_Text(buf, &tr, 0, 228);
 			xrect_Offset_Rect(&tr, 0, 10);
 		}
 
@@ -1098,28 +1125,28 @@ static void map_idraw_Talk(Input* input, Rect* r, Rect* clip_r, int16_t refresh)
 				if ((int8_t)buf[j] == '2')
 					buf[j] = 2;
 			}
-			xfont_Print_Centered_Text(buf, &tr, 0, 228);
+			map_Print_Centered_Text(buf, &tr, 0, 228);
 			xrect_Offset_Rect(&tr, 0, 10);
 		}
 
 		textext_Copy_Text(fmt, txtMapTrainPassed);
 		sprintf(buf, fmt, (uint16_t)mission.train_gates_passed);
-		xfont_Print_Centered_Text(buf, &tr, 0, 228);
+		map_Print_Centered_Text(buf, &tr, 0, 228);
 		xrect_Offset_Rect(&tr, 0, 10);
 
 		textext_Copy_Text(fmt, txtMapTrainRemain);
 		sprintf(buf, fmt, (uint16_t)mission.train_gates_remaining);
-		xfont_Print_Centered_Text(buf, &tr, 0, 228);
+		map_Print_Centered_Text(buf, &tr, 0, 228);
 		xrect_Offset_Rect(&tr, 0, 10);
 
 		textext_Copy_Text(fmt, txtMapTrainTargets);
 		sprintf(buf, fmt, (uint16_t)mission.train_targets);
-		xfont_Print_Centered_Text(buf, &tr, 0, 228);
+		map_Print_Centered_Text(buf, &tr, 0, 228);
 
 		if (mission.training_badge_earned) {
 			xrect_Offset_Rect(&tr, 0, 10);
 			textext_Copy_Text(buf, txtMapTrainBadge);
-			xfont_Print_Centered_Text(buf, &tr, 0, 228);
+			map_Print_Centered_Text(buf, &tr, 0, 228);
 		}
 
 		xfont_Set_FontID_Bold_Color(0, saved_bold);

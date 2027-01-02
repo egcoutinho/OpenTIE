@@ -79,6 +79,7 @@ TieBriefMapState* TieSnapshotBuilder_BriefMapMut(void);
 TieBackdropSet* TieSnapshotBuilder_BackdropsMut(void);
 TieHyperspaceState* TieSnapshotBuilder_HyperspaceMut(void);
 uint32_t* TieSnapshotBuilder_PaletteMut(void); /* points to [256] */
+uint32_t* TieSnapshotBuilder_ScreenPaletteMut(void); /* points to [256] */
 
 /* Active battle index (0..12). Set once per tick by the flight-
  * snapshot emit from tie_core's `currentbattle` global. Renderer

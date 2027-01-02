@@ -1101,6 +1101,9 @@ typedef struct TieSnapshot {
 	 * matches SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM — picking
 	 * R8G8B8A8_UNORM would swap R and B at sample time. */
 	uint32_t palette[256];
+	/* The same, for the restored screens. The game draws a screen of the maps once before it fades in, and the picture
+	 * needs the colors of the end of the fade: they are here from its start. */
+	uint32_t screen_palette[256];
 
 	/* Global directional light as a world-space unit vector and linear RGB. */
 	float directional_dir[3];

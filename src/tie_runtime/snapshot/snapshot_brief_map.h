@@ -23,6 +23,13 @@ void TieBriefMapSnapshot_Reset(void);
 /* Copies the map into `out` while it is open and has drawn. */
 void TieBriefMapSnapshot_Copy(TieBriefMapState* out);
 
+/* Gives the HD pictures of the maps' screens the fades of the original ones, where the game's own state doesn't. */
+void TieBriefMapSnapshot_CaptureFade(TieFadeState* out);
+
+/* Copies the palette for the restored screens. While one of the maps' screens fades in, it is the one that the fade ends
+ * with: the game draws the screen once before the fade, and the HD picture darkens it by itself. */
+void TieBriefMapSnapshot_CapturePalette(const TieFadeState* fade, const uint32_t palette[256], uint32_t out[256]);
+
 #ifdef __cplusplus
 }
 #endif

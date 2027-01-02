@@ -807,7 +807,7 @@ static bool TieRemaster_RenderScene2dTarget(const TieSnapshot* snapshot, bool fu
 			.ui_text_count = draws->ui_text_count,
 			.paint_cmds = draws->paint_cmds,
 			.paint_cmd_count = draws->paint_cmd_count,
-			.palette = snapshot ? snapshot->palette : NULL,
+			.palette = snapshot ? snapshot->screen_palette : NULL,
 			.source_w = source_w,
 			.source_h = source_h,
 			.source_pixel_aspect = source_pixel_aspect,

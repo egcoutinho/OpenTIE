@@ -529,6 +529,7 @@ const uint8_t* TieCursorSnapshot_Bitmap(int16_t* out_w, int16_t* out_h) {
 const uint8_t* TieTextSnapshot_ColorRemapTable(void) { return color_remap_table; }
 
 uint32_t* TieSnapshotBuilder_PaletteMut(void) { return s_slots[s_cur].header.palette; }
+uint32_t* TieSnapshotBuilder_ScreenPaletteMut(void) { return s_slots[s_cur].header.screen_palette; }
 
 void TieSnapshotBuilder_SetClassicDims(uint16_t w, uint16_t h) {
 	s_slots[s_cur].header.classic_w = w;

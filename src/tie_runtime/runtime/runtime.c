@@ -392,12 +392,15 @@ void TieRuntime_Tick(int32_t delta_us) {
 		TieHudSnapshot_Capture();
 	}
 	TieLandruAdapter_EmitRenderState();
+	TieBriefMapSnapshot_CaptureFade(TieSnapshotBuilder_FadeMut());
 	TieFrontendSnapshot_CaptureText();
 	TieFrontendSnapshot_CaptureTitle();
 	TieFrontendSnapshot_CaptureLogo();
 	TieFrontendSnapshot_CaptureFilmState();
 	TieBriefMapSnapshot_Copy(TieSnapshotBuilder_BriefMapMut());
 	TiePaletteSnapshot_Capture();
+	TieBriefMapSnapshot_CapturePalette(TieSnapshotBuilder_FadeMut(), TieSnapshotBuilder_PaletteMut(),
+									   TieSnapshotBuilder_ScreenPaletteMut());
 	TieSnapshotBuilder_FinalizeTick();
 }
 
